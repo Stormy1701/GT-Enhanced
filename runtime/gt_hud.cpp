@@ -33,6 +33,8 @@
 #include <cstdlib>
 #include <string>
 
+bool arcade_course_without_map();   // arcade_courses.cpp
+
 bool g_gt_hud_on = false;
 bool g_gt_hud_edges = false;
 
@@ -341,8 +343,21 @@ extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
     uint32_t pkt0 = mem_r32(PKT_PTR), ot = c->r[4];
     float ox = (float)(int32_t)(c->r[5] - 16) + 48.0f, oy = (float)(int32_t)c->r[6] + 48.0f;
     if (!g_gt_hud_on || !ram_ptr(ot) || !course_path()) {
+        // a course with no map art of its own (arcade_courses.cpp): its sprite is whatever is in
+        // VRAM, so only the dots are kept
+        uint32_t head = ram_ptr(ot) ? mem_r32(ot) & 0xFFFFFF : 0;
         orig(c);
-        building.elem_pkts.push_back({pkt0 & 0xFFFFFF, mem_r32(PKT_PTR) & 0xFFFFFF});
+        uint32_t pkt1 = mem_r32(PKT_PTR);
+        building.elem_pkts.push_back({pkt0 & 0xFFFFFF, pkt1 & 0xFFFFFF});
+        if (arcade_course_without_map() && ram_ptr(ot) && pkt1 > pkt0 && pkt1 - pkt0 <= 0x4000) {
+            std::vector<uint32_t> drop;
+            for (uint32_t p = pkt0, len; p < pkt1; p += len) {
+                uint32_t words = mem_r32(p) >> 24;
+                len = 4 * (words + 1);
+                if (words == 4 && ((uint8_t)mem_r8(p + 7) & 0xFC) == 0x64) drop.push_back(p & 0xFFFFFF);
+            }
+            unlink(ot, head, [&](uint32_t a) { return std::find(drop.begin(), drop.end(), a) != drop.end(); });
+        }
         return;
     }
     uint32_t old_head = mem_r32(ot) & 0xFFFFFF;

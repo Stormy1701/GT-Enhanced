@@ -38,6 +38,18 @@ At startup a launcher window picks the disc image and the main settings (Game / 
 (`unlock_all_tracks=1` under `[dev]`, or `--unlock-tracks`) makes all eight Arcade courses selectable
 without touching the save: it only changes the answer of the game's course-unlock check (`GTOS 0x80023C0C`).
 
+**Extra Arcade courses** (Game tab; `arcade_extra_courses=1` under `[game]`, `--no-extra-courses` to turn
+them off) adds three courses the disc carries but the Arcade never offers, for single race, time trial and
+2 player battle: 9 Special Stage Route 11 (`arcade_outbahn`), 10 Autumn Ring Mini (`arcade_mini`) and
+11 Sunset Coast Road (`end`, a 1.1 mile seaside loop at sunset that no executable names; the name is ours).
+Missing menu art is made at run time: number badges 9-11, and course maps drawn from the track geometry.
+Mini shows Autumn Ring's preview; the coast road has none. Like the other bonus courses each opens once the
+course four places before it is cleared at all three difficulties (Autumn Ring, Deep Forest, Special Stage
+Route 5). Their records and clear flags are kept in `saves/ssr11_arcade.bin`, `saves/autumn_mini_arcade.bin`
+and `saves/sunset_coast_arcade.bin`; the memory card save is unchanged (see `runtime/arcade_courses.cpp`).
+Debug: `GT_ARCADE_COURSE=<COURSE.DAT name>` races any course in place of the one picked, e.g.
+`arcade_rev_outbahn`, `rogotest`.
+
 Settings are in `gtrecomp.ini` (written on first run): resolution, widescreen, HUD layout, PGXP, texture
 filtering and every controller binding. In the game's options, set the controller to analog to get
 proportional steering, throttle and brake. The pad's Back / View / Create button opens the in-game

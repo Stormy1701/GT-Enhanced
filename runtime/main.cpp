@@ -105,6 +105,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-full-track") g_cfg.full_track = false;
         else if (a == "--no-full-detail-cars") g_cfg.full_detail_cars = false;
         else if (a == "--unlock-tracks") g_cfg.unlock_all_tracks = true;
+        else if (a == "--no-extra-courses") g_cfg.arcade_extra = false;
         else if (a == "--no-pgxp") g_cfg.pgxp = false;
         else if (a == "--no-filter") g_cfg.texture_filter = false;
         else if (a == "--play-fmv") g_cfg.skip_fmv = false;

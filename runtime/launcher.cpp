@@ -50,7 +50,7 @@ constexpr float BAR_Y = H - 120, PILL_T = H - 102, PILL_B = H - 68, PLAY_T = H -
 enum Id {
     ID_NONE, ID_TAB0, ID_TAB1, ID_TAB2, ID_BROWSE, ID_FIND, ID_CONTROLLER, ID_SHOW, ID_EDIT_CONTROLS,
     ID_RES, ID_DISPLAY, ID_WIDESCREEN, ID_HUD, ID_DRAW, ID_PGXP, ID_FILTER, ID_HUD_STYLE, ID_CAR_DETAIL,
-    ID_UNLOCK_TRACKS, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
+    ID_UNLOCK_TRACKS, ID_EXTRA_COURSES, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
 };
 enum Page { PG_GAME, PG_VIDEO, PG_SYSTEM, PG_COUNT, PG_ALL = -1 };
 enum Kind { K_TAB, K_BUTTON, K_PLAY, K_TOGGLE, K_CHOICE, K_LINK };
@@ -335,6 +335,7 @@ void save() {
     set("input", "controller", val(ID_CONTROLLER) == 1 ? "digital" : "dualshock");
     set("launcher", "show", b(val(ID_SHOW)));
     set("dev", "unlock_all_tracks", b(val(ID_UNLOCK_TRACKS)));
+    set("game", "arcade_extra_courses", b(val(ID_EXTRA_COURSES)));
 }
 
 // ------------------------------------------------------------------ layout
@@ -399,6 +400,8 @@ void build() {
                    {L"DualShock (analog sticks)", L"Digital pad"}, config_str("input.controller", "dualshock") == "digital");
     y = row_toggle(PG_GAME, y, ID_SHOW, L"Show this window at startup",
                    L"Off: the game starts at once (--launcher shows it)", config_int("launcher.show", 1) != 0);
+    y = row_toggle(PG_GAME, y, ID_EXTRA_COURSES, L"Extra Arcade courses",
+                   L"SSR11, Autumn Ring Mini and Sunset Coast Road", config_int("game.arcade_extra_courses", 1) != 0);
     y = row_button(PG_GAME, y, ID_EDIT_CONTROLS, L"Controls", L"Bindings are in gtrecomp.ini, [input]",
                    L"Edit controls...");
     card_end(y);

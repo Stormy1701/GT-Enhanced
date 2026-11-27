@@ -25,6 +25,7 @@ const char* kDefaultIni = R"INI(; Gran Turismo recomp settings
 ; Path to the .cue of your Gran Turismo (USA) disc image. Leave empty to
 ; search next to the exe and up to two folders above it (plus their subfolders).
 disc=
+arcade_extra_courses=1   ; Arcade courses 9-11: Special Stage Route 11, Autumn Ring Mini, Sunset Coast Road
 
 [launcher]
 show=1                   ; 1 = show the settings launcher at startup (or run with --launcher)
@@ -224,6 +225,7 @@ void config_load(const std::string& path) {
     g_cfg.full_track = getf("video.full_track", 1) != 0;
     g_cfg.skip_fmv = getf("game.skip_intro", 0) != 0;
     g_cfg.unlock_all_tracks = getf("dev.unlock_all_tracks", 0) != 0;
+    g_cfg.arcade_extra = getf("game.arcade_extra_courses", 1) != 0;
     g_cfg.ai_difficulty = std::clamp((int)getf("game.ai_difficulty", 1), 0, 2);
     g_cfg.auto_repair = getf("game.auto_repair", 0) != 0;
     g_cfg.autosave = getf("game.autosave", 1) != 0;

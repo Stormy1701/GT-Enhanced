@@ -31,6 +31,14 @@ HOOKS = {
     "boot": {},
     "gtos": {
         0x80023C0C: "hook_course_unlocked",  # (course) -> 1 if the Arcade course is selectable (0-3 always)
+        # Extra Arcade courses: SSR11 and Autumn Ring Mini (runtime/arcade_courses.cpp)
+        0x8001B344: "hook_course_menu_setup",  # () course select setup: lock flags of courses 4-7
+        0x80012EEC: "hook_course_pick",        # () picked course -> its COURSE.DAT index
+        0x80019758: "hook_course_picture",     # (n) course preview picture n into VRAM (36 + course, Hi-Fi 44 + i)
+        0x8002BB54: "hook_archive_item",       # (archive, n, dst) unpack an archive item (course pictures are TIMs)
+        0x80018B3C: "hook_course_preview",     # (course id) course preview
+        0x8001E500: "hook_menu_sprite",        # (sprite, ot, x, y) 16-byte menu sprite (course maps among them)
+        0x8001AE8C: "hook_course_records",     # (ot, x, y, ?, course, ...) total record / fastest lap panel
     },
     "gtmenu": {},
     "gtmain": {
@@ -40,6 +48,11 @@ HOOKS = {
         0x800219AC: "hook_car_draw",        # (car, ...) draw one car (body via 0x8006CB7C, then the wheels)
         0x8006D2A4: "hook_wheel_lod",       # (view, ?, wheel detail 0-4) draw one wheel
         0x80026E78: "hook_object_xform",    # (view, object) load the GTE transform for one scenery object
+        0x800275C0: "hook_arcade_course_file",  # (course) -> COURSE.DAT index of "arcade_" + name
+        0x8006EA9C: "hook_course_long_name",  # (course file) -> the course's long name (start title, results)
+        0x8002753C: "hook_arcade_slot",     # (course file) -> slot in the 8-course Arcade list, -1 if absent
+        0x80069F1C: "hook_load_from_spu",   # (buffer) save data block in from SPU RAM
+        0x8006A118: "hook_save_to_spu",     # (buffer) save data block out to SPU RAM (race end)
         # HD race HUD (runtime/gt_hud.cpp): the HUD elements, and the text system they print with
         0x8002C2E0: "hook_draw_tach",       # (ot, x, y, car) tachometer: dial, needle, gear, speed
         0x8002D8C0: "hook_hud_total",       # (ot, x, y) total time
