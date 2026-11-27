@@ -656,6 +656,48 @@ struct HudOverlay::Impl {
         quad(cx - wt / 2, y0, cx + wt / 2, y0, cx + wb / 2, y1, cx - wb / 2, y1, ct, cb);
     }
     // Filled circle, radial gradient from the centre colour to the rim colour.
+    // Polyline of width w with mitred joins (pts: x, y pairs); its edges fade
+    // from c to ce over `feather` px on each side.
+    void stroke(const std::vector<float>& pts, bool closed, float w, float feather, uint32_t c, uint32_t ce) {
+        size_t n = pts.size() / 2;
+        if (n < 2) return;
+        auto P = [&](size_t i, float& x, float& y) { x = pts[2 * i]; y = pts[2 * i + 1]; };
+        // per-vertex offset direction (unit normal / cos of half the turn)
+        std::vector<float> nx(n), ny(n);
+        auto seg_n = [&](size_t i, size_t j, float& ox, float& oy) {
+            float x0, y0, x1, y1;
+            P(i, x0, y0); P(j, x1, y1);
+            float dx = x1 - x0, dy = y1 - y0, l = std::sqrt(dx * dx + dy * dy);
+            if (l <= 1e-6f) { ox = oy = 0; return false; }
+            ox = -dy / l; oy = dx / l;
+            return true;
+        };
+        for (size_t i = 0; i < n; i++) {
+            float ax = 0, ay = 0, bx = 0, by = 0;
+            bool a = (closed || i > 0) && seg_n((i + n - 1) % n, i, ax, ay);
+            bool b = (closed || i + 1 < n) && seg_n(i, (i + 1) % n, bx, by);
+            if (!a) { ax = bx; ay = by; }
+            if (!b) { bx = ax; by = ay; }
+            float mx = ax + bx, my = ay + by, l = std::sqrt(mx * mx + my * my);
+            if (l < 1e-4f) { nx[i] = ax; ny[i] = ay; continue; }
+            mx /= l; my /= l;
+            float k = 1.0f / std::max(0.35f, mx * ax + my * ay);
+            nx[i] = mx * k; ny[i] = my * k;
+        }
+        float h = w * 0.5f, f = h + feather;
+        size_t segs = closed ? n : n - 1;
+        for (size_t s = 0; s < segs; s++) {
+            size_t i = s, j = (s + 1) % n;
+            float x0, y0, x1, y1;
+            P(i, x0, y0); P(j, x1, y1);
+            quad(x0 + nx[i] * h, y0 + ny[i] * h, x1 + nx[j] * h, y1 + ny[j] * h, x1 - nx[j] * h, y1 - ny[j] * h,
+                 x0 - nx[i] * h, y0 - ny[i] * h, c, c);
+            if (feather <= 0) continue;
+            for (float sg : {1.0f, -1.0f})
+                quad(x0 + sg * nx[i] * h, y0 + sg * ny[i] * h, x1 + sg * nx[j] * h, y1 + sg * ny[j] * h,
+                     x1 + sg * nx[j] * f, y1 + sg * ny[j] * f, x0 + sg * nx[i] * f, y0 + sg * ny[i] * f, c, ce);
+        }
+    }
     void disc(float cx, float cy, float r, uint32_t cc, uint32_t ce) {
         const int N = 40;
         for (int i = 0; i < N; i++) {
@@ -940,6 +982,20 @@ struct HudOverlay::Impl {
                 quad(it.x0 + nx, it.y0 + ny, it.x1 + nx, it.y1 + ny, it.x1 - nx, it.y1 - ny, it.x0 - nx, it.y0 - ny, it.c0, it.c0);
                 break;
             }
+            case UiItem::STROKE: stroke(it.pts, it.align == 1, it.r, it.outline, it.c0, it.c1); break;
+            case UiItem::DOT: {
+                const int N = 24;
+                float r0 = it.r, r1 = it.r + it.outline;
+                for (int i = 0; i < N; i++) {
+                    float a0 = i * 6.2831853f / N, a1 = (i + 1) * 6.2831853f / N;
+                    float c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+                    tri(it.x0, it.y0, it.x0 + c0 * r0, it.y0 + s0 * r0, it.x0 + c1 * r0, it.y0 + s1 * r0, it.c0, it.c0, it.c0);
+                    if (it.outline > 0)
+                        quad(it.x0 + c0 * r0, it.y0 + s0 * r0, it.x0 + c1 * r0, it.y0 + s1 * r0, it.x0 + c1 * r1, it.y0 + s1 * r1,
+                             it.x0 + c0 * r1, it.y0 + s0 * r1, it.c0, it.c1);
+                }
+                break;
+            }
             case UiItem::TEXT: {
                 float k = it.r / (fm.base - fm.cap_top > 1 ? fm.base - fm.cap_top : ink_bot - ink_top);
                 float w = width(it.text.c_str(), k);
@@ -966,7 +1022,17 @@ struct HudOverlay::Impl {
 
     void submit(ID3D11DeviceContext* ctx) {
         if (v.empty()) return;
-        if (v.size() > VCAP) v.resize(VCAP - VCAP % 3);
+        // more than the vertex buffer holds: draw it in buffer-sized chunks
+        constexpr size_t CHUNK = VCAP - VCAP % 3;
+        if (v.size() > CHUNK) {
+            std::vector<OV> all = std::move(v);
+            for (size_t k = 0; k < all.size(); k += CHUNK) {
+                v.assign(all.begin() + (std::ptrdiff_t)k, all.begin() + (std::ptrdiff_t)std::min(all.size(), k + CHUNK));
+                submit(ctx);
+            }
+            v.clear();
+            return;
+        }
         D3D11_MAPPED_SUBRESOURCE m;
         if (FAILED(ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
         memcpy(m.pData, v.data(), v.size() * sizeof(OV));

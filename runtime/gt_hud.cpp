@@ -40,10 +40,16 @@ enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FAST
 
 // One printed character and the cell (native px) of its sprite.
 struct Glyph { char ch; uint8_t role, font; int16_t x0, y0, x1, y1; };
+// A car on the course map: centre (native px) and colour (0xBBGGRR).
+struct MapDot { float x, y; uint32_t rgb; };
 struct Frame {
     std::vector<Glyph> glyphs;
     std::vector<std::pair<uint32_t, uint32_t>> elem_pkts;   // packets (24-bit) the HUD elements wrote
     bool any = false;
+    // course map: origin of the map (native px) and its car dots, the player's first
+    bool map = false;
+    float map_x = 0, map_y = 0;
+    std::vector<MapDot> dots;
 };
 Frame building, shown;
 uint8_t role = R_NONE;
@@ -84,6 +90,19 @@ void record(const std::string& text, uint32_t p0, uint32_t p1) {
     }
 }
 
+// Unlink the packets for which drop() holds from the ordering-table entry
+// ot (everything linked in front of its old head old_head).
+template <class F> void unlink(uint32_t ot, uint32_t old_head, F drop) {
+    uint32_t node = ot;
+    for (int guard = 0; guard < 20000; guard++) {
+        uint32_t w = mem_r32(node), next = w & 0xFFFFFF;
+        if (next == old_head || next == 0xFFFFFF) break;
+        uint32_t na = 0x80000000u | next;
+        if (drop(next)) mem_w32(node, (w & 0xFF000000u) | (mem_r32(na) & 0xFFFFFF));
+        else node = na;
+    }
+}
+
 // Run a HUD element with its text captured, then unlink its glyph sprites
 // from its ordering-table chain (everything it linked in front of the old
 // head of the entry). Its other primitives are drawn as usual.
@@ -103,19 +122,79 @@ void element(CPU* c, RecompFunc orig, Role r) {
     building.any = true;
     building.elem_pkts.push_back({pkt0 & 0xFFFFFF, mem_r32(PKT_PTR) & 0xFFFFFF});
     if (glyph_pkts.empty()) return;
-    auto is_glyph = [&](uint32_t a) {
+    unlink(ot, old_head, [&](uint32_t a) {
         for (const auto& g : glyph_pkts) if (a >= g.first && a < g.second) return true;
         return false;
-    };
-    uint32_t node = ot;
-    for (int guard = 0; guard < 20000; guard++) {
-        uint32_t w = mem_r32(node), next = w & 0xFFFFFF;
-        if (next == old_head || next == 0xFFFFFF) break;
-        uint32_t na = 0x80000000u | next;
-        if (is_glyph(next)) mem_w32(node, (w & 0xFF000000u) | (mem_r32(na) & 0xFFFFFF));
-        else node = na;
-    }
+    });
     glyph_pkts.clear();
+}
+
+// ---- course map -------------------------------------------------------------------
+//
+// The map element 0x800301BC (ot, x, y) draws a 96x80 sprite of the course
+// (a pre-drawn 4 bpp image in VRAM) at (x - 16, y + 16) and every car as a
+// 2x2 quad (player red, others green) in a 4x4 black one, centred on
+//   (x - 16 + 48 + (X >> 16) * 163 / 4096,  y + 48 - (Z >> 16) * 163 / 4096)
+// with X/Z the car's world position (car +2228 / +2236, 32-bit). Nothing is
+// drawn when the byte at 0x800CB78C is set.
+//
+// The course geometry gives the same line exactly: every track section
+// (course table, see hooks.cpp) has prev/next section pointers at +4/+8 and
+// its start point at +24 (X) / +32 (Z), so following next from section 0
+// walks the lap. With the HD HUD the sprite and dots are unlinked and the
+// renderer strokes that path (and the dots) at output resolution.
+constexpr uint32_t COURSE_TABLE = 0x800BC1D8;
+constexpr float MAP_K = 163.0f / 4096.0f / 65536.0f;   // map px per world unit
+
+struct CoursePath {
+    uint32_t key[3] = {0, 0, 0};    // course table, its first section, that section's start X
+    std::vector<float> pts;         // map px relative to the dot origin (closed loop when `closed`)
+    bool closed = false;
+} path;
+
+bool course_path() {
+    uint32_t tab = mem_r32(COURSE_TABLE);
+    if (!ram_ptr(tab)) return false;
+    int n = (int)(mem_r32(tab + 4) & 0xFFFF);
+    if (n < 3 || n > 1024) return false;
+    uint32_t s0 = mem_r32(tab + 12);
+    if (!ram_ptr(s0)) return false;
+    uint32_t key[3] = {tab, s0, mem_r32(s0 + 24)};
+    if (std::equal(key, key + 3, path.key)) return !path.pts.empty();
+    std::copy(key, key + 3, path.key);
+    path.pts.clear();
+    path.closed = false;
+    std::vector<float> ctl;   // section start points, map px
+    uint32_t s = s0;
+    for (int k = 0; k < n; k++) {
+        ctl.push_back((float)(int32_t)mem_r32(s + 24) * MAP_K);
+        ctl.push_back(-(float)(int32_t)mem_r32(s + 32) * MAP_K);
+        s = mem_r32(s + 8);
+        if (s == s0) { path.closed = true; break; }
+        if (!ram_ptr(s)) break;
+    }
+    size_t m = ctl.size() / 2;
+    if (m < 3) return false;
+    // Catmull-Rom through the section starts, ~2 points per map pixel
+    auto C = [&](long i, int d) {
+        long j = path.closed ? ((i % (long)m) + (long)m) % (long)m : std::clamp(i, 0L, (long)m - 1);
+        return ctl[2 * (size_t)j + d];
+    };
+    long segs = path.closed ? (long)m : (long)m - 1;
+    for (long i = 0; i < segs; i++) {
+        float len = std::hypot(C(i + 1, 0) - C(i, 0), C(i + 1, 1) - C(i, 1));
+        int sub = std::clamp((int)std::ceil(len * 2.0f), 1, 16);
+        for (int k = 0; k < sub; k++) {
+            float t = (float)k / sub, t2 = t * t, t3 = t2 * t;
+            for (int d = 0; d < 2; d++) {
+                float p0 = C(i - 1, d), p1 = C(i, d), p2 = C(i + 1, d), p3 = C(i + 2, d);
+                path.pts.push_back(0.5f * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+                                           (-p0 + 3 * p1 - 3 * p2 + p3) * t3));
+            }
+        }
+    }
+    if (!path.closed) { path.pts.push_back(C((long)m - 1, 0)); path.pts.push_back(C((long)m - 1, 1)); }
+    return true;
 }
 
 }  // namespace
@@ -125,6 +204,7 @@ void gt_hud_reset() {
     shown = Frame{};
     role = R_NONE;
     glyph_pkts.clear();
+    path = CoursePath{};
 }
 
 bool gt_hud_screen_packet(uint32_t pkt) {
@@ -175,6 +255,46 @@ extern "C" void hook_hud_lap(CPU* c, RecompFunc orig) { element(c, orig, R_LAP);
 extern "C" void hook_hud_position(CPU* c, RecompFunc orig) { element(c, orig, R_POS); }
 extern "C" void hook_draw_tach(CPU* c, RecompFunc orig) { element(c, orig, R_TACH); }
 
+extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
+    uint32_t pkt0 = mem_r32(PKT_PTR), ot = c->r[4];
+    float ox = (float)(int32_t)(c->r[5] - 16) + 48.0f, oy = (float)(int32_t)c->r[6] + 48.0f;
+    if (!g_gt_hud_on || !ram_ptr(ot) || !course_path()) {
+        orig(c);
+        building.elem_pkts.push_back({pkt0 & 0xFFFFFF, mem_r32(PKT_PTR) & 0xFFFFFF});
+        return;
+    }
+    uint32_t old_head = mem_r32(ot) & 0xFFFFFF;
+    orig(c);
+    uint32_t pkt1 = mem_r32(PKT_PTR);
+    building.elem_pkts.push_back({pkt0 & 0xFFFFFF, pkt1 & 0xFFFFFF});
+    if (pkt1 == pkt0 || pkt1 < pkt0 || pkt1 - pkt0 > 0x4000) return;   // map hidden
+    // the course sprite (20-byte 0x64-0x67) and the dot quads (24-byte 0x28-0x2B)
+    std::vector<uint32_t> drop;
+    bool sprite = false;
+    for (uint32_t p = pkt0, len; p < pkt1; p += len) {
+        uint32_t words = mem_r32(p) >> 24;
+        len = 4 * (words + 1);
+        uint8_t cmd = (uint8_t)mem_r8(p + 7);
+        if (words == 4 && (cmd & 0xFC) == 0x64) { sprite = true; drop.push_back(p & 0xFFFFFF); continue; }
+        if (words != 5 || (cmd & 0xFC) != 0x28) continue;
+        drop.push_back(p & 0xFFFFFF);
+        uint32_t rgb = mem_r32(p + 4) & 0xFFFFFF;
+        if (!rgb) continue;   // the black outline
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+        for (int v = 0; v < 4; v++) {
+            float x = (float)(int16_t)mem_r16(p + 8 + 4 * v), y = (float)(int16_t)mem_r16(p + 10 + 4 * v);
+            x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+        }
+        building.dots.push_back({(x0 + x1) * 0.5f, (y0 + y1) * 0.5f, rgb});
+    }
+    if (!sprite) { building.dots.clear(); return; }
+    unlink(ot, old_head, [&](uint32_t a) { return std::find(drop.begin(), drop.end(), a) != drop.end(); });
+    building.map = true;
+    building.any = true;
+    building.map_x = ox;
+    building.map_y = oy;
+}
+
 // ---- HD text (windowed build) ----------------------------------------------------
 
 #ifndef GT_HEADLESS_ONLY
@@ -196,12 +316,54 @@ bool descends(char ch) { return ch == 'g' || ch == 'j' || ch == 'p' || ch == 'q'
 
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, float vy, float vw, float vh, int mode) {
     const Frame& f = shown;
-    if (!f.any || f.glyphs.empty()) return false;
+    if (!f.any || (f.glyphs.empty() && !f.map)) return false;
     float s = vh / 240.0f, content = 320.0f * s;
     // hud=1: the HUD keeps the 4:3 layout, centred; hud=0/2: each side keeps
     // its distance to the screen edge (as the renderer places the game's
     // remaining HUD primitives).
     float centre = vx + (vw - content) * 0.5f;
+    // Course map: the game's look (a white line in a dark border, cars as
+    // dots in a black ring, the player's drawn last), stroked from the course
+    // geometry at output resolution.
+    if (f.map && !path.pts.empty()) {
+        float ox = mode == 1 ? centre : f.map_x >= 160 ? vx + vw - content : vx;
+        float feather = std::max(1.0f, 0.35f * s);
+        UiItem st;
+        st.kind = UiItem::STROKE;
+        st.align = path.closed ? 1 : 0;
+        st.pts.resize(path.pts.size());
+        for (size_t i = 0; i < path.pts.size(); i += 2) {
+            st.pts[i] = ox + (f.map_x + path.pts[i]) * s;
+            st.pts[i + 1] = vy + (f.map_y + path.pts[i + 1]) * s;
+        }
+        st.r = 4.0f * s - 2 * feather;
+        st.outline = feather;
+        st.c0 = rgba(8, 8, 8, 235);
+        st.c1 = rgba(8, 8, 8, 0);
+        out.push_back(st);
+        st.r = 1.9f * s - 2 * feather;
+        st.c0 = WHITE;
+        st.c1 = rgba(255, 255, 255, 0);
+        out.push_back(std::move(st));
+        auto dot = [&](const MapDot& d, float r, uint32_t c) {
+            UiItem it;
+            it.kind = UiItem::DOT;
+            it.x0 = ox + d.x * s;
+            it.y0 = vy + d.y * s;
+            it.r = r * s - feather;
+            it.outline = feather;
+            it.c0 = c;
+            it.c1 = c & 0x00FFFFFFu;
+            out.push_back(it);
+        };
+        auto col = [](uint32_t bgr) { return rgba(bgr & 255, (bgr >> 8) & 255, (bgr >> 16) & 255); };
+        for (size_t i = f.dots.size(); i-- > 1;) dot(f.dots[i], 2.1f, BLACK);
+        for (size_t i = f.dots.size(); i-- > 1;) dot(f.dots[i], 1.25f, col(f.dots[i].rgb));
+        if (!f.dots.empty()) {
+            dot(f.dots[0], 2.1f, BLACK);
+            dot(f.dots[0], 1.25f, col(f.dots[0].rgb));
+        }
+    }
     FontMetrics fm = ov.metrics();
     (void)fm;
     // Group the glyphs into lines (same element, font and sprite row) to

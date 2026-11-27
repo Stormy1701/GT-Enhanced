@@ -46,6 +46,7 @@ HOOKS = {
         0x8002DCC0: "hook_hud_fastest",     # (ot, x, y) fastest lap
         0x8002FC9C: "hook_hud_lap",         # (ot, x, y, car) lap counter
         0x8002FB70: "hook_hud_position",    # (ot, x, y, ...) race position box
+        0x800301BC: "hook_hud_map",         # (ot, x, y) course map sprite + car dots
         0x8006C770: "hook_font_size",       # (size 0-3) select the text font
         0x8006C644: "hook_text_cursor",     # (x, y) place the text cursor
         0x8006C55C: "hook_text_putc",       # (ch) print one character at the cursor
