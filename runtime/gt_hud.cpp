@@ -40,7 +40,7 @@ bool g_gt_hud_edges = false;
 
 namespace {
 
-enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FASTEST, R_TACH, R_TITLE, R_COUNT };
+enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FASTEST, R_TACH, R_TITLE, R_COUNT, R_LAPPOP, R_SPLIT, R_PAUSE };
 
 // One printed character and the cell (native px) of its sprite.
 // rgb: the sprite's tint (0xBBGGRR, 0x808080 = the texture as is).
@@ -64,6 +64,8 @@ uint8_t font_size = 1;
 // packet ranges (24-bit) of the glyph sprites printed by the running element
 std::vector<std::pair<uint32_t, uint32_t>> glyph_pkts;
 constexpr uint32_t PKT_PTR = 0x800BFE7C;   // GPU packet bump pointer
+constexpr uint32_t HUD_OT = 0x800B6398;    // ordering-table entry of the race HUD (pointer)
+constexpr uint32_t MENU_OT = 0x800B6338;   // ordering-table entry of the pause menu (pointer)
 
 bool ram_ptr(uint32_t a) { return a >= 0x80000000u && a < 0x80200000u; }
 
@@ -146,9 +148,18 @@ bool tach_dial_prim(uint32_t p) {
 // Run a HUD element with its text captured, then unlink its glyph sprites
 // from its ordering-table chain (everything it linked in front of the old
 // head of the entry). Its other primitives are drawn as usual.
+// Centred elements (start messages, countdown, the lap and split time
+// pop-ups, the pause menu) stay put; the pop-ups take no (ot, x, y): they
+// print into the HUD's ordering-table entry (HUD_OT) at fixed places. The
+// pause menu (0x8002D198, no arguments) draws its box from the rectangle at
+// 0x800B39D4 and its items, centred in it, into MENU_OT; the selected item
+// blinks red.
+bool centred(Role r) { return r == R_TITLE || r == R_COUNT || r == R_LAPPOP || r == R_SPLIT || r == R_PAUSE; }
+
 void element(CPU* c, RecompFunc orig, Role r) {
     uint32_t pkt0 = mem_r32(PKT_PTR);
-    int shift = r == R_TITLE || r == R_COUNT ? 0 : edge_shift((int)c->r[5]);
+    bool popup = r == R_LAPPOP || r == R_SPLIT;
+    int shift = centred(r) ? 0 : edge_shift((int)c->r[5]);
     c->r[5] += (uint32_t)shift;
     // The position box is a fixed rectangle {x0, y0, x1, y1} (a3, drawn by
     // 0x8006F4D0): moved with its element for the call.
@@ -174,12 +185,12 @@ void element(CPU* c, RecompFunc orig, Role r) {
         role = outer;
         return;
     }
-    if (!g_gt_hud_on || !ram_ptr(c->r[4])) {
+    uint32_t ot = popup ? mem_r32(HUD_OT) : r == R_PAUSE ? mem_r32(MENU_OT) : c->r[4], car = c->r[7];
+    if (!g_gt_hud_on || !ram_ptr(ot)) {
         run();
         building.elem_pkts.push_back({pkt0 & 0xFFFFFF, mem_r32(PKT_PTR) & 0xFFFFFF});
         return;
     }
-    uint32_t ot = c->r[4], car = c->r[7];
     int ex = (int)c->r[5], ey = (int)c->r[6];
     uint32_t old_head = mem_r32(ot) & 0xFFFFFF;
     role = r;
@@ -337,6 +348,9 @@ extern "C" void hook_hud_position(CPU* c, RecompFunc orig) { element(c, orig, R_
 extern "C" void hook_draw_tach(CPU* c, RecompFunc orig) { element(c, orig, R_TACH); }
 extern "C" void hook_hud_title(CPU* c, RecompFunc orig) { element(c, orig, R_TITLE); }
 extern "C" void hook_hud_count(CPU* c, RecompFunc orig) { element(c, orig, R_COUNT); }
+extern "C" void hook_hud_lap_popup(CPU* c, RecompFunc orig) { element(c, orig, R_LAPPOP); }
+extern "C" void hook_hud_split(CPU* c, RecompFunc orig) { element(c, orig, R_SPLIT); }
+extern "C" void hook_pause_menu(CPU* c, RecompFunc orig) { element(c, orig, R_PAUSE); }
 
 extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
     c->r[5] += (uint32_t)edge_shift((int)c->r[5]);
@@ -573,9 +587,13 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         float ox = origin((float)g[i].x0);
         if (g[i].role == R_TACH && g[i].font == 0 && f.tach.on) { i = j; continue; }   // numerals: drawn with the dial
         bool white = g[i].font == 0;   // tachometer numerals
-        // Start messages and countdown: the tint of their sprites (white
-        // texture); the course name is drawn smaller than the 19 px original.
-        bool tinted = g[i].role == R_TITLE || g[i].role == R_COUNT;
+        // Start messages, countdown and pause menu: the tint of their
+        // sprites (white texture: white items, the selected one red); the
+        // course name is drawn smaller than the 19 px original.
+        bool tinted = g[i].role == R_TITLE || g[i].role == R_COUNT || g[i].role == R_PAUSE;
+        // Lap and split time pop-ups: the HUD font (orange) modulated by the
+        // tint the game gives them (red lap time, green / yellow split).
+        bool modulated = g[i].role == R_LAPPOP || g[i].role == R_SPLIT;
         float scale = g[i].role == R_TITLE ? 0.6f : 1.0f;
         // Centre of each character (native px). Digits and symbols keep the
         // centre of their cell (the game's fixed-width timers); a word with
@@ -627,6 +645,17 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
             it.align = 0;
             it.c0 = white ? WHITE : ORANGE_T;
             it.c1 = white ? WHITE_B : ORANGE_B;
+            if (modulated) {
+                uint32_t t = g[k].rgb;
+                auto mod = [&](uint32_t c) {
+                    int o[3];
+                    for (int q = 0; q < 3; q++)
+                        o[q] = std::min(255, (int)((c >> (8 * q)) & 255) * (int)((t >> (8 * q)) & 255) / 128);
+                    return rgba(o[0], o[1], o[2]);
+                };
+                it.c0 = mod(it.c0);
+                it.c1 = mod(it.c1);
+            }
             if (tinted) {
                 uint32_t t = g[k].rgb;
                 auto ch = [&](int sh, float k2) { return std::min(255, (int)(((t >> sh) & 255) * 2 * k2)); };

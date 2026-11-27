@@ -64,6 +64,9 @@ HOOKS = {
         0x800306B0: "hook_hud_title",       # (ot, y, message, second line) race start messages: course name
         0x800305E4: "hook_hud_count",       # (ot, y) start countdown digit / START
         0x800301BC: "hook_hud_map",         # (ot, x, y) course map sprite + car dots
+        0x8002FD94: "hook_hud_lap_popup",   # (?, str) lap time shown mid-screen as a lap ends
+        0x8002FDE8: "hook_hud_split",       # (str) split time against the best lap ("+0.123" / "-0.123")
+        0x8002D198: "hook_pause_menu",      # () in-race pause menu: box + centred items (Continue / Exit ...)
         0x8006C770: "hook_font_size",       # (size 0-3) select the text font
         0x8006C644: "hook_text_cursor",     # (x, y) place the text cursor
         0x8006C55C: "hook_text_putc",       # (ch) print one character at the cursor

@@ -925,8 +925,17 @@ public:
     // in front of every 3D primitive of its display list, so 2D primitives
     // are kept as candidates until the list ends, and a later 3D primitive in
     // the same list demotes them to world sprites.
-    struct Cand { uint32_t start, count; float x0, w; };
+    // hud: written by one of GT's race HUD elements (gt_hud.cpp), so never a
+    // world sprite whatever follows it.
+    struct Cand { uint32_t start, count; float x0, w; bool hud = gt_hud_screen_packet(g_dma_packet); };
     std::vector<Cand> cands;
+    // A 3D primitive follows: the 2D primitives before it in this list are
+    // world sprites, except the race HUD's own. A later packet that happened
+    // to share a pixel with a projected point used to demote the position
+    // box, which then jumped left (unsqueezed) on random frames.
+    void demote_cands() {
+        cands.erase(std::remove_if(cands.begin(), cands.end(), [](const Cand& c) { return !c.hud; }), cands.end());
+    }
     uint32_t flush_gen = 0;
 
     bool hud_active() const { return hud_mode && ws2d() < 1.0f && (frame3d || gte_prims > 30); }
@@ -1077,7 +1086,7 @@ public:
         }
         if (q.empty()) return;
         all_prims++;
-        if (world) { gte_prims++; cands.clear(); }
+        if (world) { gte_prims++; demote_cands(); }
         uint32_t gen = flush_gen, start = (uint32_t)verts.size();
         push(q.data(), (int)q.size(), bm <= 1 ? BLEND_PREMUL : bm == 3 ? 3 : 2, scissor_for(draw));
         if (world || gen != flush_gen || !hud_mode || ws2d() >= 1.0f) return;
@@ -1115,7 +1124,7 @@ public:
         all_prims++;
         if (world) {   // placed through the GTE: counts and sorts like the 3D sprite it replaces
             gte_prims++;
-            cands.clear();
+            demote_cands();
         }
         uint32_t gen = flush_gen, start = (uint32_t)verts.size();
         push(q.data(), (int)q.size(), bm <= 1 ? BLEND_PREMUL : bm == 3 ? 3 : 2, scissor_for(draw));
@@ -1348,7 +1357,7 @@ public:
         if (s.world3d && pad_picture(v, 3, s, in)) return;
         if (s.world3d) {
             gte_prims++;
-            if (g_dma_packet) cands.clear();       // earlier 2D primitives in this list are world sprites
+            if (g_dma_packet) demote_cands();      // earlier 2D primitives in this list are world sprites
             push_prim(v, 3, s);
         } else {
             push_2d(v, 3, s, s);
@@ -1401,7 +1410,7 @@ public:
         RState ls = s;
         ls.textured = false;
         if (s.world3d) {
-            if (g_dma_packet) cands.clear();
+            if (g_dma_packet) demote_cands();
             push_prim(q, 6, ls);
         } else {
             push_2d(q, 6, ls, s);

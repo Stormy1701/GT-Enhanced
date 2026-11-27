@@ -16,6 +16,7 @@
 #include "rt.h"
 #include "pgxp.h"
 #include "gt_hud.h"
+#include <algorithm>
 #include <cstdlib>
 #include <csetjmp>
 #include <vector>
@@ -115,8 +116,8 @@ static const char* module_at_entry() {
 //
 // With full_track, the current section's list is swapped for the whole
 // course for the duration of the call: its own entries first, then every
-// other section nearest first. The game's frustum test still drops what is
-// behind the camera.
+// other section nearest first (minus the ones extra_section_hidden drops).
+// The game's frustum test still drops what is behind the camera.
 constexpr uint32_t COURSE_TABLE = 0x800BC1D8, CUR_SECTION = 0x8008F760;
 constexpr uint32_t SEC_VIS_LIST = 160;
 
@@ -128,6 +129,43 @@ static int course_sections(uint32_t tab) {
         if (p < 0x80010000u || p >= 0x80200000u) return 0;
     }
     return n;
+}
+
+// Section bounding box (draw_sections' own frustum test): at +68 (+108 when
+// mirrored) four int32 (x, z) corners, then int32 y min / max at +32 / +36
+// (1 unit = 1/65536 m). The view keeps the camera at +44/+48/+52 and its
+// rotation at +64.
+//
+// Y points up. A section the game never lists for the current one is
+// skipped when it lies wholly behind the camera, or when it lies wholly
+// below the camera, straddles the camera plane and is within NEAR_SKIP of
+// the camera in plan view: a lower level of the course passing under this
+// spot (SSR11's pit straight is a bridge over a later part of the lap,
+// whose lamp tops end 13 cm under its deck). Such polygons reach behind the
+// camera, average to a small depth and get sorted in front of the road the
+// car is on, so the road at the bottom of the picture vanished under street
+// lights from below. The game's own lists never hold such sections; a level
+// above the camera (driving under the bridge) is kept.
+constexpr double NEAR_SKIP = 64.0 * 65536.0;
+
+static bool extra_section_hidden(uint32_t view, uint32_t sec, bool mirror) {
+    uint32_t b = sec + (mirror ? 108 : 68);
+    double r[3];
+    for (int k = 0; k < 3; k++) r[k] = (int16_t)mem_r16(view + 64 + 12 + 2 * k);   // view-depth row
+    double cx = (int32_t)mem_r32(view + 44), cy = (int32_t)mem_r32(view + 48), cz = (int32_t)mem_r32(view + 52);
+    int back = 0;
+    double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+    for (int i = 0; i < 8; i++) {
+        double x = (int32_t)mem_r32(b + 8 * (i & 3)), z = (int32_t)mem_r32(b + 8 * (i & 3) + 4);
+        double y = (int32_t)mem_r32(b + ((i & 4) ? 36 : 32));
+        if (r[0] * (x - cx) + r[1] * (y - cy) + r[2] * (z - cz) <= 0) back++;
+        x0 = std::min(x0, x); x1 = std::max(x1, x);
+        z0 = std::min(z0, z); z1 = std::max(z1, z);
+    }
+    if (back == 8) return true;
+    if (back == 0 || (int32_t)mem_r32(b + 36) >= cy) return false;
+    double dx = std::max({0.0, x0 - cx, cx - x1}), dz = std::max({0.0, z0 - cz, cz - z1});
+    return dx * dx + dz * dz < NEAR_SKIP * NEAR_SKIP;
 }
 
 // Vblank of the last track draw: the race (or its replay) is on screen.
@@ -151,10 +189,15 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
         ents.push_back(e);
     }
     // the rest of the course, nearest (by index around the lap) first
+    uint32_t view = c->r[4];
+    bool mirror = c->r[6] != 0;
     for (int d = 1; d <= n / 2; d++)
         for (int sgn : {1, -1}) {
             int i = (((int)cur + sgn * d) % n + n) % n;
-            if (!have[(size_t)i]) { have[(size_t)i] = true; ents.push_back((uint16_t)i); }
+            if (have[(size_t)i]) continue;
+            have[(size_t)i] = true;
+            if (extra_section_hidden(view, mem_r32(tab + 12 + 4 * (uint32_t)i), mirror)) continue;
+            ents.push_back((uint16_t)i);
         }
     mem_w16(EXT_SECLIST, (uint32_t)ents.size());
     for (size_t k = 0; k < ents.size(); k++) mem_w16(EXT_SECLIST + 2 + 2 * (uint32_t)k, ents[k]);
