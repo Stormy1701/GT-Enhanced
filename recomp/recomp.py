@@ -48,6 +48,7 @@ HOOKS = {
         0x800219AC: "hook_car_draw",        # (car, ...) draw one car (body via 0x8006CB7C, then the wheels)
         0x8006D2A4: "hook_wheel_lod",       # (view, ?, wheel detail 0-4) draw one wheel
         0x80026E78: "hook_object_xform",    # (view, object) load the GTE transform for one scenery object
+        0x8001C108: "hook_sky",             # (view, ot, model) race sky: dome + mountain ring (gt_sky.cpp)
         0x800275C0: "hook_arcade_course_file",  # (course) -> COURSE.DAT index of "arcade_" + name
         0x8006EA9C: "hook_course_long_name",  # (course file) -> the course's long name (start title, results)
         0x8002753C: "hook_arcade_slot",     # (course file) -> slot in the 8-course Arcade list, -1 if absent

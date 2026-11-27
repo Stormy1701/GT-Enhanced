@@ -98,6 +98,8 @@ static const char* module_at_entry() {
     gt_track_vblank_reset();
     void arcade_courses_exec();
     arcade_courses_exec();
+    void gt_sky_exec();
+    gt_sky_exec();
     rt_log(LOG_BIOS, "exec: %08x+%x stub %08x -> %s entry %08x (%x bytes) gp=%08x sp=%08x", taddr, tsize, pc,
            module_at_entry(), entry, size, gp, g_exec.sp);
     if (!g_exec_armed) rt_fatal("exec outside the top-level loop");

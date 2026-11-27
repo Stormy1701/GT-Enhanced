@@ -21,6 +21,7 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures, and the camera's sub-unit position restored to scenery transforms); visual check in motion pending |
 | Full-detail cars | Working (`full_detail_cars=1`): opponents keep their near model and wheels at any distance |
 | Whole-track draw distance | Working (`full_track=1`): every track section is considered each frame, past the GTE's 32767-unit depth limit, with no extra emulated cost |
+| HD skies | Working (`hd_sky=1`, windowed build): each course's low-poly sky dome is replaced by an 8192x2304 panorama from `tools/hd_sky.py` (gradients measured from the original domes, plus new clouds, sun and halo, stars and city glow at night); the game's own ring of distant mountains / skyline still draws on top |
 
 ## Building
 
@@ -54,6 +55,11 @@ Settings are in `gtrecomp.ini` (written on first run): resolution, widescreen, H
 filtering and every controller binding. In the game's options, set the controller to analog to get
 proportional steering, throttle and brake. The pad's Back / View / Create button opens the in-game
 settings menu.
+
+**HD skies** are generated, not extracted: `py -3.12 tools/hd_sky.py build/bin/hd` writes `sky_<course>.png` for
+every course (a few minutes; `--only end,testline` for some, `--size` for another resolution). Without them the
+game's sky is drawn as before. `GT_SKYLOG=1` dumps the sky model of the course raced (`sky_<course>.bin`), and
+`tools/sky_model.py` turns it into a reference panorama of the original sky.
 
 Headless runs for testing: `gtrecomp.exe --headless --frames N --dump-every K --press start@5000+4,cross@5500+4`.
 

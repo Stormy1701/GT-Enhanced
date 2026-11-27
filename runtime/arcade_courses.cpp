@@ -441,6 +441,10 @@ int debug_course_index() {
 
 }  // namespace
 
+// GTMAIN: the COURSE.DAT name of the course being raced ("arcade_ssr5", "hifi_..."),
+// empty outside GTMAIN.
+std::string gt_course_name() { return main_course_name(mem_r8(MAIN_COURSE_FILE)); }
+
 // A new executable starts with nothing swapped and the game's own VRAM.
 void arcade_courses_exec() { g_session = -1; g_map_drawn[0] = g_map_drawn[1] = false; }
 

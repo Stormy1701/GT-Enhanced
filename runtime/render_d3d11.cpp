@@ -14,13 +14,13 @@
 #include "gameplay.h"
 #include "hd_assets.h"
 #include "hud_hd.h"
+#include "gt_sky.h"
 #include "gt_hud.h"
 #include "pgxp.h"
 #include "render.h"
 #include "rt.h"
 #include "ui.h"
 
-extern "C" uint32_t gte_cfc2(CPU*, int r);   // gte.cpp: GTE control register (H, OFX, OFY for the HD sky)
 
 int config_int(const char* key, int def);
 void gte_stats_dump();
@@ -132,7 +132,8 @@ float4 ps_main(PSIn i) : SV_Target {
         // HD sky: equirectangular panorama looked up by the world direction
         // of the pixel (the camera matrix maps view y-down to world y-up), zenith at the top.
         float3 d = normalize(float3(i.uv, i.skyz));
-        float2 e = float2(atan2(d.x, d.z) * 0.15915494 + 0.5, acos(clamp(d.y, -1.0, 1.0)) * 0.31830989);
+        // rows cover elevations 90 down to -10 degrees (tools/hd_sky.py EL_MIN)
+        float2 e = float2(atan2(d.x, d.z) * 0.15915494 + 0.5, saturate(acos(clamp(d.y, -1.0, 1.0)) * 0.57295780));
         return float4(hdtex.SampleLevel(lin, e, 0).rgb, 1.0);
     }
     if (flags & 256) {
@@ -389,15 +390,15 @@ public:
         g_gt_hud_edges = g_cfg.widescreen && hud_mode == 2;   // ...and move out to the screen edges
         menu_hd = font_ok && want_menu;
         dirty.push_back({0, 0, 1024, 512});
-        if (ok && config_int("video.menu_art", 0)) {
-            char buf[MAX_PATH];
-            std::string dir = "hd";
-            if (GetModuleFileNameA(nullptr, buf, MAX_PATH)) {
-                dir = buf;
-                dir = dir.substr(0, dir.find_last_of("\\/") + 1) + "hd";
-            }
-            hd.init(dev, ctx, dir);
+        std::string hd_dir = "hd";   // the asset folder next to the exe
+        char buf[MAX_PATH];
+        if (GetModuleFileNameA(nullptr, buf, MAX_PATH)) {
+            hd_dir = buf;
+            hd_dir = hd_dir.substr(0, hd_dir.find_last_of("\\/") + 1) + "hd";
         }
+        if (ok && config_int("video.menu_art", 0)) hd.init(dev, ctx, hd_dir);
+        // HD race skies: only images named sky_*.png are used from this instance
+        if (ok && g_cfg.hd_sky) skies_ok = skies.init(dev, ctx, hd_dir);
     }
 
     uint16_t* vram() override { return soft->vram(); }
@@ -1197,49 +1198,44 @@ public:
         }
     }
 
-    // HD sky (hd/sky_<track>.png, tools/hd_sky.py): the race sky is a dome
-    // of 64x64 panels linked at the deepest ordering-table entry, drawn first.
-    // Its first polygon in a display list becomes one quad over the whole
-    // drawing area that looks the panorama up per pixel from the camera's
-    // view direction; the dome's own polygons are dropped. Camera: rotation
-    // at 0x8007175C (view = M (world - P), 4.12), GTE H / OFX / OFY and the
-    // widescreen factor, so the horizon sits where the game's projection
-    // puts it.
+    // HD sky (hd/sky_<course>.png, tools/hd_sky.py; gt_sky.cpp). GT links
+    // its race sky into the two deepest entries of the ordering table: the
+    // sky / ground fills and a Gouraud dome, then a ring of textured mountain
+    // (or skyline) panels. The first polygon of a display list there becomes
+    // one quad over the drawing area that looks the panorama up per pixel from
+    // the camera's view direction; the fills and the dome are dropped, the
+    // ring is drawn over it as usual. Camera: the rotation and GTE H / OFX /
+    // OFY the sky was projected with, and the widescreen factor, so the
+    // horizon sits where the game's projection puts it.
+    HdAssets skies;              // only the named sky_*.png images (no upload matching)
+    bool skies_ok = false;
     uint32_t sky_list = ~0u;
-    bool sky_hd(const RState& s) {
-        if (!g_in_race || !g_cfg.hd_sky || !hd.active()) return false;
-        static const char* const names[12] = {nullptr, "sky_pine_hills", "sky_chalk_canyon", "sky_black_sail",
-                                              "sky_ultimate", "sky_ccr", "sky_liberty_city", "sky_motorplex",
-                                              "sky_colosseum", "sky_the_pit", "sky_red_pike", "sky_death_bowl"};
-        uint32_t type = mem_r32(0x80079BE4);   // track type 1..11 (race tracks, then arenas)
-        if (type < 1 || type > 11) return false;
-        ID3D11ShaderResourceView* srv = hd.named(names[type]);
+    bool sky_prim(const RState& s) {
+        GtSkyView sv;
+        if (!skies_ok || !g_cfg.hd_sky || !g_dma_ot_entry || !gt_sky_view(g_dma_ot_entry, &sv)) return false;
+        ID3D11ShaderResourceView* srv = skies.named(sv.name);
         if (!srv) return false;
-        gte_prims++;
         all_prims++;
-        if (sky_list == g_dma_list_no) return true;
-        sky_list = g_dma_list_no;
-        float M[9];
-        for (int k = 0; k < 9; k++) M[k] = (float)(int16_t)mem_r16(0x8007175C + 2 * k) / 4096.0f;
-        float H = (float)(gte_cfc2(nullptr, 26) & 0xFFFF);
-        float ofx = (float)(int32_t)gte_cfc2(nullptr, 24) / 65536.0f, ofy = (float)(int32_t)gte_cfc2(nullptr, 25) / 65536.0f;
-        float ws = (float)pgxp_ws_scale();
-        if (H < 1) return false;
-        uint32_t tex = (uint32_t)(F_HD | F_RAW) << 22;
-        auto mk = [&](float x, float y) {
-            float vx = (x - (float)s.clip_x0 - ofx) / (H * ws), vy = (y - (float)s.clip_y0 - ofy) / H, vz = 1.0f;
-            // world direction = M^T * view direction
-            float wx = M[0] * vx + M[3] * vy + M[6] * vz;
-            float wy = M[1] * vx + M[4] * vy + M[7] * vz;
-            float wz = M[2] * vx + M[5] * vy + M[8] * vz;
-            uint32_t zb;
-            memcpy(&zb, &wz, 4);
-            return HwVtx{x, y, 1.0f, 0xFFFFFFFFu, wx, wy, tex, 8u, zb};
-        };
-        float x0 = (float)s.clip_x0, y0 = (float)s.clip_y0, x1 = (float)s.clip_x1 + 1, y1 = (float)s.clip_y1 + 1;
-        HwVtx q[6] = {mk(x0, y0), mk(x1, y0), mk(x0, y1), mk(x1, y0), mk(x1, y1), mk(x0, y1)};
-        push(q, 6, BLEND_PREMUL, scissor_for(s), srv);
-        return true;
+        if (sky_list != g_dma_list_no) {
+            sky_list = g_dma_list_no;
+            const float* M = sv.m;
+            float ws = (float)pgxp_ws_scale();
+            uint32_t tex = (uint32_t)(F_HD | F_RAW) << 22;
+            auto mk = [&](float x, float y) {
+                float vx = (x - (float)s.clip_x0 - sv.ofx) / (sv.h * ws), vy = (y - (float)s.clip_y0 - sv.ofy) / sv.h, vz = 1.0f;
+                // world direction = M^T * view direction
+                float wx = M[0] * vx + M[3] * vy + M[6] * vz;
+                float wy = M[1] * vx + M[4] * vy + M[7] * vz;
+                float wz = M[2] * vx + M[5] * vy + M[8] * vz;
+                uint32_t zb;
+                memcpy(&zb, &wz, 4);
+                return HwVtx{x, y, 1.0f, 0xFFFFFFFFu, wx, wy, tex, 8u, zb};
+            };
+            float x0 = (float)s.clip_x0, y0 = (float)s.clip_y0, x1 = (float)s.clip_x1 + 1, y1 = (float)s.clip_y1 + 1;
+            HwVtx q[6] = {mk(x0, y0), mk(x1, y0), mk(x0, y1), mk(x1, y0), mk(x1, y1), mk(x0, y1)};
+            push(q, 6, BLEND_PREMUL, scissor_for(s), srv);
+        }
+        return !s.textured;   // the ring of mountains still draws
     }
 
     // Race position markers ("1ST" / "2ND" / "3RD" over the three leading
@@ -1352,7 +1348,7 @@ public:
             float mx = std::max({v[0].w, v[1].w, v[2].w});
             for (auto& x : v) x.w /= mx;
         }
-        if (s.world3d && g_dma_backdrop && sky_hd(s)) return;
+        if (sky_prim(s)) return;
         if (s.world3d && s.textured && g_dma_packet && (text_glyph_2d(v, 3, s, s, true) || word_3d(v, s))) return;
         if (s.world3d && pad_picture(v, 3, s, in)) return;
         if (s.world3d) {
