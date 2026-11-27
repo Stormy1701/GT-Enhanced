@@ -27,7 +27,7 @@ set(RUNTIME_SOURCES
 
 if(NOT GT_HEADLESS_ONLY)
   list(APPEND RUNTIME_SOURCES runtime/host_win32.cpp runtime/render_d3d11.cpp runtime/input.cpp runtime/pad_hid.cpp
-    runtime/hud_hd.cpp runtime/hd_assets.cpp runtime/ingame_menu.cpp runtime/gt_stubs.cpp)
+    runtime/hud_hd.cpp runtime/hd_assets.cpp runtime/ingame_menu.cpp runtime/launcher.cpp runtime/gt_stubs.cpp)
 endif()
 
 add_library(gtgen STATIC ${GT_GEN_SOURCES})

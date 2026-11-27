@@ -29,6 +29,8 @@ static void usage() {
             "  --dump-every N        headless: write frame/VRAM BMPs every N frames\n"
             "  --press LIST          headless: scripted input, e.g. start@300,cross@420+10\n"
             "  --log MASK            log channels (hex): 1 bios 2 cd 4 dma 8 irq 10 gpu 20 spu 40 mem 80 dispatch\n"
+            "  --unlock-tracks       every Arcade course selectable (testing; the save is not changed)\n"
+            "  --launcher / --no-launcher   show / skip the settings window\n"
             "  --no-widescreen --no-pgxp --no-filter\n");
 }
 
@@ -71,6 +73,23 @@ std::string find_disc() {
 int main(int argc, char** argv) {
 #ifndef GT_HEADLESS_ONLY
     config_load("gtrecomp.ini");
+    // Settings launcher, unless the command line already says what to run.
+    {
+        bool force = false, skip = false;
+        for (int i = 1; i < argc; i++) {
+            std::string a = argv[i];
+            if (a == "--launcher") force = true;
+            else if (a == "--no-launcher" || a == "--disc" || a == "--headless" || a == "--press" || a == "--shots" ||
+                     a == "--test-func" || a == "--mc-selftest" || a == "--mc-selftest-keep" || a == "--frames")
+                skip = true;
+        }
+        int config_int(const char* key, int def);
+        bool run_launcher(const std::string& ini_path);
+        if (force || (!skip && config_int("launcher.show", 1))) {
+            if (!run_launcher("gtrecomp.ini")) return 0;
+            config_load("gtrecomp.ini");
+        }
+    }
 #endif
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];

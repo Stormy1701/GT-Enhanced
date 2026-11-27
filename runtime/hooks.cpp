@@ -259,6 +259,16 @@ extern "C" void hook_car_draw(CPU* c, RecompFunc orig) {
     events_thaw(c);
 }
 
+// GTOS 0x80023C0C (course) -> 1 when that Arcade course can be picked. Courses
+// 0-3 always can; 4-7 unlock from the clear flags in the system data
+// (0x80081778 + 4 * course). The 8-11 queries gate other rewards and are left
+// alone. Testing option: only the answer changes, nothing is written to the save.
+extern "C" void hook_course_unlocked(CPU* c, RecompFunc orig) {
+    uint32_t course = c->r[4];
+    orig(c);
+    if (g_cfg.unlock_all_tracks && course < 8) c->r[2] = 1;
+}
+
 extern "C" void hook_wheel_lod(CPU* c, RecompFunc orig) {
     if (g_cfg.full_detail_cars && c->r[31] == RA_CAR_WHEEL) c->r[6] = 0;
     orig(c);

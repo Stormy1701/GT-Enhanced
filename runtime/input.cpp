@@ -26,6 +26,12 @@ const char* kDefaultIni = R"INI(; Gran Turismo recomp settings
 ; search next to the exe and up to two folders above it (plus their subfolders).
 disc=
 
+[launcher]
+show=1                   ; 1 = show the settings launcher at startup (or run with --launcher)
+
+[dev]
+unlock_all_tracks=0      ; testing: every Arcade course selectable (the save is not changed)
+
 [video]
 render_width=2560        ; internal resolution (2560x1440 = 1440p)
 render_height=1440

@@ -29,7 +29,9 @@ EXES = [
 # Enhancement hooks per module: runtime/hooks.cpp wraps these functions.
 HOOKS = {
     "boot": {},
-    "gtos": {},
+    "gtos": {
+        0x80023C0C: "hook_course_unlocked",  # (course) -> 1 if the Arcade course is selectable (0-3 always)
+    },
     "gtmenu": {},
     "gtmain": {
         0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one

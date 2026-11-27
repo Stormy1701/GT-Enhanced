@@ -33,6 +33,11 @@ ninja -C build/bin
 build/bin/gtrecomp.exe
 ```
 
+At startup a launcher window picks the disc image and the main settings (Game / Video / System);
+`--no-launcher` or `show=0` under `[launcher]` skips it. **System > Testing > Unlock all Arcade courses**
+(`unlock_all_tracks=1` under `[dev]`, or `--unlock-tracks`) makes all eight Arcade courses selectable
+without touching the save: it only changes the answer of the game's course-unlock check (`GTOS 0x80023C0C`).
+
 Settings are in `gtrecomp.ini` (written on first run): resolution, widescreen, HUD layout, PGXP, texture
 filtering and every controller binding. In the game's options, set the controller to analog to get
 proportional steering, throttle and brake. The pad's Back / View / Create button opens the in-game
