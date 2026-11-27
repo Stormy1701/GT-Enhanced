@@ -31,7 +31,10 @@ HOOKS = {
     "boot": {},
     "gtos": {},
     "gtmenu": {},
-    "gtmain": {},
+    "gtmain": {
+        0x80025098: "hook_draw_sections",
+        0x8007029C: "hook_prim_buffer",     # (i) select GPU packet arena i for the frame   # (view, ?, mirror) cull + draw the track sections visible from the current one
+    },
     "gtend": {},
 }
 

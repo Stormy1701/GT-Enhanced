@@ -57,3 +57,10 @@ if(WIN32)
       d2d1 dwrite dwmapi)
   endif()
 endif()
+
+# Debug: GT_WATCH=lo:hi logs writes to a RAM range with the writing function.
+option(GT_WATCH "Build with memory write watch + function entry tracking" OFF)
+if(GT_WATCH)
+  target_compile_definitions(gtgen PRIVATE RT_WATCH=1)
+  target_compile_definitions(gtrecomp PRIVATE RT_WATCH=1)
+endif()

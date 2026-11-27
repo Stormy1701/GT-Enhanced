@@ -17,10 +17,10 @@ extern CPU g_cpu;
 // Physical 0x00800000-0x00FFFFFF (KSEG0 0x80800000+): unused on the PS1, backed
 // by host memory for enhancements. The 2MB main RAM keeps its mirroring.
 constexpr uint32_t EXT_RAM_BASE = 0x00800000, EXT_RAM_SIZE = 0x00800000;
-constexpr uint32_t EXT_ZONES = 0x80800000, EXT_ZONES_END = 0x80A00000;   // track zones (hooks.cpp)
-// Race primitive arenas (hooks.cpp). GPU packets link with 24-bit
-// addresses, so these must stay below 0x81000000.
-constexpr uint32_t EXT_PRIM = 0x80A00000, EXT_PRIM_SIZE = 0x00100000;     // two arenas
+constexpr uint32_t EXT_SECLIST = 0x80800000;                              // full-track section list (hooks.cpp)
+// GPU packet arenas for full-track drawing (hooks.cpp). Packets link with
+// 24-bit addresses, so these must stay below 0x81000000.
+constexpr uint32_t EXT_PRIM = 0x80A00000, EXT_PRIM_SIZE = 0x00100000;     // per arena, two arenas
 constexpr uint32_t EXT_HEAP = 0x80C00000, EXT_HEAP_END = 0x81000000;     // malloc overflow arena (bios.cpp)
 extern uint8_t g_ext_ram[EXT_RAM_SIZE];
 

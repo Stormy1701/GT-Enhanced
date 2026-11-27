@@ -15,6 +15,7 @@
 // executable then starts on a fresh host stack.
 #include "rt.h"
 #include <csetjmp>
+#include <vector>
 
 bool g_in_race;
 float g_pad_throttle = 1.0f, g_pad_brake = 1.0f;   // analogue travel from the pad layer (input.cpp)
@@ -92,6 +93,88 @@ static const char* module_at_entry() {
            module_at_entry(), entry, size, gp, g_exec.sp);
     if (!g_exec_armed) rt_fatal("exec outside the top-level loop");
     longjmp(g_exec_jmp, 1);
+}
+
+// ------------------------------------------------------------------ track draw distance
+//
+// GTMAIN draws the track as ~100 sections. *(0x800BC1D8) is the course
+// table: +4 low half = section count, +12 = section pointers. Each section
+// has, at +160, a precomputed visibility list (u16 count, then u16 entries:
+// section index in the low 14 bits, a 2-bit class above). draw_sections
+// (0x80025098) takes the current section's (*(0x8008F760)) list, frustum
+// tests each listed section's bounding box and draws the survivors, so only
+// the next few hundred metres of track ever appear.
+//
+// With full_track, the current section's list is swapped for the whole
+// course for the duration of the call: its own entries first, then every
+// other section nearest first. The game's frustum test still drops what is
+// behind the camera.
+constexpr uint32_t COURSE_TABLE = 0x800BC1D8, CUR_SECTION = 0x8008F760;
+constexpr uint32_t SEC_VIS_LIST = 160;
+
+static int course_sections(uint32_t tab) {
+    int n = (int)(mem_r32(tab + 4) & 0xFFFF);
+    if (n <= 0 || n > 1024) return 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t p = mem_r32(tab + 12 + 4 * i);
+        if (p < 0x80010000u || p >= 0x80200000u) return 0;
+    }
+    return n;
+}
+
+extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
+    uint32_t tab = mem_r32(COURSE_TABLE);
+    int n = (tab >= 0x80010000u && tab < 0x80200000u) ? course_sections(tab) : 0;
+    uint32_t cur = mem_r32(CUR_SECTION);
+    if (!g_cfg.full_track || !n || cur >= (uint32_t)n) { orig(c); return; }
+    uint32_t sec = mem_r32(tab + 12 + 4 * cur);
+    uint32_t list = mem_r32(sec + SEC_VIS_LIST);
+    if (list < 0x80010000u || list >= 0x80200000u) { orig(c); return; }
+    std::vector<uint16_t> ents;
+    std::vector<bool> have((size_t)n, false);
+    int cnt = (int)mem_r16(list);
+    for (int k = 0; k < cnt && k < 256; k++) {
+        uint16_t e = (uint16_t)mem_r16(list + 2 + 2 * k);
+        if ((e & 0x3FFF) < (uint32_t)n) have[e & 0x3FFF] = true;
+        ents.push_back(e);
+    }
+    // the rest of the course, nearest (by index around the lap) first
+    for (int d = 1; d <= n / 2; d++)
+        for (int sgn : {1, -1}) {
+            int i = (((int)cur + sgn * d) % n + n) % n;
+            if (!have[(size_t)i]) { have[(size_t)i] = true; ents.push_back((uint16_t)i); }
+        }
+    mem_w16(EXT_SECLIST, (uint32_t)ents.size());
+    for (size_t k = 0; k < ents.size(); k++) mem_w16(EXT_SECLIST + 2 + 2 * (uint32_t)k, ents[k]);
+    mem_w32(sec + SEC_VIS_LIST, EXT_SECLIST);
+    // The extra sections must not cost emulated time, or the game (which
+    // runs its simulation against the CPU budget) slows down: keep only the
+    // share of the cycles that the original list stands for.
+    // and the GTE projects past its 32767-unit depth limit (gte.cpp g_gte_far)
+    extern bool g_gte_far;
+    uint64_t c0 = c->cycles;
+    g_gte_far = true;
+    orig(c);
+    g_gte_far = false;
+    uint64_t used = c->cycles - c0;
+    if (!ents.empty()) c->cycles = c0 + used * (uint64_t)cnt / ents.size();
+    mem_w32(sec + SEC_VIS_LIST, list);
+}
+
+// GPU packets go to one of two 128 KB arenas (bases 0x800BFE88[2], size
+// 0x800BFE78) through a bump pointer at 0x800BFE7C with its limit at
+// 0x800BFE80; set_buffer (0x8007029C, a0 = 0/1) selects one each frame. The
+// whole track needs several times that, and the second arena ends just below
+// the stack, so with full_track both move to 1 MB arenas in extension RAM.
+constexpr uint32_t PKT_PTR = 0x800BFE7C, PKT_END = 0x800BFE80;
+
+extern "C" void hook_prim_buffer(CPU* c, RecompFunc orig) {
+    uint32_t i = c->r[4] & 1;
+    orig(c);
+    if (!g_cfg.full_track) return;
+    uint32_t base = EXT_PRIM + i * EXT_PRIM_SIZE;
+    mem_w32(PKT_PTR, base);
+    mem_w32(PKT_END, base + EXT_PRIM_SIZE);
 }
 
 // ------------------------------------------------------------------ per frame

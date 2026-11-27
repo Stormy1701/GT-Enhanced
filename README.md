@@ -17,7 +17,7 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | 1440p internal resolution, true 16:9 | Working: wider 3D field of view, HUD at the edges, menus kept 4:3 |
 | Xbox / DualSense / DualShock 4 / keyboard | Presented to the game as a DualShock: left stick steers, triggers drive gas / brake on the right stick, rumble from the game's motors |
 | Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures); visual check in motion pending |
-| Whole-track draw distance | To do: GT's own culling still needs reverse engineering |
+| Whole-track draw distance | Working (`full_track=1`): every track section is considered each frame, past the GTE's 32767-unit depth limit, with no extra emulated cost |
 
 ## Building
 
@@ -49,5 +49,10 @@ Headless runs for testing: `gtrecomp.exe --headless --frames N --dump-every K --
 - **Controller.** GT talks to the pad port directly (PsyQ libpad over SIO), so the runtime emulates the
   serial port and a DualShock, including analog and config mode and the motors (`runtime/sio_pad.cpp`).
   Its interrupt handler runs from the kernel's priority chains, which the HLE kernel implements.
+- **Draw distance.** GT draws each course as ~100 sections, and every section carries a precomputed list
+  of the 11-22 sections visible from it. A hook on the section drawer (`0x80025098`) swaps in the whole
+  course for the duration of the call (the game's own frustum test still culls), projects past the GTE's
+  depth limit, moves the GPU packet arenas to extension RAM, and charges only the original share of the
+  CPU time so race timing is unchanged.
 - **Rendering.** A software rasterizer keeps authoritative native VRAM, and every primitive is also drawn
   by Direct3D 11 into a scaled render target. Widescreen widens the GTE projection itself.
