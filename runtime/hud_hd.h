@@ -81,7 +81,9 @@ struct UiItem {
     // LINE: x0,y0 -> x1,y1, width r. STROKE: polyline pts (x, y pairs; closed
     // when align is 1), width r, colour c0, edges fading over `outline` px to
     // c1. DOT: disc at x0,y0, radius r, colour c0, fading over `outline` px to c1.
-    enum Kind : uint8_t { RECT, RRECT, DISC, TEXT, LINE, STROKE, DOT } kind = RECT;
+    // QUAD: convex quad pts (4 x, y pairs), colour c0 on the first two corners
+    // and c1 on the last two, edges fading out over `outline` px.
+    enum Kind : uint8_t { RECT, RRECT, DISC, TEXT, LINE, STROKE, DOT, QUAD } kind = RECT;
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // TEXT: x0 = anchor (see align), y0 = centre of the cap height
     float r = 0;                             // RRECT corner radius, DISC radius, TEXT cap height
     uint32_t c0 = 0xFFFFFFFF, c1 = 0xFFFFFFFF;   // top / bottom (DISC: centre / rim)

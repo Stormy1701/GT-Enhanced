@@ -983,6 +983,28 @@ struct HudOverlay::Impl {
                 break;
             }
             case UiItem::STROKE: stroke(it.pts, it.align == 1, it.r, it.outline, it.c0, it.c1); break;
+            case UiItem::QUAD: {
+                if (it.pts.size() < 8) break;
+                const float* q = it.pts.data();
+                quad(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], it.c0, it.c1);
+                if (it.outline <= 0) break;
+                // feathered edges: each side pushed out along its normal, fading to transparent
+                float cx = (q[0] + q[2] + q[4] + q[6]) * 0.25f, cy = (q[1] + q[3] + q[5] + q[7]) * 0.25f;
+                const uint32_t col[4] = {it.c0, it.c0, it.c1, it.c1};
+                for (int e = 0; e < 4; e++) {
+                    int f2 = (e + 1) & 3;
+                    float ax = q[2 * e], ay = q[2 * e + 1], bx = q[2 * f2], by = q[2 * f2 + 1];
+                    float dx = bx - ax, dy = by - ay, l = std::sqrt(dx * dx + dy * dy);
+                    if (l <= 1e-4f) continue;
+                    float nx = -dy / l, ny = dx / l;
+                    if (nx * ((ax + bx) * 0.5f - cx) + ny * ((ay + by) * 0.5f - cy) < 0) { nx = -nx; ny = -ny; }
+                    nx *= it.outline; ny *= it.outline;
+                    uint32_t ca = col[e], cb = col[f2];
+                    tri(ax, ay, bx, by, bx + nx, by + ny, ca, cb, cb & 0x00FFFFFFu);
+                    tri(ax, ay, bx + nx, by + ny, ax + nx, ay + ny, ca, cb & 0x00FFFFFFu, ca & 0x00FFFFFFu);
+                }
+                break;
+            }
             case UiItem::DOT: {
                 const int N = 24;
                 float r0 = it.r, r1 = it.r + it.outline;

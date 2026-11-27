@@ -26,6 +26,7 @@
 // CPU time (and the race timing) is unchanged.
 #include "gt_hud.h"
 #include "rt.h"
+#include "pgxp.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -33,16 +34,20 @@
 #include <string>
 
 bool g_gt_hud_on = false;
+bool g_gt_hud_edges = false;
 
 namespace {
 
-enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FASTEST, R_TACH };
+enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FASTEST, R_TACH, R_TITLE, R_COUNT };
 
 // One printed character and the cell (native px) of its sprite.
-struct Glyph { char ch; uint8_t role, font; int16_t x0, y0, x1, y1; };
+// rgb: the sprite's tint (0xBBGGRR, 0x808080 = the texture as is).
+struct Glyph { char ch; uint8_t role, font; int16_t x0, y0, x1, y1; uint32_t rgb; };
 // A car on the course map: centre (native px) and colour (0xBBGGRR).
 struct MapDot { float x, y; uint32_t rgb; };
+struct Tach { bool on = false; float x = 0, y = 0, rpm = 0, full = 1; int n = 0, red = 0; };
 struct Frame {
+    Tach tach;
     std::vector<Glyph> glyphs;
     std::vector<std::pair<uint32_t, uint32_t>> elem_pkts;   // packets (24-bit) the HUD elements wrote
     bool any = false;
@@ -85,7 +90,7 @@ void record(const std::string& text, uint32_t p0, uint32_t p1) {
         if (ci >= text.size()) break;
         int16_t x = (int16_t)mem_r16(p + 8), y = (int16_t)mem_r16(p + 10);
         int w = mem_r16(p + 16), h = mem_r16(p + 18);
-        building.glyphs.push_back({text[ci], role, font_size, x, y, (int16_t)(x + w), (int16_t)(y + h)});
+        building.glyphs.push_back({text[ci], role, font_size, x, y, (int16_t)(x + w), (int16_t)(y + h), mem_r32(p + 4) & 0xFFFFFF});
         ci++;
     }
 }
@@ -106,25 +111,99 @@ template <class F> void unlink(uint32_t ot, uint32_t old_head, F drop) {
 // Run a HUD element with its text captured, then unlink its glyph sprites
 // from its ordering-table chain (everything it linked in front of the old
 // head of the entry). Its other primitives are drawn as usual.
+// Widescreen with hud=2: the HUD elements of each half are moved out by the
+// width the 16:9 picture adds on that side, in the game's own 320x240
+// coordinates, so every primitive (boxes, dial, text) moves together. The
+// renderer squeezes the race HUD about the screen centre (render_d3d11.cpp),
+// so native x -53 lands at the left edge of the 16:9 picture.
+int edge_shift(int x) {
+    if (!g_gt_hud_edges || !pgxp_ws_active()) return 0;
+    double ws = pgxp_ws_scale();
+    if (ws >= 1.0 || ws <= 0.1) return 0;
+    int d = (int)std::lround(160.0 / ws - 160.0);
+    return x < 160 ? -d : d;
+}
+
+// The tachometer's own geometry (0x8002C530 builds it, 0x8002BFF0 draws it):
+// tick i of n at angle 1399 + 2298 * i / (n - 1) (4096 per turn, y down)
+// about (x + 36, y + 36); the band runs from radius 32 to 39 (black, red from
+// tick `red` on), major ticks (every 4th, white) span the band, the others
+// (grey) start at radius 34.75 (odd) / 33.4 (even); numeral i / 4 sits at
+// radius 26. The needle (0x8002C2E0) is the quad (37.6, +-0.56) (-9.75,
+// +-1.5) turned to 1399 + 2298 * rpm / full. The game rounds all of this to
+// whole pixels; the HD HUD draws it exactly instead.
+
+bool tach_dial_prim(uint32_t p) {
+    uint32_t words = mem_r32(p) >> 24;
+    uint8_t cmd = (uint8_t)mem_r8(p + 7);
+    return (words == 2 && (cmd & 0xFE) == 0x40) ||   // ticks
+           (words == 5 && cmd == 0x28) ||             // band (the gear box is 0x29)
+           (words == 8 && (cmd & 0xFE) == 0x38);      // needle
+}
+
+// Run a HUD element with its text captured, then unlink its glyph sprites
+// from its ordering-table chain (everything it linked in front of the old
+// head of the entry). Its other primitives are drawn as usual.
 void element(CPU* c, RecompFunc orig, Role r) {
     uint32_t pkt0 = mem_r32(PKT_PTR);
-    if (!g_gt_hud_on || role != R_NONE || !ram_ptr(c->r[4])) {
+    int shift = r == R_TITLE || r == R_COUNT ? 0 : edge_shift((int)c->r[5]);
+    c->r[5] += (uint32_t)shift;
+    // The position box is a fixed rectangle {x0, y0, x1, y1} (a3, drawn by
+    // 0x8006F4D0): moved with its element for the call.
+    uint32_t box = r == R_POS && shift && ram_ptr(c->r[7]) ? c->r[7] : 0;
+    int16_t bx0 = 0, bx1 = 0;
+    if (box) {
+        bx0 = (int16_t)mem_r16(box);
+        bx1 = (int16_t)mem_r16(box + 4);
+        mem_w16(box, (uint16_t)(bx0 + shift));
+        mem_w16(box + 4, (uint16_t)(bx1 + shift));
+    }
+    auto run = [&] {
         orig(c);
+        if (box) { mem_w16(box, (uint16_t)bx0); mem_w16(box + 4, (uint16_t)bx1); }
+    };
+    if (g_gt_hud_on && role != R_NONE) {
+        // called from inside another element (the countdown runs within the
+        // start messages): its glyphs get its own role, and the outer
+        // element unlinks them with its own
+        uint8_t outer = role;
+        role = r;
+        run();
+        role = outer;
+        return;
+    }
+    if (!g_gt_hud_on || !ram_ptr(c->r[4])) {
+        run();
         building.elem_pkts.push_back({pkt0 & 0xFFFFFF, mem_r32(PKT_PTR) & 0xFFFFFF});
         return;
     }
-    uint32_t ot = c->r[4];
+    uint32_t ot = c->r[4], car = c->r[7];
+    int ex = (int)c->r[5], ey = (int)c->r[6];
     uint32_t old_head = mem_r32(ot) & 0xFFFFFF;
     role = r;
     glyph_pkts.clear();
-    orig(c);
+    run();
     role = R_NONE;
     building.any = true;
-    building.elem_pkts.push_back({pkt0 & 0xFFFFFF, mem_r32(PKT_PTR) & 0xFFFFFF});
-    if (glyph_pkts.empty()) return;
+    uint32_t pkt1 = mem_r32(PKT_PTR);
+    building.elem_pkts.push_back({pkt0 & 0xFFFFFF, pkt1 & 0xFFFFFF});
+    bool dial = false;
+    if (r == R_TACH && ram_ptr(car)) {
+        uint32_t d = car + 2344;
+        Tach& t = building.tach;
+        t.n = (int16_t)mem_r16(d + 6);
+        t.red = (int16_t)mem_r16(d + 8);
+        t.full = (float)(int16_t)mem_r16(car + 2348);
+        t.rpm = (float)(int16_t)mem_r16(car + 78);
+        t.x = (float)ex;
+        t.y = (float)ey;
+        t.on = dial = t.n >= 2 && t.n <= 64 && t.full > 0;
+    }
+    if (glyph_pkts.empty() && !dial) return;
     unlink(ot, old_head, [&](uint32_t a) {
         for (const auto& g : glyph_pkts) if (a >= g.first && a < g.second) return true;
-        return false;
+        uint32_t full = 0x80000000u | a;
+        return dial && full >= pkt0 && full < pkt1 && tach_dial_prim(full);
     });
     glyph_pkts.clear();
 }
@@ -254,8 +333,11 @@ extern "C" void hook_hud_fastest(CPU* c, RecompFunc orig) { element(c, orig, R_F
 extern "C" void hook_hud_lap(CPU* c, RecompFunc orig) { element(c, orig, R_LAP); }
 extern "C" void hook_hud_position(CPU* c, RecompFunc orig) { element(c, orig, R_POS); }
 extern "C" void hook_draw_tach(CPU* c, RecompFunc orig) { element(c, orig, R_TACH); }
+extern "C" void hook_hud_title(CPU* c, RecompFunc orig) { element(c, orig, R_TITLE); }
+extern "C" void hook_hud_count(CPU* c, RecompFunc orig) { element(c, orig, R_COUNT); }
 
 extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
+    c->r[5] += (uint32_t)edge_shift((int)c->r[5]);
     uint32_t pkt0 = mem_r32(PKT_PTR), ot = c->r[4];
     float ox = (float)(int32_t)(c->r[5] - 16) + 48.0f, oy = (float)(int32_t)c->r[6] + 48.0f;
     if (!g_gt_hud_on || !ram_ptr(ot) || !course_path()) {
@@ -312,21 +394,108 @@ const uint32_t ORANGE_T = rgba(255, 128, 8), ORANGE_B = rgba(210, 98, 0), WHITE 
 
 bool descends(char ch) { return ch == 'g' || ch == 'j' || ch == 'p' || ch == 'q' || ch == 'y'; }
 
+constexpr float TAU = 6.28318531f;
+float tach_angle(float units) { return units * TAU / 4096.0f; }
+
+// The tachometer at output resolution (geometry: see Tach). ox/oy: output
+// position of native (0, 0); s: output px per native px.
+void tach(std::vector<UiItem>& out, const Tach& t, float ox, float oy, float s) {
+    float px = ox + (t.x + 36.0f) * s, py = oy + (t.y + 36.0f) * s;
+    float feather = std::max(1.0f, 0.35f * s);
+    int last = t.n - 1;
+    auto ang = [&](float i) { return tach_angle(1399.0f + 2298.0f * i / (float)last); };
+    auto at = [&](float a, float r, float& x, float& y) { x = px + std::cos(a) * r * s; y = py + std::sin(a) * r * s; };
+    // band: black up to the redline tick, red after it
+    auto band = [&](float i0, float i1, uint32_t c) {
+        if (i1 <= i0) return;
+        UiItem st;
+        st.kind = UiItem::STROKE;
+        int steps = std::max(2, (int)std::ceil((i1 - i0) * 3));
+        for (int k = 0; k <= steps; k++) {
+            float x, y;
+            at(ang(i0 + (i1 - i0) * k / steps), 35.5f, x, y);
+            st.pts.push_back(x);
+            st.pts.push_back(y);
+        }
+        st.r = 7.0f * s - feather;
+        st.outline = feather;
+        st.c0 = c;
+        st.c1 = c & 0x00FFFFFFu;
+        out.push_back(std::move(st));
+    };
+    int red = std::clamp(t.red, 0, last);
+    band(0, (float)red, rgba(0, 0, 0));
+    band((float)red, (float)last, rgba(128, 0, 0));
+    // ticks: major (every 4th) across the band, the others shorter
+    for (int i = 0; i <= last; i++) {
+        bool major = i % 4 == 0;
+        float r0 = major ? 32.25f : (i & 1) ? 35.0f : 33.6f, x0, y0, x1, y1;
+        at(ang((float)i), r0, x0, y0);
+        at(ang((float)i), 38.75f, x1, y1);
+        UiItem ln;
+        ln.kind = UiItem::STROKE;
+        ln.pts = {x0, y0, x1, y1};
+        ln.r = (major ? 1.1f : 0.8f) * s - feather;
+        ln.outline = feather;
+        ln.c0 = major ? WHITE : rgba(192, 192, 192);
+        ln.c1 = ln.c0 & 0x00FFFFFFu;
+        out.push_back(std::move(ln));
+    }
+    // numerals (thousands), white with a black outline like the game's
+    for (int i = 0; i <= last; i += 4) {
+        float x, y;
+        at(ang((float)i), 26.0f, x, y);
+        UiItem it;
+        it.kind = UiItem::TEXT;
+        it.x0 = x;
+        it.y0 = y;
+        it.r = 5.0f * s;
+        it.align = 0;
+        it.c0 = WHITE;
+        it.c1 = WHITE_B;
+        it.outline = 0.85f * s;
+        it.oc = BLACK;
+        it.text = std::to_string(i / 4);
+        out.push_back(std::move(it));
+    }
+    // needle: light red on one side, dark red on the other, as the game shades
+    // it. The game turns it by rpm / full over the whole sweep, but its ticks
+    // (250 rpm each) only reach full - 500 there, so it read ~6% low against
+    // the numerals; here it points at the tick of its rpm.
+    float a = ang(std::clamp(t.rpm / 250.0f, 0.0f, (float)last));
+    float c = std::cos(a), sn = std::sin(a);
+    auto P = [&](float u, float v, float& x, float& y) { x = px + (u * c - v * sn) * s; y = py + (u * sn + v * c) * s; };
+    UiItem nd;
+    nd.kind = UiItem::QUAD;
+    nd.pts.resize(8);
+    P(601 / 16.0f, 9 / 16.0f, nd.pts[0], nd.pts[1]);
+    P(-156 / 16.0f, 24 / 16.0f, nd.pts[2], nd.pts[3]);
+    P(-156 / 16.0f, -24 / 16.0f, nd.pts[4], nd.pts[5]);
+    P(601 / 16.0f, -9 / 16.0f, nd.pts[6], nd.pts[7]);
+    nd.c0 = rgba(255, 128, 128);
+    nd.c1 = rgba(128, 0, 0);
+    nd.outline = feather;
+    out.push_back(std::move(nd));
+}
+
 }  // namespace
 
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, float vy, float vw, float vh, int mode) {
     const Frame& f = shown;
     if (!f.any || (f.glyphs.empty() && !f.map)) return false;
     float s = vh / 240.0f, content = 320.0f * s;
-    // hud=1: the HUD keeps the 4:3 layout, centred; hud=0/2: each side keeps
-    // its distance to the screen edge (as the renderer places the game's
-    // remaining HUD primitives).
+    // hud=1/2: the HUD keeps the 4:3 proportions about the screen centre
+    // (with hud=2 the elements were already moved out to the edges in native
+    // coordinates, see edge_shift); hud=0: each side keeps its distance to
+    // the screen edge (as the renderer places the game's remaining HUD
+    // primitives).
     float centre = vx + (vw - content) * 0.5f;
+    auto origin = [&](float native_x) { return mode != 0 ? centre : native_x >= 160 ? vx + vw - content : vx; };
     // Course map: the game's look (a white line in a dark border, cars as
     // dots in a black ring, the player's drawn last), stroked from the course
     // geometry at output resolution.
     if (f.map && !path.pts.empty()) {
-        float ox = mode == 1 ? centre : f.map_x >= 160 ? vx + vw - content : vx;
+        float ox = origin(f.map_x);
         float feather = std::max(1.0f, 0.35f * s);
         UiItem st;
         st.kind = UiItem::STROKE;
@@ -364,8 +533,7 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
             dot(f.dots[0], 1.25f, col(f.dots[0].rgb));
         }
     }
-    FontMetrics fm = ov.metrics();
-    (void)fm;
+    if (f.tach.on) tach(out, f.tach, origin(f.tach.x), vy, s);
     // Group the glyphs into lines (same element, font and sprite row) to
     // place them on a common baseline with a common cap height.
     const auto& g = f.glyphs;
@@ -387,9 +555,13 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         if (cap_px <= 0) cap_px = kCap[std::min<int>(g[i].font, 3)];
         cap_px *= g[i].font >= 2 ? 0.92f : 0.97f;
         float cy = base - cap_px * 0.5f;
-        bool right_side = g[i].x0 >= 160;
-        float ox = mode == 1 ? centre : right_side ? vx + vw - content : vx;
+        float ox = origin((float)g[i].x0);
+        if (g[i].role == R_TACH && g[i].font == 0 && f.tach.on) { i = j; continue; }   // numerals: drawn with the dial
         bool white = g[i].font == 0;   // tachometer numerals
+        // Start messages and countdown: the tint of their sprites (white
+        // texture); the course name is drawn smaller than the 19 px original.
+        bool tinted = g[i].role == R_TITLE || g[i].role == R_COUNT;
+        float scale = g[i].role == R_TITLE ? 0.6f : 1.0f;
         // Centre of each character (native px). Digits and symbols keep the
         // centre of their cell (the game's fixed-width timers); a word with
         // letters is laid out with the HD font's own widths, spread over the
@@ -416,16 +588,37 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
             }
             a = b;
         }
+        float mid = ((float)g[i].x0 + (float)g[j - 1].x1) * 0.5f;
+        if (scale != 1.0f) {
+            // a smaller line: laid out afresh with the HD font's widths, a
+            // word space wherever the original cells leave a gap, centred
+            // where the original was
+            float cap = cap_px * scale, track = cap * 0.06f, space = cap * 0.45f, pen = 0;
+            std::vector<float> w(j - i);
+            for (size_t k = i; k < j; k++) {
+                w[k - i] = ov.text_width(std::string(1, g[k].ch), cap * s) / s;
+                if (k > i) pen += g[k].x0 - g[k - 1].x1 > 3 ? space : track;
+                cx[k - i] = pen + w[k - i] * 0.5f;
+                pen += w[k - i];
+            }
+            for (size_t k = i; k < j; k++) cx[k - i] = mid + (cx[k - i] - pen * 0.5f) / scale;
+        }
         for (size_t k = i; k < j; k++) {
             UiItem it;
             it.kind = UiItem::TEXT;
-            it.x0 = ox + cx[k - i] * s;
+            it.x0 = ox + (mid + (cx[k - i] - mid) * scale) * s;
             it.y0 = vy + cy * s;
-            it.r = cap_px * s;
+            it.r = cap_px * scale * s;
             it.align = 0;
             it.c0 = white ? WHITE : ORANGE_T;
             it.c1 = white ? WHITE_B : ORANGE_B;
-            it.outline = 0.85f * s;
+            if (tinted) {
+                uint32_t t = g[k].rgb;
+                auto ch = [&](int sh, float k2) { return std::min(255, (int)(((t >> sh) & 255) * 2 * k2)); };
+                it.c0 = rgba(ch(0, 1.0f), ch(8, 1.0f), ch(16, 1.0f));
+                it.c1 = rgba(ch(0, 0.8f), ch(8, 0.8f), ch(16, 0.8f));
+            }
+            it.outline = (tinted ? 1.1f : 0.85f) * scale * s;
             it.oc = BLACK;
             it.text = std::string(1, g[k].ch);
             out.push_back(it);

@@ -413,7 +413,7 @@ void build() {
                    config_int("video.widescreen", 1) != 0);
     y = row_choice(PG_VIDEO, y, ID_HUD, L"Widescreen HUD", nullptr,
                    {L"Stretched", L"4:3, centred", L"4:3, pulled to the screen edges"},
-                   std::clamp(config_int("video.hud", 1), 0, 2));
+                   std::clamp(config_int("video.hud", 2), 0, 2));
     y = card_end(y);
     y = card(PG_VIDEO, y, L"PICTURE");
     y = row_choice(PG_VIDEO, y, ID_DRAW, L"Draw distance", nullptr,

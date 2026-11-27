@@ -15,7 +15,7 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | Arcade mode (menus, car / course select, race) | Working, headless and windowed |
 | Gran Turismo (Simulation) mode | Next (lives in `GTMENU.EXE`) |
 | 1440p internal resolution, true 16:9 | Working: 16:9 for gameplay only (races and replays, wider 3D field of view); every menu, car / course select and loading screen stays 4:3 |
-| HD race HUD | Working (`hud_style=1`): the HUD keeps the original look, but every character (lap, position, timers, records, tachometer numerals, gear, speed) is drawn at output resolution in its original place, colour and outline instead of the 320x240 bitmap font |
+| HD race HUD | Working (`hud_style=1`): the HUD keeps the original look, but every character (lap, position, timers, records, gear, speed, course name, countdown) is drawn at output resolution in its original colour and outline instead of the 320x240 bitmap font; the tachometer is redrawn from its exact geometry (smooth dial, numerals on their ticks, needle reading against the numerals) and the course name at the start is drawn smaller. With `hud=2` (default) the HUD sits at the sides of the 16:9 picture |
 | Xbox / DualSense / DualShock 4 / keyboard | Presented to the game as a DualShock: left stick steers, triggers drive gas / brake on the right stick, rumble from the game's motors |
 | Music (XA-ADPCM streams: title, race) | Working |
 | Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures, and the camera's sub-unit position restored to scenery transforms); visual check in motion pending |

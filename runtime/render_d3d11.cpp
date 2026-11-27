@@ -318,7 +318,7 @@ public:
         return false;
     }
     void wipe() { wiped = wiped_now = true; }
-    int hud_mode = 1;            // 0 stretch, 1 anchored squeeze
+    int hud_mode = 2;            // 0 stretch, 1 4:3 centred, 2 race HUD at the screen edges
     // HD HUD: recognised HUD sprites are not drawn but collected per display
     // list and redrawn over the presented image at output resolution.
     bool hud_hd = false;
@@ -380,12 +380,13 @@ public:
         sx = std::clamp((int)std::lround(g_cfg.render_width / 320.0), 1, 16);
         sy = std::clamp((int)std::lround(g_cfg.render_height / 240.0), 1, 16);
         ok = init();
-        hud_mode = config_int("video.hud", 1);
+        hud_mode = config_int("video.hud", 2);
         bool want_hud = config_int("video.hud_style", 1) == 1, want_menu = config_int("video.menu_style", 0) == 1;
         bool font_ok = ok && (want_hud || want_menu) && overlay.init(dev);
         hud_hd = font_ok && want_hud;
         race_font_ok = hud_hd && race_font.init(dev, 1);
         g_gt_hud_on = hud_hd;   // the race HUD elements stop drawing their sprites (gt_hud.cpp)
+        g_gt_hud_edges = g_cfg.widescreen && hud_mode == 2;   // ...and move out to the screen edges
         menu_hd = font_ok && want_menu;
         dirty.push_back({0, 0, 1024, 512});
         if (ok && config_int("video.menu_art", 0)) {
@@ -947,50 +948,17 @@ public:
     }
     bool valid(const Cand& c) const { return c.w >= 64 && c.start + c.count <= verts.size(); }
 
-    // Squeeze a set of HUD primitives. hud=1: the HUD keeps its 4:3 layout,
-    // centred. hud=2: the HUD is split into blocks (primitives touching each
-    // other on the same rows, e.g. "Speed 069 KPH") and each block is pulled
-    // to the nearest screen edge or kept centred, so text never splits.
+    // Squeeze a set of HUD primitives about the screen centre: the HUD keeps
+    // its 4:3 proportions. With hud=2 the race HUD elements have already been
+    // moved out to the screen edges in the game's own coordinates
+    // (gt_hud.cpp edge_shift), so they land at the sides of the 16:9 picture
+    // while messages and the countdown stay centred.
     void squeeze_hud(std::vector<Cand>& list) {
-        std::vector<Box> box(list.size());
-        std::vector<int> parent(list.size());
-        for (size_t i = 0; i < list.size(); i++) {
-            parent[i] = (int)i;
-            if (valid(list[i])) box[i] = extent(list[i]);
-        }
-        auto skip = [&](size_t i) { return !valid(list[i]) || box[i].x1 - box[i].x0 > list[i].w * 0.9f; };  // full-screen overlay
-        if (hud_mode != 2) {
-            for (size_t i = 0; i < list.size(); i++)
-                if (!skip(i)) squeeze_to(list[i], list[i].x0 + list[i].w * 0.5f);
-            return;
-        }
-        std::function<int(int)> find = [&](int i) { return parent[i] == i ? i : parent[i] = find(parent[i]); };
-        const float GAP = 8.0f;
-        for (size_t i = 0; i < list.size(); i++) {
-            if (skip(i)) continue;
-            for (size_t j = i + 1; j < list.size(); j++) {
-                if (skip(j)) continue;
-                const Box &p = box[i], &q = box[j];
-                bool xnear = p.x0 <= q.x1 + GAP && q.x0 <= p.x1 + GAP;
-                bool ynear = p.y0 <= q.y1 + 2 && q.y0 <= p.y1 + 2;
-                if (xnear && ynear) parent[find((int)i)] = find((int)j);
-            }
-        }
-        std::vector<Box> group(list.size(), Box{1e9f, -1e9f, 0, 0});
-        for (size_t i = 0; i < list.size(); i++) {
-            if (skip(i)) continue;
-            Box& g = group[find((int)i)];
-            g.x0 = std::min(g.x0, box[i].x0);
-            g.x1 = std::max(g.x1, box[i].x1);
-        }
-        for (size_t i = 0; i < list.size(); i++) {
-            if (skip(i)) continue;
-            const Box& g = group[find((int)i)];
-            const Cand& c = list[i];
-            float rel = ((g.x0 + g.x1) * 0.5f - c.x0) / c.w;
-            float anchor = c.x0 + c.w * 0.5f;
-            if (g.x1 - g.x0 < c.w * 0.5f) anchor = rel < 1.0f / 3 ? c.x0 : rel > 2.0f / 3 ? c.x0 + c.w : anchor;
-            squeeze_to(c, anchor);
+        for (const Cand& c : list) {
+            if (!valid(c)) continue;
+            Box b = extent(c);
+            if (b.x1 - b.x0 > c.w * 0.9f) continue;   // full-screen overlay
+            squeeze_to(c, c.x0 + c.w * 0.5f);
         }
     }
     // ---- HD menu text -------------------------------------------------------

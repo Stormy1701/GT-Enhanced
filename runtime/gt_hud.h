@@ -14,6 +14,9 @@
 void gt_hud_reset();                 // new executable: nothing captured
 void gt_hud_commit(uint64_t vblank); // a game frame ended: its HUD becomes the one shown
 extern bool g_gt_hud_on;
+// Set by the renderer: widescreen with hud=2, the race HUD elements move out
+// to the screen edges (in the game's own coordinates).
+extern bool g_gt_hud_edges;
 // A GPU packet (24-bit address) one of the HUD elements wrote in the last two
 // game frames: screen-space, never a 3D polygon (gpu.cpp).
 bool gt_hud_screen_packet(uint32_t pkt);             // set by the renderer: HD HUD replaces the game's sprites
