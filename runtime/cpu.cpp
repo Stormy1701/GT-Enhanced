@@ -173,22 +173,43 @@ void sched_run(CPU* c) {
             if (g_events[i] < t) { t = g_events[i]; best = i; }
         if (best < 0 || t > c->cycles) break;
         g_events[best] = NEVER;
+        uint32_t stat0 = irq_read(0);
         switch (best) {
         case EV_VBLANK: vblank_event(t); break;
         case EV_CDROM: cdrom_event(); break;
-        case EV_CDROM_READ: cdrom_read_event(); break;
+        case EV_CDROM_READ: cdrom_read_event(t); break;
         case EV_DMA: dma_event(); break;
-        case EV_TIMER: { extern void timers_event(); timers_event(); break; }
+        case EV_TIMER: { extern void timers_event(uint64_t); timers_event(t); break; }
         case EV_MDEC: break;
         case EV_SIO: sio_event(); break;
         default: break;
         }
+        // Events that ran late (see events_freeze) catch up here in order;
+        // stop after one that raised a new interrupt so the CPU takes it
+        // before the next, rather than several timer or vblank hits merging
+        // into one. rt_event comes back
+        // straight away for the rest.
+        if ((irq_read(0) & ~stat0 & irq_read(1)) != 0) break;
     }
     recompute_next();
     running = false;
 }
 
+// While frozen (enhancement work the game must not see as elapsed time),
+// no events run and no interrupts are delivered; see events_freeze().
+static int g_freeze;
+
+void events_freeze(CPU* c) { g_freeze++; c->next_event = NEVER; }
+
+void events_thaw(CPU* c) {
+    if (g_freeze > 0 && --g_freeze == 0) {
+        recompute_next();
+        if (irq_pending() && c->next_event > c->cycles) c->next_event = c->cycles;
+    }
+}
+
 void rt_event(CPU* c) {
+    if (g_freeze) { c->next_event = NEVER; return; }
     sched_run(c);
     cpu_check_irq(c);
 }
@@ -215,7 +236,7 @@ void irq_write(uint32_t off, uint32_t v) {
 }
 
 void cpu_check_irq(CPU* c) {
-    if (c->in_irq) return;
+    if (c->in_irq || g_freeze) return;
     if (!irq_pending()) return;
     if ((c->sr & 0x401) != 0x401) {
         static uint64_t last;

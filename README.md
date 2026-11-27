@@ -14,9 +14,12 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | Boot, intro movie, title | Working |
 | Arcade mode (menus, car / course select, race) | Working, headless and windowed |
 | Gran Turismo (Simulation) mode | Next (lives in `GTMENU.EXE`) |
-| 1440p internal resolution, true 16:9 | Working: wider 3D field of view, HUD at the edges, menus kept 4:3 |
+| 1440p internal resolution, true 16:9 | Working: 16:9 for gameplay only (races and replays, wider 3D field of view); every menu, car / course select and loading screen stays 4:3 |
+| HD race HUD | Working (`hud_style=1`): the HUD keeps the original look, but every character (lap, position, timers, records, tachometer numerals, gear, speed) is drawn at output resolution in its original place, colour and outline instead of the 320x240 bitmap font |
 | Xbox / DualSense / DualShock 4 / keyboard | Presented to the game as a DualShock: left stick steers, triggers drive gas / brake on the right stick, rumble from the game's motors |
-| Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures); visual check in motion pending |
+| Music (XA-ADPCM streams: title, race) | Working |
+| Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures, and the camera's sub-unit position restored to scenery transforms); visual check in motion pending |
+| Full-detail cars | Working (`full_detail_cars=1`): opponents keep their near model and wheels at any distance |
 | Whole-track draw distance | Working (`full_track=1`): every track section is considered each frame, past the GTE's 32767-unit depth limit, with no extra emulated cost |
 
 ## Building
@@ -54,5 +57,11 @@ Headless runs for testing: `gtrecomp.exe --headless --frames N --dump-every K --
   course for the duration of the call (the game's own frustum test still culls), projects past the GTE's
   depth limit, moves the GPU packet arenas to extension RAM, and charges only the original share of the
   CPU time so race timing is unchanged.
+- **HD HUD.** Each race HUD element (timers, records, lap counter, position, tachometer) is hooked:
+  every character it prints is recorded with the cell of its glyph sprite, and only those sprites are
+  unlinked from the ordering table again. The game's own boxes, dial and needle stay, and the renderer
+  draws the text in the same cells with a vector font (`runtime/gt_hud.cpp`). The game's code still
+  runs in full, so race timing is unchanged. Widescreen follows the track drawer: the projection
+  widens only while a track is being drawn.
 - **Rendering.** A software rasterizer keeps authoritative native VRAM, and every primitive is also drawn
   by Direct3D 11 into a scaled render target. Widescreen widens the GTE projection itself.

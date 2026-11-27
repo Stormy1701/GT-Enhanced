@@ -43,6 +43,38 @@ struct Gte {
 Gte g;
 uint8_t unr_table[0x101];
 
+// ---- precise translation (geometry correction only) ----
+// Game code that builds TR from truncated values (GT drops the camera's
+// sub-unit position) registers the exact translation for the integer TR it
+// loaded; projections made with that TR then use it for their sub-pixel
+// position. The integer results the game sees are unchanged.
+struct TrSlot { int32_t tr[3]; double d[3]; uint32_t frame; bool used; };
+constexpr uint32_t TR_SLOTS = 4096;
+TrSlot tr_slots[TR_SLOTS];
+bool tr_dirty = true, trd_valid;
+double trd[3];
+
+uint32_t cur_frame_no() { return (uint32_t)(g_cpu.cycles / CYCLES_PER_FRAME); }
+uint32_t tr_hash(const int32_t* t) {
+    uint32_t h = (uint32_t)t[0] * 0x9E3779B1u ^ (uint32_t)t[1] * 0x85EBCA77u ^ (uint32_t)t[2] * 0xC2B2AE3Du;
+    return (h ^ (h >> 15)) & (TR_SLOTS - 1);
+}
+void tr_refresh() {
+    if (!tr_dirty) return;
+    tr_dirty = false;
+    trd_valid = false;
+    uint32_t h = tr_hash(g.tr), now = cur_frame_no();
+    for (uint32_t i = 0; i < 8; i++) {
+        const TrSlot& s = tr_slots[(h + i) & (TR_SLOTS - 1)];
+        if (!s.used) break;
+        if (s.frame + 2 >= now && s.tr[0] == g.tr[0] && s.tr[1] == g.tr[1] && s.tr[2] == g.tr[2]) {
+            for (int k = 0; k < 3; k++) trd[k] = s.d[k];
+            trd_valid = true;
+            return;
+        }
+    }
+}
+
 struct Init {
     Init() {
         for (int i = 0; i < 0x101; i++)
@@ -202,10 +234,18 @@ bool rtp_far(const int64_t* m, bool last) {
     g.mac[0] = (int32_t)std::clamp(py * 65536.0, -2147483648.0, 2147483647.0);
     int16_t ix = lim_sxy((int32_t)std::floor(std::clamp(px, -65536.0, 65535.0)), F_SX2);
     int16_t iy = lim_sxy((int32_t)std::floor(std::clamp(py, -65536.0, 65535.0)), F_SY2);
+    // sub-pixel position from the precise translation, when one is registered
+    tr_refresh();
+    double zp = (double)m[2] / 4096.0 + (trd_valid ? trd[2] : 0.0);
+    if (zp > 1.0) {
+        double ip = (double)g.h / zp;
+        px = ofx + ((double)m[0] / 4096.0 + (trd_valid ? trd[0] : 0.0)) * ip * ws;
+        py = ofy + ((double)m[1] / 4096.0 + (trd_valid ? trd[1] : 0.0)) * ip;
+    } else zp = (double)z;
     PgxpVert p;
     p.x = (float)std::clamp(px, -1024.0, 1023.0);
     p.y = (float)std::clamp(py, -1024.0, 1023.0);
-    p.w = (float)z;
+    p.w = (float)zp;
     p.tol = 2.0f;
     p.valid = std::fabs(px - ix) < p.tol && std::fabs(py - iy) < p.tol;
     p.gte = true;
@@ -261,12 +301,15 @@ void rtp(int vi, bool last) {
 
     // Precise projection for geometry correction (sub-pixel, perspective w)
     PgxpVert p;
-    double z = (double)m[2] / 4096.0;
+    tr_refresh();
+    double z = (double)m[2] / 4096.0 + (trd_valid ? trd[2] : 0.0);
     double ofx = g.ofx / 65536.0, ofy = g.ofy / 65536.0;
     if (z > 0.5 && sf_shift && g.flag == 0) {
-        // Unrounded view-space position (the accumulator keeps 12 fraction bits)
+        // Unrounded view-space position (the accumulator keeps 12 fraction
+        // bits; a registered precise translation adds what the game's TR lost)
         double inv = (double)g.h / z;
-        double ir1 = (double)m[0] / 4096.0, ir2 = (double)m[1] / 4096.0;
+        double ir1 = (double)m[0] / 4096.0 + (trd_valid ? trd[0] : 0.0);
+        double ir2 = (double)m[1] / 4096.0 + (trd_valid ? trd[1] : 0.0);
         double px = ofx + ir1 * inv * ws;
         double py = ofy + ir2 * inv;
         p.x = (float)std::clamp(px, -1024.0, 1023.0);
@@ -501,7 +544,7 @@ extern "C" void gte_ctc2(CPU*, int r, uint32_t v) {
     case 2: g.rt[1][1] = lo(v); g.rt[1][2] = hi(v); break;
     case 3: g.rt[2][0] = lo(v); g.rt[2][1] = hi(v); break;
     case 4: g.rt[2][2] = lo(v); break;
-    case 5: case 6: case 7: g.tr[r - 5] = (int32_t)v; break;
+    case 5: case 6: case 7: g.tr[r - 5] = (int32_t)v; tr_dirty = true; break;
     case 8: g.l[0][0] = lo(v); g.l[0][1] = hi(v); break;
     case 9: g.l[0][2] = lo(v); g.l[1][0] = hi(v); break;
     case 10: g.l[1][1] = lo(v); g.l[1][2] = hi(v); break;
@@ -738,4 +781,19 @@ double gte_far_unsqueeze(double sz) {
     double s = sz - FAR_Z0, r = (double)(FAR_ZMAX - FAR_Z0);
     if (s >= r - 0.5) return 1e9;
     return FAR_Z0 + s * r / (r - s);
+}
+
+// The exact translation behind the TR currently loaded (see tr_slots).
+void gte_precise_tr(const double* tr) {
+    uint32_t h = tr_hash(g.tr), now = cur_frame_no();
+    TrSlot* victim = &tr_slots[h];
+    for (uint32_t i = 0; i < 8; i++) {
+        TrSlot& s = tr_slots[(h + i) & (TR_SLOTS - 1)];
+        if (!s.used || s.frame + 2 < now || (s.tr[0] == g.tr[0] && s.tr[1] == g.tr[1] && s.tr[2] == g.tr[2])) { victim = &s; break; }
+        if (s.frame < victim->frame) victim = &s;
+    }
+    for (int k = 0; k < 3; k++) { victim->tr[k] = g.tr[k]; victim->d[k] = tr[k] - g.tr[k]; }
+    victim->frame = now;
+    victim->used = true;
+    tr_dirty = true;
 }

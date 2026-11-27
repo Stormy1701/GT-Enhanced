@@ -12,6 +12,7 @@ uint32_t gen = 8;
 uint32_t seq;
 constexpr uint32_t KEEP = 4;   // frames an entry stays valid (race renders below 60 fps)
 double ws_scale = 1.0;
+bool ws_active = false;   // widescreen applies to gameplay only (hooks.cpp)
 
 inline uint32_t hash(uint32_t k) {
     k ^= k >> 16; k *= 0x7feb352d; k ^= k >> 15; k *= 0x846ca68b; k ^= k >> 16;
@@ -226,5 +227,7 @@ void pgxp_new_frame() {
     gen++;
 }
 
-double pgxp_ws_scale() { return ws_scale; }
+double pgxp_ws_scale() { return ws_active ? ws_scale : 1.0; }
+void pgxp_set_ws_active(bool on) { ws_active = on; }
+bool pgxp_ws_active() { return ws_active; }
 void pgxp_set_ws_scale(double s) { ws_scale = s; }

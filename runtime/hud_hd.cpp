@@ -437,6 +437,7 @@ struct HudOverlay::Impl {
     float ow = 1, oh = 1;
     static constexpr int VCAP = 1 << 15;
 
+    int style = 0;
     bool build_atlas() {
         HDC dc = CreateCompatibleDC(nullptr);
         BITMAPINFO bi{};
@@ -450,8 +451,11 @@ struct HudOverlay::Impl {
         if (!bmp) { DeleteDC(dc); return false; }
         HGDIOBJ old_bmp = SelectObject(dc, bmp);
         HFONT font = nullptr;
-        for (const char* face : {"Bahnschrift", "Segoe UI", "Arial"}) {
-            font = CreateFontA(-EM, 0, 0, 0, FW_BOLD, TRUE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
+        static const char* const italic_faces[] = {"Bahnschrift", "Segoe UI", "Arial", nullptr};
+        static const char* const narrow_faces[] = {"Bahnschrift", "Arial", nullptr};   // upright
+        for (const char* const* fp = style ? narrow_faces : italic_faces; *fp; fp++) {
+            const char* face = *fp;
+            font = CreateFontA(-EM, 0, 0, 0, FW_BOLD, style ? FALSE : TRUE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
                                CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
             HGDIOBJ o = SelectObject(dc, font);
             char got[64] = {};
@@ -943,6 +947,11 @@ struct HudOverlay::Impl {
                 // centre the cap height on y0
                 float cy = it.y0 + ((ink_top + ink_bot) * 0.5f - (fm.cap_top + fm.base) * 0.5f) * k;
                 if (it.shadow > 0) text(it.text.c_str(), pen + it.shadow, cy + it.shadow, k, rgba(0, 0, 0, 160), rgba(0, 0, 0, 160));
+                if (it.outline > 0)
+                    for (int i = 0; i < 12; i++) {
+                        float a = i * 3.14159265f / 6;
+                        text(it.text.c_str(), pen + std::cos(a) * it.outline, cy + std::sin(a) * it.outline, k, it.oc, it.oc);
+                    }
                 text(it.text.c_str(), pen, cy, k, it.c0, it.c1);
                 break;
             }
@@ -1002,8 +1011,9 @@ void HudOverlay::draw_ui(ID3D11DeviceContext* ctx, const std::vector<UiItem>& it
 
 float HudOverlay::text_width(const std::string& s, float cap) const { return p ? p->text_width(s, cap) : 0; }
 
-bool HudOverlay::init(ID3D11Device* dev) {
+bool HudOverlay::init(ID3D11Device* dev, int style) {
     p = new Impl;
+    p->style = style;
     if (p->init(dev)) return true;
     delete p;
     p = nullptr;

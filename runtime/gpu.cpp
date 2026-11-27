@@ -1,4 +1,5 @@
 // GPU front-end: GP0/GP1 command processing, GPUSTAT, display timing state.
+#include "gt_hud.h"
 #include "rt.h"
 #include "render.h"
 #include "pgxp.h"
@@ -243,14 +244,12 @@ void draw_polygon() {
         }
     }
     resolve_pgxp(v, xys, addrs, verts);
-    // The race HUD's static packets (start lights, panels, digits, damage
-    // display: 0x80079C94-0x8007A914) are screen-space. Their corners can
-    // coincide with a world vertex the GTE projected onto the same pixel
-    // this frame, which made a HUD quad look like a 3D polygon at fixed
-    // points of some tracks (the HD HUD then missed it and the original
-    // sprite flickered in).
+    // The race HUD's packets (gt_hud.cpp records what its elements write) are
+    // screen-space. Their corners can coincide with a world vertex the GTE
+    // projected onto the same pixel this frame, which made a HUD box look
+    // like a 3D polygon (so the widescreen squeeze skipped it).
     uint32_t pkt = g_dma_packet & 0xFFFFFF;
-    if (pkt >= 0x079C00 && pkt < 0x07AA00)
+    if (g_dma_packet && gt_hud_screen_packet(pkt))
         for (int i = 0; i < verts; i++) {
             v[i].gte = v[i].precise = false;
             v[i].fx = v[i].x; v[i].fy = v[i].y; v[i].w = 1.0f;

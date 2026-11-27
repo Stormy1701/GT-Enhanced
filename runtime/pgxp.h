@@ -54,3 +54,8 @@ void pgxp_snap(uint32_t packed_xy, float* x, float* y);
 void pgxp_list_done();   // a display list built from the projections so far was drawn
 double pgxp_ws_scale();
 void pgxp_set_ws_scale(double s);
+// The widened projection is used only while a race (or its replay) is on
+// screen: menus, car / course select and loading screens stay 4:3 even
+// when they draw 3D models. pgxp_ws_scale() is 1 while inactive.
+void pgxp_set_ws_active(bool on);
+bool pgxp_ws_active();

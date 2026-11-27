@@ -34,6 +34,60 @@ int report_count;
 std::deque<int16_t> cdda;          // interleaved stereo samples awaiting the SPU
 uint8_t atv_pending[4] = {0x80, 0, 0x80, 0}, atv[4] = {0x80, 0, 0x80, 0};   // L>L, L>R, R>R, R>L
 
+// ---- XA-ADPCM (CD-ROM XA audio sectors, decoded into the CD audio stream) ----
+struct XaState {
+    int32_t old[2] = {0, 0}, older[2] = {0, 0};
+    double phase = 0;
+    int16_t last[2] = {0, 0};
+} xa;
+const int XA_K0[4] = {0, 60, 115, 98}, XA_K1[4] = {0, 0, -52, -55};
+
+void xa_decode(const uint8_t* raw) {
+    uint8_t ci = raw[19];
+    bool stereo = ci & 1, half = ci & 4, eight = ci & 0x10;
+    static std::vector<int16_t> l, r;
+    l.clear(); r.clear();
+    for (int g = 0; g < 18; g++) {
+        const uint8_t* base = raw + 24 + g * 128;
+        int blocks = eight ? 4 : 8;
+        for (int blk = 0; blk < blocks; blk++) {
+            uint8_t sf = base[4 + blk];
+            int range = sf & 0x0F, filt = (sf >> 4) & 3;
+            if (range > 12) range = 9;
+            int ch = stereo ? (blk & 1) : 0;
+            auto& dst = (stereo && (blk & 1)) ? r : l;
+            for (int i = 0; i < 28; i++) {
+                int32_t s;
+                if (eight) s = (int16_t)(base[16 + i * 4 + blk] << 8) >> range;
+                else {
+                    uint8_t b = base[16 + i * 4 + blk / 2];
+                    int nib = (blk & 1) ? (b >> 4) : (b & 15);
+                    s = (int16_t)(nib << 12) >> range;
+                }
+                s += (xa.old[ch] * XA_K0[filt] + xa.older[ch] * XA_K1[filt] + 32) >> 6;
+                s = std::clamp(s, -32768, 32767);
+                xa.older[ch] = xa.old[ch];
+                xa.old[ch] = s;
+                dst.push_back((int16_t)s);
+            }
+        }
+    }
+    if (!stereo) r = l;
+    double step = (half ? 18900.0 : 37800.0) / 44100.0;
+    size_t n = std::min(l.size(), r.size());
+    // Linear resample to 44.1 kHz, carrying the fractional phase across sectors.
+    for (; xa.phase < (double)n; xa.phase += step) {
+        size_t i = (size_t)xa.phase;
+        double f = xa.phase - (double)i;
+        int16_t l0 = i == 0 ? xa.last[0] : l[i - 1], r0 = i == 0 ? xa.last[1] : r[i - 1];
+        cdda.push_back(muted ? 0 : (int16_t)(l0 + (l[i] - l0) * f));
+        cdda.push_back(muted ? 0 : (int16_t)(r0 + (r[i] - r0) * f));
+    }
+    xa.phase -= (double)n;
+    if (n) { xa.last[0] = l[n - 1]; xa.last[1] = r[n - 1]; }
+    while (cdda.size() > 44100 * 2) cdda.pop_front();   // bound latency
+}
+
 uint8_t bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
 int unbcd(uint8_t b) { return (b >> 4) * 10 + (b & 0xF); }
 
@@ -71,11 +125,23 @@ uint8_t get_stat() {
     return s;
 }
 
+// A seek homes in on the target by reading the headers ahead of it, so once
+// it lands, GetlocL reports the sector just before the target rather than
+// wherever the previous read ended. GT loops its XA music by polling
+// GetlocL and restarting the stream when the position passes the track's
+// end; a stale position past that end restarted it every frame.
+void seek_header() {
+    uint8_t raw[2352];
+    if (cur_lba > 0 && g_disc.read_sector(cur_lba - 1, raw)) memcpy(last_header, raw + 12, 8);
+}
+
 void start_reading() {
     if (setloc_pending) { cur_lba = setloc_lba; setloc_pending = false; }
     reading = true;
     playing = false;
     sector_ready = false;
+    seek_header();
+    xa = XaState{};
     sched_in(EV_CDROM_READ, sector_period() * 2);   // includes seek time
 }
 
@@ -133,7 +199,9 @@ void command(uint8_t cmd) {
     case 0x0D: if (p.size() >= 2) { filter_file = p[0]; filter_chan = p[1]; } ok(); break;
     case 0x0E: if (!p.empty()) mode = p[0]; ok(); break;
     case 0x0F: queue(3, {get_stat(), mode, 0, filter_file, filter_chan}, ACK_DELAY); break;
-    case 0x10: queue(3, std::vector<uint8_t>(last_header, last_header + 8), ACK_DELAY); break;
+    case 0x10:                                                         // GetlocL
+        queue(3, std::vector<uint8_t>(last_header, last_header + 8), ACK_DELAY);
+        break;
     case 0x11: {                                                       // GetlocP
         uint32_t abs = cur_lba + 150;
         int trk = 1;
@@ -153,6 +221,7 @@ void command(uint8_t cmd) {
     }
     case 0x15: case 0x16:                                              // SeekL/SeekP
         if (setloc_pending) { cur_lba = setloc_lba; setloc_pending = false; }
+        seek_header();
         reading = playing = false; sched_cancel(EV_CDROM_READ);
         ok(); queue(2, {get_stat()}, SECOND_DELAY); break;
     case 0x19:                                                         // Test
@@ -248,7 +317,11 @@ void cdrom_write(uint32_t off, uint32_t v) {
 
 void cdrom_event() { deliver_next(); }
 
-void cdrom_read_event() {
+// `due` is when the sector was due: the next one is timed from it, not from
+// now, so a late event (events frozen while enhancement work draws, see
+// events_freeze) catches up instead of the drive losing that time and the
+// XA music stream running dry.
+void cdrom_read_event(uint64_t due) {
     if (!reading && !playing) return;
     if (playing) {
         // CD-DA: queue this sector's 588 stereo frames for the SPU mixer.
@@ -272,17 +345,21 @@ void cdrom_read_event() {
             queue(4, {get_stat()}, 0);       // DataEnd
             return;
         }
-        sched_in(EV_CDROM_READ, CPU_HZ / 75);
+        sched_at(EV_CDROM_READ, due + CPU_HZ / 75);
         return;
     }
     g_disc.read_sector(cur_lba, sector);
     memcpy(last_header, sector + 12, 8);
     cur_lba++;
-    sched_in(EV_CDROM_READ, sector_period());
+    sched_at(EV_CDROM_READ, due + sector_period());
     // XA-ADPCM audio sectors are consumed by the audio path when enabled.
     uint8_t submode = sector[18];
     if ((mode & 0x40) && (submode & 0x04) && (submode & 0x20)) {
-        if (!(mode & 0x08) || (sector[16] == filter_file && sector[17] == filter_chan)) return;
+        // XA-ADPCM on: audio sectors go to the decoder (those of the selected
+        // file/channel when filtering), never to the CPU.
+        LOG(LOG_CD, "cd xa lba=%u file=%u chan=%u ci=%02x filter=%u/%u mode=%02x", cur_lba - 1, sector[16], sector[17], sector[19], filter_file, filter_chan, mode);
+        if (!(mode & 0x08) || (sector[16] == filter_file && sector[17] == filter_chan)) xa_decode(sector);
+        return;
     }
     if (iflag != 0 && !pending.empty()) {
         // Previous INT1 not yet acknowledged: the real drive overwrites the buffer.
@@ -313,9 +390,11 @@ uint32_t cdrom_dma_read_word() {
     return v;
 }
 
+unsigned g_xa_underruns;   // debug: XA output samples that found the stream empty (GT_FRAMELOG)
+
 void cdrom_audio_mix(int16_t* out, int frames) {
     for (int i = 0; i < frames; i++) {
-        if (cdda.size() < 2) { out[i * 2] = out[i * 2 + 1] = 0; continue; }
+        if (cdda.size() < 2) { if (reading && (mode & 0x40)) g_xa_underruns++; out[i * 2] = out[i * 2 + 1] = 0; continue; }
         int32_t l = cdda.front(); cdda.pop_front();
         int32_t r = cdda.front(); cdda.pop_front();
         int32_t ol = (l * atv[0] + r * atv[3]) >> 7, orr = (r * atv[2] + l * atv[1]) >> 7;

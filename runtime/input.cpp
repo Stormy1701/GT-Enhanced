@@ -34,10 +34,12 @@ window_height=0
 fullscreen=0             ; F11 toggles borderless fullscreen
 widescreen=1             ; 16:9 field of view and presentation
 hud=1                    ; widescreen HUD: 1 = 4:3 centred, 2 = pulled to the screen edges, 0 = stretched
+hud_style=1              ; race HUD: 1 = redrawn HD HUD, 0 = the game's own 320x240 HUD
 pgxp=1                   ; geometry correction (sub-pixel + perspective-correct textures)
 texture_filter=1         ; smooth (bilinear) textures on 3D scenery; 0 = sharp PS1 texels
 full_track=1             ; 1 = draw the whole track (no pop-in); 0 = game's own draw distance
 draw_distance=2.0        ; with full_track=0: multiplier on the game's far clip distance
+full_detail_cars=1       ; 1 = cars keep their full-detail model and wheels at any distance
 
 [input]
 ; controller = dualshock (analog sticks; gas / brake on the right stick, set the game's

@@ -51,6 +51,10 @@ void sched_at(EventId id, uint64_t when);
 void sched_in(EventId id, uint64_t delta);
 void sched_cancel(EventId id);
 void sched_run(CPU* c);
+// Hold off events and interrupts while enhancement code runs work the game
+// must not see as elapsed time (nestable); thaw resumes them.
+void events_freeze(CPU* c);
+void events_thaw(CPU* c);
 uint64_t now();
 
 // ---- devices ----
@@ -73,7 +77,7 @@ void cdrom_init();
 uint32_t cdrom_read(uint32_t off);
 void cdrom_write(uint32_t off, uint32_t v);
 void cdrom_event();
-void cdrom_read_event();
+void cdrom_read_event(uint64_t due);
 uint32_t cdrom_dma_read_word();
 void cdrom_audio_mix(int16_t* out, int frames);   // CD-DA/XA into SPU
 

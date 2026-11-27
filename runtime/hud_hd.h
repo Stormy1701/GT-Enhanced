@@ -84,12 +84,15 @@ struct UiItem {
     uint32_t c0 = 0xFFFFFFFF, c1 = 0xFFFFFFFF;   // top / bottom (DISC: centre / rim)
     int align = -1;                          // TEXT: -1 left, 0 centre, 1 right
     float shadow = 0;
+    float outline = 0;                       // TEXT: outline width (output px), colour oc
+    uint32_t oc = 0xFF000000;
     std::string text;
 };
 
 class HudOverlay {
 public:
-    bool init(ID3D11Device* dev);
+    // style 0: bold italic (menus, settings); 1: bold upright (race HUD)
+    bool init(ID3D11Device* dev, int style = 0);
     void draw(ID3D11DeviceContext* ctx, const std::vector<HudItem>& items, const HudLayout& l);
     // Font atlas (single channel coverage), uploaded on first use.
     ID3D11ShaderResourceView* font(ID3D11DeviceContext* ctx);

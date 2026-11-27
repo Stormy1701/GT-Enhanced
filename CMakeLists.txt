@@ -22,7 +22,7 @@ option(GT_HEADLESS_ONLY "Build without a window/renderer (boot tests)" OFF)
 set(RUNTIME_SOURCES
   runtime/main.cpp runtime/cpu.cpp runtime/hw.cpp runtime/bios.cpp runtime/disc.cpp
   runtime/iso.cpp runtime/cdrom.cpp runtime/gte.cpp runtime/pgxp.cpp runtime/otsort.cpp runtime/gpu.cpp
-  runtime/soft_render.cpp runtime/spu.cpp runtime/mdec.cpp runtime/host_headless.cpp runtime/hooks.cpp runtime/sio_pad.cpp
+  runtime/soft_render.cpp runtime/spu.cpp runtime/mdec.cpp runtime/host_headless.cpp runtime/hooks.cpp runtime/gt_hud.cpp runtime/sio_pad.cpp
   runtime/audio_out.cpp runtime/memcard.cpp)
 
 if(NOT GT_HEADLESS_ONLY)

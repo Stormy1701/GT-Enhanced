@@ -277,7 +277,10 @@ void timers_write(uint32_t off, uint32_t v) {
 }
 
 // Timer IRQs: compute the next target hit for counters with IRQ-on-target.
-static void timer_schedule() {
+static void timer_schedule_from(uint64_t at);
+static void timer_schedule() { timer_schedule_from(now()); }
+
+static void timer_schedule_from(uint64_t at) {
     uint64_t best = ~0ull;
     for (int i = 0; i < 3; i++) {
         Timer& t = tmr[i];
@@ -285,7 +288,7 @@ static void timer_schedule() {
         if (!on_target && !on_ffff) continue;
         uint64_t div = timer_div(i);
         uint64_t period = on_target && t.target ? (uint64_t)t.target : 0xFFFF;
-        uint64_t ticks = (now() - t.base) / div;
+        uint64_t ticks = at > t.base ? (at - t.base) / div : 0;
         uint64_t wrap = (t.mode & 8) && t.target ? t.target + 1 : 0x10000;
         uint64_t next_tick = (ticks / wrap) * wrap + period;
         if (next_tick <= ticks) next_tick += wrap;
@@ -296,13 +299,16 @@ static void timer_schedule() {
     else sched_cancel(EV_TIMER);
 }
 
-void timers_event() {
+// Evaluated at the time the hit was due, so a late event (events frozen, see
+// events_freeze) still raises its IRQ and the following hits are not lost.
+void timers_event(uint64_t due) {
     for (int i = 0; i < 3; i++) {
         Timer& t = tmr[i];
         bool on_target = t.mode & 0x10, on_ffff = t.mode & 0x20;
         if (!on_target && !on_ffff) continue;
         uint64_t div = timer_div(i);
-        uint64_t ticks = (now() - t.base) / div;
+        if (due < t.base) continue;
+        uint64_t ticks = (due - t.base) / div;
         uint64_t wrap = (t.mode & 8) && t.target ? t.target + 1 : 0x10000;
         uint64_t period = on_target && t.target ? (uint64_t)t.target : 0xFFFF;
         if (ticks % wrap >= period || (ticks % wrap) == 0) {
@@ -312,7 +318,7 @@ void timers_event() {
             irq_raise((Irq)(IRQ_TMR0 + i));
         }
     }
-    timer_schedule();
+    timer_schedule_from(due);
 }
 
 void timers_on_vblank(bool) {}

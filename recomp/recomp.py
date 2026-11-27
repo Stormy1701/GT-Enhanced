@@ -32,8 +32,24 @@ HOOKS = {
     "gtos": {},
     "gtmenu": {},
     "gtmain": {
-        0x80025098: "hook_draw_sections",
-        0x8007029C: "hook_prim_buffer",     # (i) select GPU packet arena i for the frame   # (view, ?, mirror) cull + draw the track sections visible from the current one
+        0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one
+        0x8007029C: "hook_prim_buffer",     # (i) select GPU packet arena i for the frame
+        0x80070810: "hook_model_lod",       # (lod table, view offset, scale) -> model index by distance, -1 = culled
+        0x800219AC: "hook_car_draw",        # (car, ...) draw one car (body via 0x8006CB7C, then the wheels)
+        0x8006D2A4: "hook_wheel_lod",       # (view, ?, wheel detail 0-4) draw one wheel
+        0x80026E78: "hook_object_xform",    # (view, object) load the GTE transform for one scenery object
+        # HD race HUD (runtime/gt_hud.cpp): the HUD elements, and the text system they print with
+        0x8002C2E0: "hook_draw_tach",       # (ot, x, y, car) tachometer: dial, needle, gear, speed
+        0x8002D8C0: "hook_hud_total",       # (ot, x, y) total time
+        0x8002D9F8: "hook_hud_laptime",     # (ot, x, y) lap time and earlier laps
+        0x8002DBAC: "hook_hud_record",      # (ot, x, y) total record
+        0x8002DCC0: "hook_hud_fastest",     # (ot, x, y) fastest lap
+        0x8002FC9C: "hook_hud_lap",         # (ot, x, y, car) lap counter
+        0x8002FB70: "hook_hud_position",    # (ot, x, y, ...) race position box
+        0x8006C770: "hook_font_size",       # (size 0-3) select the text font
+        0x8006C644: "hook_text_cursor",     # (x, y) place the text cursor
+        0x8006C55C: "hook_text_putc",       # (ch) print one character at the cursor
+        0x800723F8: "hook_text_string",     # (font, ot, x, y, str) print a proportional string
     },
     "gtend": {},
 }

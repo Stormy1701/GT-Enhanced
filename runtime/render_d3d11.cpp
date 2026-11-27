@@ -14,6 +14,7 @@
 #include "gameplay.h"
 #include "hd_assets.h"
 #include "hud_hd.h"
+#include "gt_hud.h"
 #include "pgxp.h"
 #include "render.h"
 #include "rt.h"
@@ -282,6 +283,12 @@ public:
     // their 2D primitives are squeezed back to 4:3 proportions.
     int gte_prims = 0, all_prims = 0, flat_frames = 0;
     bool frame3d = false;
+    // Horizontal squeeze of the 3D image on screen: 16:9 only for gameplay
+    // (pgxp_ws_active, set from the track drawer), so menus and car select,
+    // which draw 3D models too, stay 4:3. Latched at each 3D frame: a frozen
+    // race image (pause) keeps its 16:9 presentation and 2D squeeze.
+    float img_ws = 1.0f;
+    float ws2d() const { return gte_prims > 30 ? (float)pgxp_ws_scale() : img_ws; }
     // A frame without 3D can still show the last 3D image: the race loading
     // screen and the pause menu only draw a few 2D primitives over the frozen
     // (widened) frame. Only a clear, a full-screen picture / copy or a
@@ -315,8 +322,12 @@ public:
     // HD HUD: recognised HUD sprites are not drawn but collected per display
     // list and redrawn over the presented image at output resolution.
     bool hud_hd = false;
+    bool hd_markers = false;     // DD2's HD position-marker art (no GT equivalent yet)
+    std::vector<UiItem> gt_hud_items;
     bool menu_hd = false;        // menu / message text redrawn with the vector font
     HudOverlay overlay;
+    HudOverlay race_font;        // upright face for the race HUD (gt_hud.cpp)
+    bool race_font_ok = false;
     HdAssets hd;                 // HD menu / loading screen artwork
     RECT hd_area{-1, -1, -1, -1};   // last drawing area checked against HD regions
     ID3D11ShaderResourceView* font_srv = nullptr;
@@ -370,9 +381,11 @@ public:
         sy = std::clamp((int)std::lround(g_cfg.render_height / 240.0), 1, 16);
         ok = init();
         hud_mode = config_int("video.hud", 1);
-        bool want_hud = config_int("video.hud_style", 0) == 1, want_menu = config_int("video.menu_style", 0) == 1;
+        bool want_hud = config_int("video.hud_style", 1) == 1, want_menu = config_int("video.menu_style", 0) == 1;
         bool font_ok = ok && (want_hud || want_menu) && overlay.init(dev);
         hud_hd = font_ok && want_hud;
+        race_font_ok = hud_hd && race_font.init(dev, 1);
+        g_gt_hud_on = hud_hd;   // the race HUD elements stop drawing their sprites (gt_hud.cpp)
         menu_hd = font_ok && want_menu;
         dirty.push_back({0, 0, 1024, 512});
         if (ok && config_int("video.menu_art", 0)) {
@@ -878,7 +891,12 @@ public:
 
     void flush() {
         flush_gen++;
-        cands.clear();     // mid-list flush: undecided 2D primitives stay as world sprites
+        // Mid-list flush (a VRAM copy / fill / upload inside the list): the 2D
+        // primitives so far get no later 3D primitive to demote them, so they
+        // are decided now. GT links a VRAM copy after its HUD in the front
+        // ordering-table entry; dropping them here left the HUD stretched.
+        if (!cands.empty() && hud_active()) squeeze_hud(cands);
+        cands.clear();
         if (!ok || batches.empty()) { verts.clear(); batches.clear(); return; }
         if (!dirty.empty()) upload_dirty();
         D3D11_MAPPED_SUBRESOURCE m;
@@ -910,7 +928,7 @@ public:
     std::vector<Cand> cands;
     uint32_t flush_gen = 0;
 
-    bool hud_active() const { return hud_mode && pgxp_ws_scale() < 1.0 && (frame3d || gte_prims > 30); }
+    bool hud_active() const { return hud_mode && ws2d() < 1.0f && (frame3d || gte_prims > 30); }
 
     struct Box { float x0, x1, y0, y1; };
     Box extent(const Cand& c) const {
@@ -923,7 +941,7 @@ public:
         return b;
     }
     void squeeze_to(const Cand& c, float anchor) {
-        float ws = (float)pgxp_ws_scale();
+        float ws = ws2d();
         HwVtx* q = &verts[c.start];
         for (uint32_t i = 0; i < c.count; i++) q[i].x = anchor + (q[i].x - anchor) * ws;
     }
@@ -1094,7 +1112,7 @@ public:
         if (world) { gte_prims++; cands.clear(); }
         uint32_t gen = flush_gen, start = (uint32_t)verts.size();
         push(q.data(), (int)q.size(), bm <= 1 ? BLEND_PREMUL : bm == 3 ? 3 : 2, scissor_for(draw));
-        if (world || gen != flush_gen || !hud_mode || pgxp_ws_scale() >= 1.0) return;
+        if (world || gen != flush_gen || !hud_mode || ws2d() >= 1.0f) return;
         cands.push_back({start, (uint32_t)verts.size() - start, (float)clip.clip_x0, (float)(clip.clip_x1 - clip.clip_x0 + 1)});
     }
 
@@ -1134,7 +1152,7 @@ public:
         uint32_t gen = flush_gen, start = (uint32_t)verts.size();
         push(q.data(), (int)q.size(), bm <= 1 ? BLEND_PREMUL : bm == 3 ? 3 : 2, scissor_for(draw));
         // a 2D glyph (pause menu in a race) is squeezed with the HUD like the sprite would be
-        if (world || gen != flush_gen || !hud_mode || pgxp_ws_scale() >= 1.0) return true;
+        if (world || gen != flush_gen || !hud_mode || ws2d() >= 1.0f) return true;
         cands.push_back({start, (uint32_t)verts.size() - start, (float)clip.clip_x0, (float)(clip.clip_x1 - clip.clip_x0 + 1)});
         return true;
     }
@@ -1253,7 +1271,7 @@ public:
     // drawn from the HD art hd/race_marker<rank>.png (tools/hd_art.py) in the
     // game's own place in the list, so nearer cars and scenery still cover them.
     bool push_marker(HwVtx* v, int n, const RState& s) {
-        if (!hud_hd || !hd.active() || !s.textured || !g_dma_packet || n != 3) return false;
+        if (!hd_markers || !hd.active() || !s.textured || !g_dma_packet || n != 3) return false;
         uint32_t off = (g_dma_packet & 0x1FFFFF) - 0x79F64;
         if (off >= 3 * 80 || off % 40 || s.uv_u1 - s.uv_u0 != 31 || s.uv_v1 - s.uv_v0 != 25) return false;
         static const char* const names[3] = {"race_marker1", "race_marker2", "race_marker3"};
@@ -1286,7 +1304,7 @@ public:
         }
         if (text_glyph_2d(v, n, draw, clip)) return;
         bool race = frame3d || gte_prims > 30;
-        if ((hud_hd || menu_hd) && g_dma_packet && draw.textured) {
+        if (menu_hd && g_dma_packet && draw.textured) {
             float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
             for (int i = 1; i < n; i++) {
                 x0 = std::min(x0, v[i].x); x1 = std::max(x1, v[i].x);
@@ -1299,7 +1317,7 @@ public:
                 push_word(it, draw, clip, v[0].color, false);
                 return;
             }
-            if (hit && it.kind != HUD_WORD && hud_hd && race) {
+            if (hit && it.kind != HUD_WORD && false && race) {
                 all_prims++;
                 // both triangles of a quad give the same item
                 if (hud_pending.empty() || !(hud_pending.back() == it)) hud_pending.push_back(it);
@@ -1310,7 +1328,7 @@ public:
         }
         uint32_t gen = flush_gen, start = (uint32_t)verts.size();
         if (!push_marker(v, n, draw)) push_prim(v, n, draw);
-        if (gen != flush_gen || !hud_mode || pgxp_ws_scale() >= 1.0) return;
+        if (gen != flush_gen || !hud_mode || ws2d() >= 1.0f) return;
         Cand c{start, (uint32_t)verts.size() - start, (float)clip.clip_x0, (float)(clip.clip_x1 - clip.clip_x0 + 1)};
         if (g_dma_packet) cands.push_back(c);      // inside a display list: decide at its end
         else if (hud_active()) { std::vector<Cand> one{c}; squeeze_hud(one); }   // drawn directly (menus)
@@ -1514,7 +1532,7 @@ public:
         note_display(d);
         bool is3d = gte_prims > 30;
         if (all_prims > 0) {
-            if (is3d) { frame3d = true; flat_frames = 0; wiped = false; }
+            if (is3d) { frame3d = true; flat_frames = 0; wiped = false; img_ws = (float)pgxp_ws_scale(); }
             else if (wiped && (picture_now || ++flat_frames > 20)) frame3d = false;
             if (is3d || wiped_now || !side_pending.empty() || !frame3d) side_shown.swap(side_pending);
         }
@@ -1547,8 +1565,9 @@ public:
         ctx->ClearRenderTargetView(bb_rtv, clear);
         if (d.enabled && d.w && d.h) {
             // Fit the display into the window at the configured aspect.
-            // 2D-only screens (menus, loading) are shown at 4:3; HD side strips fill the bars.
-            bool wide = g_cfg.widescreen && (frame3d || !hud_mode);
+            // Only gameplay is 16:9; menus (2D or with 3D models) and loading
+            // screens are shown at 4:3, HD side strips fill the bars.
+            bool wide = g_cfg.widescreen && frame3d && img_ws < 1.0f;
             float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
             float vw = (float)out_w, vh = (float)out_h;
             if (vw / vh > aspect) vw = vh * aspect; else vh = vw / aspect;
@@ -1578,13 +1597,18 @@ public:
             ctx->Draw(3, 0);
             ID3D11ShaderResourceView* none[2] = {nullptr, nullptr};
             ctx->PSSetShaderResources(0, 2, none);
-            if (!d.depth24) draw_sides(vp, wide ? (float)pgxp_ws_scale() : 1.0f, d);
+            if (!d.depth24) draw_sides(vp, wide ? img_ws : 1.0f, d);
             // The HUD of the last display list (30 fps games present each
             // frame twice); dropped once the game stops drawing it.
-            if (hud_hd && !d.depth24 && !hud_shown.empty() && presents - hud_at <= 4) {
-                HudLayout l{vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, hud_area_w, hud_area_h,
-                            wide ? (float)pgxp_ws_scale() : 1.0f, hud_mode, out_w, out_h};
-                overlay.draw(ctx, hud_shown, l);
+            // HD race HUD (gt_hud.cpp): the game's HUD elements captured in the last game frame.
+            if (hud_hd && !d.depth24 && frame3d) {
+                gt_hud_items.clear();
+                HudOverlay& hf = race_font_ok ? race_font : overlay;
+                if (gt_hud_build(gt_hud_items, hf, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, wide ? hud_mode : 1)) {
+                    D3D11_RECT full2{0, 0, out_w, out_h};
+                    ctx->RSSetScissorRects(1, &full2);
+                    hf.draw_ui(ctx, gt_hud_items, out_w, out_h);
+                }
             }
         }
         if (!g_ui.empty()) {

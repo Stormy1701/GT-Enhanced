@@ -14,6 +14,9 @@
 // sequence natively and unwinds to the top-level loop in main.cpp. Each
 // executable then starts on a fresh host stack.
 #include "rt.h"
+#include "pgxp.h"
+#include "gt_hud.h"
+#include <cstdlib>
 #include <csetjmp>
 #include <vector>
 
@@ -89,6 +92,9 @@ static const char* module_at_entry() {
     uint32_t entry = pslz_unpack(pc, &size);
     if (!entry) entry = pc;   // not compressed
     g_exec = {entry, gp, stack ? stack : 0x801FFF00u, 1, 0};
+    // a new executable: no race on screen until it draws a track
+    extern uint64_t gt_track_vblank_reset();
+    gt_track_vblank_reset();
     rt_log(LOG_BIOS, "exec: %08x+%x stub %08x -> %s entry %08x (%x bytes) gp=%08x sp=%08x", taddr, tsize, pc,
            module_at_entry(), entry, size, gp, g_exec.sp);
     if (!g_exec_armed) rt_fatal("exec outside the top-level loop");
@@ -122,7 +128,11 @@ static int course_sections(uint32_t tab) {
     return n;
 }
 
+// Vblank of the last track draw: the race (or its replay) is on screen.
+static uint64_t track_vblank = ~0ull;
+
 extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
+    track_vblank = c->cycles / CYCLES_PER_FRAME;
     uint32_t tab = mem_r32(COURSE_TABLE);
     int n = (tab >= 0x80010000u && tab < 0x80200000u) ? course_sections(tab) : 0;
     uint32_t cur = mem_r32(CUR_SECTION);
@@ -149,15 +159,20 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
     mem_w32(sec + SEC_VIS_LIST, EXT_SECLIST);
     // The extra sections must not cost emulated time, or the game (which
     // runs its simulation against the CPU budget) slows down: keep only the
-    // share of the cycles that the original list stands for.
-    // and the GTE projects past its 32767-unit depth limit (gte.cpp g_gte_far)
+    // share of the cycles that the original list stands for. The whole course
+    // can take several vblanks of emulated time, so events stay frozen while
+    // it draws; otherwise vblank interrupts land mid-draw, the game counts
+    // them and drops simulation steps even though the time is given back.
+    // The GTE projects past its 32767-unit depth limit (gte.cpp g_gte_far).
     extern bool g_gte_far;
     uint64_t c0 = c->cycles;
+    events_freeze(c);
     g_gte_far = true;
     orig(c);
     g_gte_far = false;
     uint64_t used = c->cycles - c0;
     if (!ents.empty()) c->cycles = c0 + used * (uint64_t)cnt / ents.size();
+    events_thaw(c);
     mem_w32(sec + SEC_VIS_LIST, list);
 }
 
@@ -168,8 +183,40 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
 // the stack, so with full_track both move to 1 MB arenas in extension RAM.
 constexpr uint32_t PKT_PTR = 0x800BFE7C, PKT_END = 0x800BFE80;
 
+// Debug: GT_FRAMELOG logs, every 300 game frames, how many took 1/2/3/4+
+// vblanks (the race runs at a steady 2; more means the race slows down).
+static void frame_log(CPU* c) {
+    static const bool on = getenv("GT_FRAMELOG") != nullptr;
+    if (!on) return;
+    static uint64_t last;
+    static unsigned hist[5], n;
+    uint64_t v = c->cycles / CYCLES_PER_FRAME;
+    hist[v - last < 4 ? v - last : 4]++;
+    last = v;
+    if (++n % 300) return;
+    extern unsigned g_xa_underruns;
+    rt_log(0, "framelog vblank=%llu frames of 1:%u 2:%u 3:%u 4+:%u xa_underrun=%u", (unsigned long long)v, hist[1], hist[2], hist[3], hist[4], g_xa_underruns);
+    g_xa_underruns = 0;
+    for (unsigned& h : hist) h = 0;
+}
+
+uint64_t gt_track_vblank_reset() {
+    track_vblank = ~0ull;
+    pgxp_set_ws_active(false);
+    gt_hud_reset();
+    return 0;
+}
+
 extern "C" void hook_prim_buffer(CPU* c, RecompFunc orig) {
     uint32_t i = c->r[4] & 1;
+    frame_log(c);
+    // A new game frame starts. Widescreen is for gameplay only: the frame is
+    // projected 16:9 while the track was drawn in the last few frames (races
+    // run at 30 fps; a short margin rides over a frame without the track).
+    // Menus, car select (which also draw 3D) and loading screens stay 4:3.
+    uint64_t now = c->cycles / CYCLES_PER_FRAME;
+    pgxp_set_ws_active(g_cfg.widescreen && track_vblank != ~0ull && now - track_vblank <= 8);
+    gt_hud_commit(now);
     orig(c);
     if (!g_cfg.full_track) return;
     uint32_t base = EXT_PRIM + i * EXT_PRIM_SIZE;
@@ -177,6 +224,90 @@ extern "C" void hook_prim_buffer(CPU* c, RecompFunc orig) {
     mem_w32(PKT_END, base + EXT_PRIM_SIZE);
 }
 
+// ------------------------------------------------------------------ car detail
+//
+// The car drawer (0x800219AC) draws the body through 0x8006CB7C, which picks
+// a model with 0x80070810: a u16 count at +0, then {s32 distance limit, model}
+// pairs from +4, nearest first; it returns the first entry whose limit lies
+// beyond the car's distance, or -1 past the last (not drawn). Each wheel is
+// drawn by 0x8006D2A4 with a detail level 0-4 the car drawer derives from
+// the same distance. With full_detail_cars, cars the game draws at all use
+// model 0 and wheel level 0; the game's own far cut-off is kept.
+constexpr uint32_t RA_CAR_BODY_LOD = 0x8006CC90, RA_CAR_WHEEL = 0x80021D14;
+
+static int car_lod_natural = -2;   // body model the game picked for the car being drawn
+
+extern "C" void hook_model_lod(CPU* c, RecompFunc orig) {
+    uint32_t ra = c->r[31];
+    orig(c);
+    if (ra == RA_CAR_BODY_LOD) car_lod_natural = (int32_t)c->r[2];
+    if (g_cfg.full_detail_cars && ra == RA_CAR_BODY_LOD && (int32_t)c->r[2] > 0) c->r[2] = 0;
+}
+
+// A full-detail car costs the emulated CPU two to three times the model the
+// game picked (measured ~60k vs ~25k cycles for its farthest model), which
+// pushes busy race frames past two vblanks and slows the race. Cars that were
+// upgraded are charged a third of their cycles, with events frozen while they
+// draw so no vblank lands in the uncharged part (see hook_draw_sections).
+extern "C" void hook_car_draw(CPU* c, RecompFunc orig) {
+    if (!g_cfg.full_detail_cars) { orig(c); return; }
+    car_lod_natural = -2;
+    uint64_t c0 = c->cycles;
+    events_freeze(c);
+    orig(c);
+    if (car_lod_natural > 0) c->cycles = c0 + (c->cycles - c0) / 3;
+    events_thaw(c);
+}
+
+extern "C" void hook_wheel_lod(CPU* c, RecompFunc orig) {
+    if (g_cfg.full_detail_cars && c->r[31] == RA_CAR_WHEEL) c->r[6] = 0;
+    orig(c);
+}
+
+// ------------------------------------------------------------------ scenery precision
+//
+// Track scenery is drawn per section by 0x8002720C: 0x80026E78 (view, section)
+// loads the GTE transform, then 0x800267B4 draws the section's objects.
+// The translation is built from a camera term the section drawer computes
+// once per frame into view+896: LLM (the view matrix at view+64) times
+// (camera - base) >> 8, base = camera & ~0xFFFFF (view+884). The shift drops
+// the camera's sub-unit position and the GTE truncates the product, so as the
+// camera glides every object steps by whole units, several pixels at 1440p
+// close to the car (walls and trees wobbling). view+42 is the scale shift the
+// object was given for its distance (rotation and translation >> shift).
+//
+// After the game builds the transform, the exact camera term replaces the
+// truncated one in the translation handed to geometry correction; the game's
+// own integer results are untouched.
+void gte_precise_tr(const double* tr);
+
+extern "C" void hook_object_xform(CPU* c, RecompFunc orig) {
+    uint32_t view = c->r[4];
+    orig(c);
+    if (!g_cfg.pgxp) return;
+    int sh = (int16_t)mem_r16(view + 42);
+    if (sh < 0 || sh > 15) return;
+    double cam_p[3];
+    for (int i = 0; i < 3; i++) {
+        double t = 0;
+        int64_t ti = 0;
+        for (int j = 0; j < 3; j++) {
+            int32_t d = (int32_t)mem_r32(view + 44 + 4 * j) - (int32_t)mem_r32(view + 884 + 4 * j);
+            int16_t m = (int16_t)mem_r16(view + 64 + 2 * (3 * i + j));
+            t += m * (d / 256.0);
+            ti += (int64_t)m * (int16_t)(d >> 8);
+        }
+        cam_p[i] = t / 4096.0;
+        // only when view+896 really is this term (other callers set up differently)
+        if ((int32_t)(ti >> 12) != (int32_t)mem_r32(view + 896 + 4 * i)) return;
+    }
+    double tr[3];
+    for (int i = 0; i < 3; i++)
+        tr[i] = (int32_t)mem_r32(view + 84 + 4 * i) + ((int32_t)mem_r32(view + 896 + 4 * i) - cam_p[i]) / (1 << sh);
+    gte_precise_tr(tr);
+}
+
 // ------------------------------------------------------------------ per frame
 
 void hooks_vblank() {}
+
