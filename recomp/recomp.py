@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Gran Turismo (NTSC-U, SCUS-94194, Rev 1) static recompiler driver.
+
+Usage: recomp.py <extract_root> <out_dir>
+
+<extract_root>/unpacked/ must hold the decompressed executables written by
+tools/setup.py (tools/pslz.py). All five executables load at 0x80010000 and
+replace each other in RAM, so each module is recognised at run time by a
+signature: bytes of its own code where every module differs.
+"""
+import json
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from analyze import Module, analyze           # noqa: E402
+from codegen import generate                  # noqa: E402
+
+EXES = [
+    # (module name, file)
+    ("boot", "SCUS_941.94"),   # boot: loads GTOS.EXE
+    ("gtos", "GTOS.EXE"),      # title, attract, replays, mode dispatch
+    ("gtmenu", "GTMENU.EXE"),  # front-end menus (arcade + GT mode)
+    ("gtmain", "GTMAIN.EXE"),  # racing
+    ("gtend", "GTEND.EXE"),    # ending / credits
+]
+
+# Enhancement hooks per module: runtime/hooks.cpp wraps these functions.
+HOOKS = {
+    "boot": {},
+    "gtos": {},
+    "gtmenu": {},
+    "gtmain": {},
+    "gtend": {},
+}
+
+
+def load_psx_exe(path):
+    d = open(path, "rb").read()
+    assert d[:8] == b"PS-X EXE", path
+    pc, gp, taddr, tsize = struct.unpack_from("<4I", d, 0x10)
+    return d[0x800:0x800 + tsize], taddr, pc, gp
+
+
+def setjmp_continuations(m, stub_addrs):
+    """Return addresses after every jal to a setjmp stub."""
+    out = set()
+    for idx, w in enumerate(m.words):
+        if w >> 26 == 3:
+            t = 0x80000000 | ((w & 0x3FFFFFF) << 2)
+            if t in stub_addrs:
+                out.add(m.base + 4 * idx + 8)
+    return out
+
+
+def bios_stubs(m):
+    """Find `addiu t2,zero,0xA0/B0/C0; jr t2; addiu t1,zero,N` stubs."""
+    stubs = {}
+    w = m.words
+    for k in range(len(w) - 2):
+        a, b, c = w[k], w[k + 1], w[k + 2]
+        if (a & 0xFFFFFF00) == 0x240A0000 and (a & 0xFF) in (0xA0, 0xB0, 0xC0) and \
+                b == 0x01400008 and (c & 0xFFFF0000) == 0x24090000:
+            stubs[m.base + 4 * k] = ((a & 0xFF), c & 0xFFFF)
+    return stubs
+
+
+def build_modules(root):
+    mods = []
+    for name, fn in EXES:
+        img, base, pc, gp = load_psx_exe(os.path.join(root, "unpacked", fn))
+        m = Module(name, img, base, pc)
+        m.gp = gp
+        m.file = fn
+        m.bios_stubs = bios_stubs(m)
+        m.hooks = HOOKS[name]
+        mods.append(m)
+    setjmp = {}
+    for m in mods:
+        s = {a for a, (t, n) in m.bios_stubs.items() if t == 0xA0 and n == 0x13}
+        m.extra |= setjmp_continuations(m, s)
+        m.strong |= m.extra
+    return mods
+
+
+def choose_signatures(mods, length=16):
+    """Pick, per module, 16 bytes inside one of its own traced functions that
+    differ from every other module at the same address."""
+    for m in mods:
+        code = sorted(a for f in m.funcs.values() for a in f.addrs)
+        cs = set(code)
+        best = None
+        for a in code:
+            if a < m.base + 0x1000 or any((a + k) not in cs for k in range(0, length, 4)):
+                continue
+            off = a - m.base
+            mine = m.image[off:off + length]
+            if len(mine) < length or mine.count(0) > length // 2:
+                continue
+            ok = True
+            for o in mods:
+                if o is m:
+                    continue
+                theirs = o.image[off:off + length] if off + length <= len(o.image) else b""
+                if theirs == mine:
+                    ok = False
+                    break
+                # require every word to differ so partial overwrites never match
+                for k in range(0, length, 4):
+                    if theirs[k:k + 4] == mine[k:k + 4]:
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if ok:
+                best = off
+                break
+        assert best is not None, f"no signature for {m.name}"
+        m.sig_off = best
+        m.signature_len = length
+
+
+def report(mods):
+    out = {}
+    for m in mods:
+        n_ins = sum(len(f.addrs) for f in m.funcs.values())
+        unres = sorted({a for f in m.funcs.values() for a in f.unresolved_jr})
+        inval = sorted({a for f in m.funcs.values() for a in f.invalid})
+        tables = sum(len(f.tables) for f in m.funcs.values())
+        out[m.name] = {
+            "file": m.file, "entry": f"{m.entry:08x}", "gp": f"{m.gp:08x}",
+            "functions": len(m.funcs), "instructions": n_ins,
+            "image_bytes": len(m.image), "jump_tables": tables,
+            "signature": f"{m.base + m.sig_off:08x}",
+            "unresolved_jr": [f"{a:08x}" for a in unres],
+            "invalid_paths": [f"{a:08x}" for a in inval][:200],
+            "bios": sorted({f"{t:X}:{n:02X}" for t, n in m.bios_stubs.values()}),
+        }
+        print(f"{m.name:7s} funcs={len(m.funcs):5d} insns={n_ins:6d} "
+              f"tables={tables:3d} unresolved_jr={len(unres):3d} invalid={len(inval):3d} "
+              f"sig={m.base + m.sig_off:08x}")
+    return out
+
+
+def main():
+    root, outdir = sys.argv[1], sys.argv[2]
+    mods = build_modules(root)
+    # Each executable owns the whole address space while it runs: analyse
+    # them separately so one module's code pointers never seed another.
+    for m in mods:
+        extra = os.path.join(os.path.dirname(__file__), "entries", f"{m.name}.txt")
+        if os.path.exists(extra):
+            for line in open(extra):
+                line = line.split("#")[0].strip()
+                if line:
+                    m.strong.add(int(line, 16))
+        analyze([m])
+    choose_signatures(mods)
+    rep = report(mods)
+    os.makedirs(outdir, exist_ok=True)
+    files = generate(mods, outdir)
+    with open(os.path.join(outdir, "recomp_report.json"), "w") as fp:
+        json.dump({"modules": rep}, fp, indent=1)
+    print(f"wrote {len(files)} C files to {outdir}")
+
+
+if __name__ == "__main__":
+    main()

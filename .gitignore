@@ -1,0 +1,16 @@
+# Game data and everything derived from it stays local
+/ROM/
+/build/
+*.bin
+*.cue
+*.bmp
+*.mcd
+gtrecomp.log
+gtrecomp.ini
+missing_entries.txt
+ram_*.bin
+regs_*.txt
+saves/
+screenshots/
+__pycache__/
+*.pyc

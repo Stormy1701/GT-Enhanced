@@ -1,0 +1,232 @@
+// SIO0 (controller port) with a DualShock pad on port 1.
+//
+// Gran Turismo uses PsyQ's direct libpad: it drives the serial port itself
+// from interrupt callbacks instead of the BIOS pad driver. Each byte the game
+// writes to TX is exchanged with the selected device; after the transfer the
+// reply is in RX and, if the device wants more, it pulses /ACK, which raises
+// IRQ7 when the game enabled ACK interrupts.
+//
+// The pad answers the standard DualShock command set: 0x42 poll (with motor
+// bytes), 0x43 config mode, 0x44 analog/digital, 0x45-0x4C status queries and
+// 0x4D motor mapping. Buttons and sticks come from host_pad_read().
+#include "rt.h"
+#include <algorithm>
+
+void input_pad_motors(uint8_t small, uint8_t large);   // host rumble (input.cpp / host_headless.cpp)
+
+namespace {
+
+// ---- registers
+uint16_t ctrl, mode, baud;
+uint8_t rx_fifo[8];
+int rx_count;
+bool tx_busy;          // transfer in flight (EV_SIO pending)
+bool ack_level;        // /ACK input currently asserted
+bool irq_flag;         // SIO_STAT bit 9
+uint8_t tx_pending;
+
+// ---- DualShock device
+struct Pad {
+    int pos = -1;              // byte index in the current packet (-1 = not selected / idle)
+    uint8_t cmd = 0;
+    bool analog = false;       // analog mode (ID 0x73)
+    bool config = false;       // config mode (ID 0xF3)
+    bool locked = false;
+    uint8_t motor_map[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    uint8_t motor_small = 0, motor_large = 0;
+    uint8_t reply[9]{};
+    int len = 0;               // packet length (including the 0x01 address byte)
+    uint8_t arg[9]{};          // bytes received from the host
+} pad;
+
+uint8_t pad_id() {
+    if (pad.config) return 0xF3;
+    return pad.analog ? 0x73 : 0x41;
+}
+
+// Fill pad.reply[3..] for the command now known (pad.cmd).
+void pad_begin_command() {
+    uint8_t host[16]{};
+    int n = 0;
+    host_pad_read(0, host, (int)sizeof host, &n);
+    uint8_t lo = n >= 4 ? host[2] : 0xFF, hi = n >= 4 ? host[3] : 0xFF;
+    // sticks: host reports 0x73 + rx, ry, lx, ly when it has them
+    uint8_t rx = 0x80, ry = 0x80, lx = 0x80, ly = 0x80;
+    if (n >= 8 && host[1] == 0x73) { rx = host[4]; ry = host[5]; lx = host[6]; ly = host[7]; }
+    uint8_t* r = pad.reply;
+    std::fill(r, r + 9, 0x00);
+    r[0] = 0xFF;
+    r[1] = pad_id();
+    r[2] = 0x5A;
+    bool wide = pad.analog || pad.config;
+    pad.len = wide ? 9 : 5;
+    switch (pad.cmd) {
+    case 0x42:   // poll
+    case 0x43:   // enter/exit config: answers like a poll outside config mode
+        if (pad.config && pad.cmd == 0x43) break;   // zeros in config mode
+        if (pad.config) { r[3] = lo; r[4] = hi; break; }
+        r[3] = lo; r[4] = hi;
+        if (pad.analog) { r[5] = rx; r[6] = ry; r[7] = lx; r[8] = ly; }
+        break;
+    case 0x44: case 0x4F: break;                                      // set mode / set poll format
+    case 0x45: { uint8_t s[6] = {0x01, 0x02, (uint8_t)(pad.analog ? 1 : 0), 0x02, 0x01, 0x00}; std::copy(s, s + 6, r + 3); break; }
+    case 0x46: case 0x47: case 0x4C: break;                           // filled once the index byte arrives
+    case 0x4D: std::copy(pad.motor_map, pad.motor_map + 6, r + 3); break;
+    default: pad.len = wide ? 9 : 5; break;
+    }
+    if (!pad.config && pad.cmd != 0x42 && pad.cmd != 0x43) {
+        // only 0x42 / 0x43 are valid outside config mode
+        if (pad.cmd < 0x42 || pad.cmd > 0x4F) pad.len = 3;
+    }
+}
+
+// Exchange one byte with the pad. Returns the reply; *ack = device wants more.
+uint8_t pad_exchange(uint8_t in, bool* ack) {
+    *ack = false;
+    int p = pad.pos;
+    if (p < 0) return 0xFF;
+    uint8_t out = 0xFF;
+    if (p == 0) {                       // address
+        if (in != 0x01) { pad.pos = -1; return 0xFF; }
+        out = 0xFF;
+        pad.len = 3;
+    } else if (p == 1) {                // command
+        pad.cmd = in;
+        pad_begin_command();
+        out = pad.reply[1];
+    } else {
+        pad.arg[std::min(p, 8)] = in;
+        if (p == 3) {
+            // argument-dependent replies
+            uint8_t* r = pad.reply;
+            switch (pad.cmd) {
+            case 0x46: if (in == 0) { uint8_t s[6] = {0, 0, 1, 2, 0, 0x0A}; std::copy(s, s + 6, r + 3); }
+                       else { uint8_t s[6] = {0, 0, 1, 1, 1, 0x14}; std::copy(s, s + 6, r + 3); } break;
+            case 0x47: { uint8_t s[6] = {0, 0, 2, 0, 1, 0}; std::copy(s, s + 6, r + 3); break; }
+            case 0x4C: { uint8_t s[6] = {0, 0, 0, (uint8_t)(in == 0 ? 4 : 7), 0, 0}; std::copy(s, s + 6, r + 3); break; }
+            default: break;
+            }
+        }
+        out = pad.reply[std::min(p, 8)];
+    }
+    pad.pos = p + 1;
+    if (pad.pos >= pad.len) {
+        // packet complete: apply its effect
+        switch (pad.cmd) {
+        case 0x42: {
+            // motor bytes per the 0x4D mapping (0x00 = small motor on/off, 0x01 = large motor)
+            uint8_t sm = 0, lg = 0;
+            for (int k = 0; k < 6; k++) {
+                uint8_t v = pad.arg[3 + k];
+                if (pad.motor_map[k] == 0x00) sm = (v & 1) ? 0xFF : 0;
+                else if (pad.motor_map[k] == 0x01) lg = v;
+            }
+            if (pad.analog || pad.config) {
+                if (sm != pad.motor_small || lg != pad.motor_large) input_pad_motors(sm, lg);
+                pad.motor_small = sm; pad.motor_large = lg;
+            }
+            break;
+        }
+        case 0x43: pad.config = pad.arg[3] == 0x01; break;
+        case 0x44: if (pad.config) { pad.analog = pad.arg[3] == 0x01; pad.locked = pad.arg[4] == 0x03; } break;
+        case 0x4D: if (pad.config) for (int k = 0; k < 6; k++) pad.motor_map[k] = pad.arg[3 + k]; break;
+        default: break;
+        }
+        pad.pos = -1;
+        return out;
+    }
+    *ack = true;
+    return out;
+}
+
+bool selected_port1() { return (ctrl & 0x0002) && !(ctrl & 0x2000); }
+
+uint64_t byte_cycles() {
+    // baud reload * multiplier (mode bits 0-1: 1, 16, 64) * 8 bits; libpad uses ~250 kHz
+    static const int mul[4] = {1, 1, 16, 64};
+    uint64_t b = baud ? baud : 0x88;
+    return std::max<uint64_t>(64, b * mul[mode & 3] * 8 / 2);
+}
+
+bool ack_this;
+
+}  // namespace
+
+void sio_event() {
+    if (tx_busy) {
+        tx_busy = false;
+        bool ack = false;
+        uint8_t r = 0xFF;
+        if (selected_port1()) r = pad_exchange(tx_pending, &ack);
+        if (rx_count < 8) rx_fifo[rx_count++] = r;
+        if (ack) {
+            ack_this = true;
+            sched_in(EV_SIO, 100);   // /ACK pulse shortly after the byte
+        }
+        return;
+    }
+    if (ack_this) {
+        ack_this = false;
+        ack_level = true;
+        if (ctrl & 0x1000) {
+            irq_flag = true;
+            irq_raise(IRQ_PAD);
+        }
+    }
+}
+
+uint32_t sio_read(uint32_t off, int) {
+    switch (off) {
+    case 0x0: {
+        uint8_t v = 0xFF;
+        if (rx_count) {
+            v = rx_fifo[0];
+            for (int i = 1; i < rx_count; i++) rx_fifo[i - 1] = rx_fifo[i];
+            rx_count--;
+        }
+        return v;
+    }
+    case 0x4: {
+        uint32_t s = 0;
+        if (!tx_busy) s |= 0x1 | 0x4;         // TX ready, TX finished
+        if (rx_count) s |= 0x2;
+        if (ack_level) s |= 0x80;
+        if (irq_flag) s |= 0x200;
+        return s;
+    }
+    case 0x8: return mode;
+    case 0xA: return ctrl;
+    case 0xE: return baud;
+    }
+    return 0;
+}
+
+void sio_write(uint32_t off, uint32_t v, int) {
+    switch (off) {
+    case 0x0:
+        LOG(LOG_PAD, "sio tx %02x ctrl=%04x pos=%d", v & 0xFF, ctrl, pad.pos);
+        tx_pending = (uint8_t)v;
+        tx_busy = true;
+        ack_level = false;
+        if (selected_port1() && pad.pos < 0 && v == 0x01) pad.pos = 0;
+        sched_in(EV_SIO, byte_cycles());
+        break;
+    case 0x8: mode = (uint16_t)v; break;
+    case 0xA: {
+        LOG(LOG_PAD, "sio ctrl %04x", v);
+        bool was_sel = selected_port1();
+        if (v & 0x40) {   // reset
+            ctrl = 0; mode = 0; baud = 0; rx_count = 0; irq_flag = false; ack_level = false; tx_busy = false;
+            pad.pos = -1;
+            return;
+        }
+        if (v & 0x10) { irq_flag = false; }   // acknowledge
+        ctrl = (uint16_t)(v & ~0x50u);
+        if (!(ctrl & 0x0002)) { pad.pos = -1; ack_level = false; }   // /JOY released: packet aborted
+        else if (!was_sel && selected_port1()) pad.pos = -1;
+        if (!(ctrl & 0x0004)) {}   // RX enable ignored
+        break;
+    }
+    case 0xE: baud = (uint16_t)v; break;
+    }
+}
