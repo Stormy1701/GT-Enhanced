@@ -350,6 +350,7 @@ void exec_command() {
         int sx = fifo[1] & 0x3FF, sy = (fifo[1] >> 16) & 0x1FF;
         int dx = fifo[2] & 0x3FF, dy = (fifo[2] >> 16) & 0x1FF;
         int w = ((fifo[3] - 1) & 0x3FF) + 1, h = (((fifo[3] >> 16) - 1) & 0x1FF) + 1;
+        if (cur_frame >= primlog_frame && cur_frame <= primlog_frame + 3) fprintf(primlog_file(), "f=%llu COPY %d,%d -> %d,%d %dx%d sm=%d cm=%d\n", (unsigned long long)cur_frame, sx, sy, dx, dy, w, h, (int)set_mask, (int)check_mask);
         g_renderer->vram_copy(sx, sy, dx, dy, w, h, set_mask, check_mask);
         return;
     }
@@ -377,6 +378,7 @@ void exec_command() {
     case 0x02: {                          // fill rectangle (ignores draw area/mask)
         int x = fifo[1] & 0x3F0, y = (fifo[1] >> 16) & 0x1FF;
         int w = ((fifo[2] & 0x3FF) + 0xF) & ~0xF, h = (fifo[2] >> 16) & 0x1FF;
+        if (cur_frame >= primlog_frame && cur_frame <= primlog_frame + 3) fprintf(primlog_file(), "f=%llu FILL %d,%d %dx%d %06x\n", (unsigned long long)cur_frame, x, y, w, h, w0 & 0xFFFFFF);
         g_renderer->fill(x, y, w, h, w0 & 0xFFFFFF);
         break;
     }
@@ -418,6 +420,7 @@ void gpu_gp0(uint32_t w) {
         for (int k = 0; k < 2 && xfer_i < xfer_w * xfer_h; k++) xfer[xfer_i++] = (uint16_t)(w >> (16 * k));
         if (xfer_i >= xfer_w * xfer_h) {
             // split at VRAM wrap boundaries handled by renderer
+            if (cur_frame >= primlog_frame && cur_frame <= primlog_frame + 3) fprintf(primlog_file(), "f=%llu WRITE %d,%d %dx%d sm=%d\n", (unsigned long long)cur_frame, xfer_x, xfer_y, xfer_w, xfer_h, (int)set_mask);
             g_renderer->vram_write(xfer_x, xfer_y, xfer_w, xfer_h, xfer.data(), set_mask, check_mask);
             mode = CMD;
         }

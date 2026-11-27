@@ -26,7 +26,8 @@ set(RUNTIME_SOURCES
   runtime/audio_out.cpp runtime/memcard.cpp)
 
 if(NOT GT_HEADLESS_ONLY)
-  list(APPEND RUNTIME_SOURCES runtime/host_win32.cpp runtime/render_d3d11.cpp runtime/input.cpp runtime/pad_hid.cpp)
+  list(APPEND RUNTIME_SOURCES runtime/host_win32.cpp runtime/render_d3d11.cpp runtime/input.cpp runtime/pad_hid.cpp
+    runtime/hud_hd.cpp runtime/hd_assets.cpp runtime/ingame_menu.cpp runtime/gt_stubs.cpp)
 endif()
 
 add_library(gtgen STATIC ${GT_GEN_SOURCES})
@@ -48,6 +49,9 @@ endif()
 if(WIN32)
   target_link_options(gtrecomp PRIVATE -static -Wl,--stack,268435456)
   target_link_libraries(gtrecomp PRIVATE winmm)
+  if(NOT GT_HEADLESS_ONLY)
+    target_link_options(gtrecomp PRIVATE -mwindows)
+  endif()
   if(NOT GT_HEADLESS_ONLY)
     target_link_libraries(gtrecomp PRIVATE d3d11 dxgi d3dcompiler xinput winmm user32 gdi32 ole32 windowscodecs comctl32 comdlg32 shell32 hid setupapi
       d2d1 dwrite dwmapi)

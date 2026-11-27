@@ -69,7 +69,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == VK_F12) {
             CreateDirectoryA("screenshots", nullptr);
             char name[64];
-            snprintf(name, sizeof name, "screenshots/dd2_%03d.bmp", shot_no++);
+            snprintf(name, sizeof name, "screenshots/gt_%03d.bmp", shot_no++);
             g_capture_path = name;
             g_capture_next = true;
             return 0;
@@ -86,7 +86,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 void host_error_box(const char* msg) {
-    if (!g_cfg.headless) MessageBoxA(nullptr, msg, "Destruction Derby 2 recomp", MB_OK | MB_ICONERROR);
+    if (!g_cfg.headless) MessageBoxA(nullptr, msg, "Gran Turismo Enhanced", MB_OK | MB_ICONERROR);
 }
 
 void host_init(int) {
@@ -101,7 +101,7 @@ void host_init(int) {
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    wc.lpszClassName = "DD2Recomp";
+    wc.lpszClassName = "GTRecomp";
     RegisterClassA(&wc);
 
     // Window size: configured, else the largest 16:9 (or 4:3) client that fits.
@@ -116,7 +116,7 @@ void host_init(int) {
     }
     RECT r{0, 0, ww, wh};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    hwnd = CreateWindowA("DD2Recomp", "Destruction Derby 2 (recomp)", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    hwnd = CreateWindowA("GTRecomp", "Gran Turismo Enhanced", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                          CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
     RECT cr;
     GetClientRect(hwnd, &cr);
@@ -130,31 +130,12 @@ void host_request_quit() { quit = true; }
 
 void gameplay_notify(const std::string& text) { ui_toast(text); }
 
+extern float g_motor_strong, g_motor_weak;   // input.cpp
 namespace {
-// Rumble, DualSense trigger effects and light bar from the player's car.
+// Rumble from the DualShock motors as the game drives them (sio_pad.cpp ->
+// input_pad_motors); the DualSense light bar stays blue.
 void controller_feedback() {
-    Feedback f;
-    feedback_tick(f);
-    TriggerFx l2, r2;
-    uint32_t rgb = 0x0060FF;   // orange (0xBBGGRR) outside races
-    if (f.in_race && !f.paused) {
-        // throttle: light resistance growing with speed; brake: firm from the first third
-        r2 = {TriggerFx::FEEDBACK, 2, 1 + (int)std::lround(f.speed * 3), 0};
-        l2 = {TriggerFx::FEEDBACK, 3, 5, 0};
-        if (f.kick > 0.15f) {
-            int amp = 3 + (int)std::lround(f.kick * 5);
-            r2 = {TriggerFx::VIBRATION, 1, amp, 28};
-            l2 = {TriggerFx::VIBRATION, 1, amp, 22};
-        }
-        // light bar: green when healthy, through yellow to red when wrecked
-        float d = f.damage;
-        int rr = (int)std::lround(255 * std::min(1.0f, d * 2)), gg = (int)std::lround(255 * std::min(1.0f, (1 - d) * 2));
-        rgb = (uint32_t)rr | ((uint32_t)gg << 8);
-    }
-    static const bool log_fb = getenv("GT_FBLOG") != nullptr;
-    if (log_fb && f.in_race && (f.strong > 0.05f || f.kick > 0))
-        rt_log(0, "feedback: strong %.2f weak %.2f kick %.2f speed %.2f damage %.2f", f.strong, f.weak, f.kick, f.speed, f.damage);
-    input_set_rumble(f.strong, f.weak, l2, r2, rgb);
+    input_set_rumble(g_motor_strong, g_motor_weak, TriggerFx{}, TriggerFx{}, 0xC00000u);
 }
 
 void run_menu() {
@@ -214,7 +195,6 @@ void host_frame(bool) {
             g_capture_next = true;
             ui_redraw();
             while (ingame_menu_open()) { MenuInput d{}; d.back = true; ingame_menu_update(d); }
-            ui_toast("Pit stop: car fully repaired");
         }
     }
     controller_feedback();
@@ -253,7 +233,7 @@ void host_frame(bool) {
     if (t.QuadPart - last_title.QuadPart > qpf.QuadPart) {
         double fps = (double)(frames - last_frames) * (double)qpf.QuadPart / (double)(t.QuadPart - last_title.QuadPart);
         char title[128];
-        snprintf(title, sizeof title, "Destruction Derby 2 (recomp) - %.1f fps%s", fps, fast_forward ? " [>>]" : "");
+        snprintf(title, sizeof title, "Gran Turismo Enhanced - %.1f fps%s", fps, fast_forward ? " [>>]" : "");
         SetWindowTextA(hwnd, title);
         last_title = t;
         last_frames = frames;

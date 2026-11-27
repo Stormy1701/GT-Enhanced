@@ -155,7 +155,7 @@ struct HostConfig {
     bool trigger_effects = true;  // DualSense adaptive triggers
     int prompts = 0;              // button prompts: 0 auto (last pad used), 1 Xbox, 2 PlayStation
     bool speed_kph = true;        // race HUD speed in km/h (false: the game's mph)
-    bool hd_sky = true;           // races: HD sky panorama (hd/sky_<track>.png) instead of the game's dome
+    bool hd_sky = false;          // races: HD sky panorama (hd/sky_<track>.png) instead of the game's dome
     bool headless = false;
     bool skip_fmv = false;
     bool unthrottled = false;

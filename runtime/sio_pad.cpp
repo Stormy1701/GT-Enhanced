@@ -32,6 +32,7 @@ struct Pad {
     bool analog = false;       // analog mode (ID 0x73)
     bool config = false;       // config mode (ID 0xF3)
     bool locked = false;
+    bool mode_set = false;     // the game chose analog/digital itself (0x44)
     uint8_t motor_map[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     uint8_t motor_small = 0, motor_large = 0;
     uint8_t reply[9]{};
@@ -53,6 +54,9 @@ void pad_begin_command() {
     // sticks: host reports 0x73 + rx, ry, lx, ly when it has them
     uint8_t rx = 0x80, ry = 0x80, lx = 0x80, ly = 0x80;
     if (n >= 8 && host[1] == 0x73) { rx = host[4]; ry = host[5]; lx = host[6]; ly = host[7]; }
+    // Until the game picks a mode, the pad sits in the mode the player chose
+    // (like pressing the DualShock's ANALOG button).
+    if (!pad.mode_set && !pad.config && n >= 2) pad.analog = host[1] == 0x73;
     uint8_t* r = pad.reply;
     std::fill(r, r + 9, 0x00);
     r[0] = 0xFF;
@@ -128,7 +132,7 @@ uint8_t pad_exchange(uint8_t in, bool* ack) {
             break;
         }
         case 0x43: pad.config = pad.arg[3] == 0x01; break;
-        case 0x44: if (pad.config) { pad.analog = pad.arg[3] == 0x01; pad.locked = pad.arg[4] == 0x03; } break;
+        case 0x44: if (pad.config) { pad.analog = pad.arg[3] == 0x01; pad.locked = pad.arg[4] == 0x03; pad.mode_set = true; } break;
         case 0x4D: if (pad.config) for (int k = 0; k < 6; k++) pad.motor_map[k] = pad.arg[3 + k]; break;
         default: break;
         }

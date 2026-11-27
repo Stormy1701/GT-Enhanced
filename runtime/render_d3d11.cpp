@@ -370,12 +370,12 @@ public:
         sy = std::clamp((int)std::lround(g_cfg.render_height / 240.0), 1, 16);
         ok = init();
         hud_mode = config_int("video.hud", 1);
-        bool want_hud = config_int("video.hud_style", 1) == 1, want_menu = config_int("video.menu_style", 1) == 1;
+        bool want_hud = config_int("video.hud_style", 0) == 1, want_menu = config_int("video.menu_style", 0) == 1;
         bool font_ok = ok && (want_hud || want_menu) && overlay.init(dev);
         hud_hd = font_ok && want_hud;
         menu_hd = font_ok && want_menu;
         dirty.push_back({0, 0, 1024, 512});
-        if (ok && config_int("video.menu_art", 1)) {
+        if (ok && config_int("video.menu_art", 0)) {
             char buf[MAX_PATH];
             std::string dir = "hd";
             if (GetModuleFileNameA(nullptr, buf, MAX_PATH)) {
@@ -1387,7 +1387,10 @@ public:
         if (fy) v0 += 1;
         uint32_t col = rgba(c.r, c.g, c.b);
         HwVtx q[6];
-        auto mk = [&](float px, float py, float u, float v) { return HwVtx{px, py, 1.0f, col, u, v, 0, pack_win(s)}; };
+        // box: the sprite's texel rectangle, which the shader clamps to (without it
+        // every texel collapsed to (0,0) and sprites came out as flat boxes)
+        uint32_t box = s.uv_u0 | (s.uv_v0 << 8) | (s.uv_u1 << 16) | ((uint32_t)s.uv_v1 << 24);
+        auto mk = [&](float px, float py, float u, float v) { return HwVtx{px, py, 1.0f, col, u, v, 0, pack_win(s), box}; };
         q[0] = mk((float)x, (float)y, u0, v0);
         q[1] = mk((float)(x + w), (float)y, u1, v0);
         q[2] = mk((float)x, (float)(y + h), u0, v1);
@@ -1500,6 +1503,8 @@ public:
     void present(const DisplayInfo& d) override {
         soft->present(d);
         presents++;
+        if (const char* e = getenv("GT_VRAMDUMP"))
+            if (g_cpu.cycles / CYCLES_PER_FRAME == strtoull(e, nullptr, 10)) soft_dump_bmp("vram_win.bmp", true);
         { static int fc; if ((++fc % 300) == 0) { LOG(LOG_GPU, "frame %d: gte prims %d", fc, gte_prims); if (g_log_mask & LOG_GPU) gte_stats_dump(); } }
         // Games below 60 fps present unchanged frames; only frames that drew
         // something count, and 2D needs a sustained run before switching.

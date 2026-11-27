@@ -1,6 +1,6 @@
-// Controller input: XInput + keyboard, fully remappable, presented to the game
-// either as a NeGcon (analogue twist steering and analogue I/II/L buttons,
-// which DD2 supports natively) or as a digital pad.
+// Controller input: XInput, DualSense / DualShock 4 (HID) and keyboard, fully
+// remappable, presented to the game as a DualShock (analog sticks, gas and
+// brake on the right stick) or as a digital pad.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <xinput.h>
@@ -13,7 +13,6 @@
 #include <string>
 #include <vector>
 #include "rt.h"
-#include "gameplay.h"
 #include "pad_hid.h"
 #include "ui.h"
 
@@ -21,20 +20,11 @@ namespace {
 
 std::map<std::string, std::string> cfg;   // "section.key" -> value
 
-const char* kDefaultIni = R"INI(; Destruction Derby 2 recomp settings
-; Most of these can be changed in the launcher shown at startup.
+const char* kDefaultIni = R"INI(; Gran Turismo recomp settings
 [game]
-; Path to the .cue of your Destruction Derby 2 (USA) disc image. Leave empty to
+; Path to the .cue of your Gran Turismo (USA) disc image. Leave empty to
 ; search next to the exe and up to two folders above it (plus their subfolders).
 disc=
-skip_intro=0             ; 1 = skip the intro FMV
-ai_difficulty=1          ; computer drivers: 0 easy, 1 medium (the game's own), 2 hard
-auto_repair=0            ; 1 = a pit stop repairs the whole car at once
-autosave=1               ; 1 = championship progress saved to the memory card (file AUTOSAVE) after each race
-speed_units=kph          ; race HUD speed: kph or mph (the game's own)
-
-[launcher]
-show=1                   ; 1 = show the settings launcher at startup (or run with --launcher)
 
 [video]
 render_width=2560        ; internal resolution (2560x1440 = 1440p)
@@ -44,27 +34,19 @@ window_height=0
 fullscreen=0             ; F11 toggles borderless fullscreen
 widescreen=1             ; 16:9 field of view and presentation
 hud=1                    ; widescreen HUD: 1 = 4:3 centred, 2 = pulled to the screen edges, 0 = stretched
-hud_style=1              ; race HUD: 1 = HD (redrawn at output resolution), 0 = original PS1 artwork
-menu_style=1             ; menu, results and race message text: 1 = HD vector font, 0 = original PS1 font
-menu_art=1               ; HD artwork from the hd folder next to the exe (menus, buttons, loading screens); 0 = off
 pgxp=1                   ; geometry correction (sub-pixel + perspective-correct textures)
 texture_filter=1         ; smooth (bilinear) textures on 3D scenery; 0 = sharp PS1 texels
-full_track=1             ; 1 = draw the whole track (no pop-in); 0 = game's own streaming window
+full_track=1             ; 1 = draw the whole track (no pop-in); 0 = game's own draw distance
 draw_distance=2.0        ; with full_track=0: multiplier on the game's far clip distance
-full_detail_cars=1       ; 1 = opponents' cars keep their full-detail model at every distance
-hd_sky=1                 ; 1 = HD sky in races (hd/sky_<track>.png, needs menu_art=1); 0 = the game's own sky
 
 [input]
-; controller = negcon (analogue steering + pressure-sensitive throttle/brake)
-;            | digital (standard PlayStation pad)
-controller=negcon
+; controller = dualshock (analog sticks; gas / brake on the right stick, set the game's
+;              controller options to "analog") | digital (standard PlayStation pad)
+controller=dualshock
 vibration=100            ; rumble strength in percent (0 = off)
-trigger_effects=1        ; DualSense adaptive triggers (throttle / brake resistance, impacts)
-prompts=auto             ; button prompts: auto (pad used last), xbox, playstation
 ; Xbox pads use XInput; DualSense / DualShock 4 are read directly (USB or Bluetooth)
 ; and use the same pad.* names (pad.a = Cross, pad.b = Circle, pad.x = Square,
 ; pad.y = Triangle, pad.back = Create/Share/touchpad, pad.start = Options).
-; The pad's Back / View / Create button (or Esc / F1) opens the in-game settings menu.
 ;
 ; Bindings: any of
 ;   pad.a pad.b pad.x pad.y pad.lb pad.rb pad.lt pad.rt pad.back pad.start
@@ -73,45 +55,33 @@ prompts=auto             ; button prompts: auto (pad used last), xbox, playstati
 ;   key.<name>: A-Z 0-9 UP DOWN LEFT RIGHT SPACE ENTER SHIFT CTRL TAB BACKSPACE
 ; Combine alternatives with |
 ;
-; --- NeGcon mode ---
-steer=pad.lx
-steer_left=key.LEFT
-steer_right=key.RIGHT
+; --- analog sticks (dualshock mode) ---
+steer=pad.lx             ; left stick X
+steer_y=pad.ly           ; left stick Y
+gas=pad.rt|pad.ry+       ; right stick up (analogue)
+brake=pad.lt|pad.ry-     ; right stick down (analogue)
+right_x=pad.rx
 steer_deadzone=0.08
 steer_curve=1.0          ; >1 = finer control near centre
-steer_range=1.0          ; 1.0 = full lock at full stick
-throttle=pad.rt|key.Z    ; NeGcon I (analogue)
-brake=pad.lt|key.X       ; NeGcon II (analogue)
 trigger_deadzone=0.02
-l=pad.lb|key.C           ; NeGcon L (analogue)
-a=pad.y|pad.x|key.A      ; NeGcon A
-b=pad.b|key.S            ; NeGcon B
-r=pad.rb|key.D           ; NeGcon R
-start=pad.start|key.ENTER
-look_back=pad.rs|pad.ry-|key.V   ; hold to look behind (both modes; not sent to the game)
-up=pad.dpup|pad.ly+|key.UP
-down=pad.dpdown|pad.ly-|key.DOWN
-left=pad.dpleft
-right=pad.dpright
 ;
-; --- digital mode ---
+; --- buttons ---
 d_cross=pad.a|key.Z
 d_circle=pad.b|key.X
 d_square=pad.x|key.A
 d_triangle=pad.y|key.S
 d_l1=pad.lb|key.Q
 d_r1=pad.rb|key.W
-d_l2=pad.lt|key.E
-d_r2=pad.rt|key.R
-d_select=key.BACKSPACE
+d_l2=key.E               ; triggers drive gas / brake above
+d_r2=key.R
+d_l3=pad.ls
+d_r3=pad.rs
+d_select=pad.back|key.BACKSPACE
 d_start=pad.start|key.ENTER
-d_up=pad.dpup|pad.ly+|key.UP
-d_down=pad.dpdown|pad.ly-|key.DOWN
-d_left=pad.dpleft|pad.lx-|key.LEFT
-d_right=pad.dpright|pad.lx+|key.RIGHT
-
-[dev]
-unlock_all_tracks=0      ; 1 = every race and bonus track selectable (saved to the memory card if you save)
+d_up=pad.dpup|key.UP
+d_down=pad.dpdown|key.DOWN
+d_left=pad.dpleft|key.LEFT
+d_right=pad.dpright|key.RIGHT
 )INI";
 
 void parse_ini(std::istream& in) {
@@ -229,15 +199,6 @@ void config_load(const std::string& path) {
         std::string text = ss.str();
         std::istringstream user(text);
         parse_ini(user);
-        // Older ini files predate the [game] section: add it so the disc path is discoverable.
-        if (text.find("[game]") == std::string::npos) {
-            std::ofstream out(path, std::ios::app);
-            if (out) out << "\n" << R"INI([game]
-; Path to the .cue of your Destruction Derby 2 (USA) disc image. Leave empty to
-; search next to the exe and up to two folders above it (plus their subfolders).
-disc=
-)INI";
-        }
     }
     else {
         std::ofstream out(path);
@@ -270,14 +231,8 @@ disc=
 // Write the in-game settings back to the ini.
 void config_save_features(const std::string& path) {
     bool config_set(const std::string&, const std::string&, const std::string&, const std::string&);
-    auto b = [](bool v) { return std::string(v ? "1" : "0"); };
-    config_set(path, "game", "ai_difficulty", std::to_string(g_cfg.ai_difficulty));
-    config_set(path, "game", "auto_repair", b(g_cfg.auto_repair));
-    config_set(path, "game", "autosave", b(g_cfg.autosave));
-    config_set(path, "game", "speed_units", g_cfg.speed_kph ? "kph" : "mph");
-    config_set(path, "video", "full_detail_cars", b(g_cfg.full_detail_cars));
+    config_set(path, "video", "texture_filter", g_cfg.texture_filter ? "1" : "0");
     config_set(path, "input", "vibration", std::to_string(g_cfg.vibration));
-    config_set(path, "input", "trigger_effects", b(g_cfg.trigger_effects));
     config_set(path, "input", "prompts", g_cfg.prompts == 1 ? "xbox" : g_cfg.prompts == 2 ? "playstation" : "auto");
 }
 
@@ -477,6 +432,13 @@ void input_set_rumble(float strong, float weak, const TriggerFx& l2, const Trigg
     }
 }
 
+// DualShock motors as the game sets them (sio_pad.cpp): small = on/off high-frequency motor, large = 0-255.
+float g_motor_strong, g_motor_weak;   // sent every frame by host_win32.cpp
+void input_pad_motors(uint8_t small, uint8_t large) {
+    g_motor_strong = large / 255.0f;
+    g_motor_weak = small ? 1.0f : 0.0f;
+}
+
 void input_shutdown() {
     if (xi_index >= 0) {
         XINPUT_VIBRATION v{0, 0};
@@ -496,73 +458,42 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     bool keys_ok = focused;
     if (ingame_menu_open()) focused = false;
     struct RestoreF { bool& d; bool v; ~RestoreF() { d = v; } } restore_f{focused, keys_ok};
-    g_look_back_held = pressed("look_back");   // camera only (gameplay.cpp), not a PS1 button
-    bool negcon = get("input.controller", "negcon") == "negcon";
-    if (negcon) {
-        float steer = binding("steer");
-        steer += binding("steer_right") - binding("steer_left");
-        float dz = getf("input.steer_deadzone", 0.08f);
-        float mag = std::fabs(steer);
-        mag = mag <= dz ? 0.0f : std::min(1.0f, (mag - dz) / (1.0f - dz));
-        mag = std::pow(mag, std::max(0.1f, getf("input.steer_curve", 1.0f)));
-        mag = std::min(1.0f, mag * getf("input.steer_range", 1.0f));
-        steer = steer < 0 ? -mag : mag;
-        float tdz = getf("input.trigger_deadzone", 0.02f);
-        auto trig = [&](float v) { return v <= tdz ? 0.0f : (v - tdz) / (1.0f - tdz); };
-        uint16_t btn = 0xFFFF;
-        auto clr = [&](bool on, int bit) { if (on) btn &= (uint16_t)~(1u << bit); };
-        clr(pressed("start"), 3);
-        clr(pressed("up"), 4);
-        clr(pressed("right"), 5);
-        clr(pressed("down"), 6);
-        clr(pressed("left"), 7);
-        clr(pressed("r"), 11);
-        // Throttle / brake: the game only sees I / II as pressed or not, so
-        // they are reported fully pressed past the dead zone and the trigger's
-        // travel scales the drive force (gameplay.cpp hook_player_controls).
-        float thr = trig(binding("throttle")), brk = trig(binding("brake"));
-        extern float g_pad_throttle, g_pad_brake;
-        g_pad_throttle = thr > 0 ? std::max(0.12f, thr) : 1.0f;
-        g_pad_brake = brk > 0 ? std::max(0.12f, brk) : 1.0f;
-        float i_btn = thr > 0 ? 1.0f : 0.0f, ii_btn = brk > 0 ? 1.0f : 0.0f;
-        // The game reads a NeGcon's I as Cross (select), II as Square, B as
-        // Triangle (back) and A as Circle. In menus (front end, results, pit
-        // stop) the pad's face buttons take those places (A select, Y back,
-        // B circle, X square) so they match the button prompts; A also
-        // accelerates in races.
-        bool pad_a = xs_ok && (xs.Gamepad.wButtons & XINPUT_GAMEPAD_A);
-        if (pad_a) { i_btn = 1.0f; g_pad_throttle = 1.0f; }
-        if (gameplay_menus_active() && xs_ok) {
-            WORD w = xs.Gamepad.wButtons;
-            clr(w & XINPUT_GAMEPAD_Y, 12);
-            clr(w & XINPUT_GAMEPAD_B, 13);
-            if (w & XINPUT_GAMEPAD_X) { ii_btn = 1.0f; g_pad_brake = 1.0f; }
-            // keyboard and other bindings of A / B still work
-            clr(pressed("b") && !(w & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_X)), 12);
-            clr(pressed("a") && !(w & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_X)), 13);
-        } else {
-            clr(pressed("b"), 12);
-            clr(pressed("a"), 13);
-        }
-        out[0] = 0x00;
-        out[1] = 0x23;                        // NeGcon
-        out[2] = (uint8_t)btn;
-        out[3] = (uint8_t)(btn >> 8);
-        out[4] = (uint8_t)std::clamp((int)std::lround(128.0f + steer * 127.0f), 0, 255);   // twist
-        out[5] = to_byte(i_btn);                                                              // I
-        out[6] = to_byte(ii_btn);                                                             // II
-        out[7] = to_byte(binding("l"));                                                       // L
-        *len = 8;
-        return;
-    }
-    static const char* names[16] = {"d_select", nullptr, nullptr, "d_start", "d_up", "d_right", "d_down", "d_left",
+    static const char* names[16] = {"d_select", "d_l3", "d_r3", "d_start", "d_up", "d_right", "d_down", "d_left",
                                     "d_l2", "d_r2", "d_l1", "d_r1", "d_triangle", "d_circle", "d_cross", "d_square"};
     uint16_t btn = 0xFFFF;
     for (int bit = 0; bit < 16; bit++)
-        if (names[bit] && pressed(names[bit])) btn &= (uint16_t)~(1u << bit);
+        if (pressed(names[bit])) btn &= (uint16_t)~(1u << bit);
+    // In menus the left stick also moves the cursor.
+    bool analog = get("input.controller", "dualshock") != "digital";
     out[0] = 0x00;
-    out[1] = 0x41;
+    out[1] = analog ? 0x73 : 0x41;
     out[2] = (uint8_t)btn;
     out[3] = (uint8_t)(btn >> 8);
     *len = 4;
+    if (!analog) {
+        // digital: the left stick works as the d-pad
+        float x = binding("steer"), y = binding("steer_y");
+        if (x < -0.5f) out[2] &= (uint8_t)~0x80;
+        if (x > 0.5f) out[2] &= (uint8_t)~0x20;
+        if (y > 0.5f) out[2] &= (uint8_t)~0x10;
+        if (y < -0.5f) out[2] &= (uint8_t)~0x40;
+        return;
+    }
+    float dz = getf("input.steer_deadzone", 0.08f);
+    auto shape = [&](float v) {
+        float m = std::fabs(v);
+        m = m <= dz ? 0.0f : std::min(1.0f, (m - dz) / (1.0f - dz));
+        m = std::pow(m, std::max(0.1f, getf("input.steer_curve", 1.0f)));
+        return v < 0 ? -m : m;
+    };
+    float tdz = getf("input.trigger_deadzone", 0.02f);
+    auto trig = [&](float v) { v = std::fabs(v); return v <= tdz ? 0.0f : (v - tdz) / (1.0f - tdz); };
+    auto stick = [](float v) { return (uint8_t)std::clamp((int)std::lround(128.0f + v * 127.5f), 0, 255); };
+    float lx = shape(binding("steer")), ly = shape(binding("steer_y"));
+    float ry = trig(binding("brake")) - trig(binding("gas"));   // PS1: up = 0x00
+    out[4] = stick(binding("right_x"));
+    out[5] = stick(std::clamp(ry, -1.0f, 1.0f));
+    out[6] = stick(lx);
+    out[7] = stick(-ly);
+    *len = 8;
 }

@@ -1,0 +1,53 @@
+# Gran Turismo — Enhanced (static recompilation)
+
+A native Windows build of *Gran Turismo* (PlayStation, NTSC-U **SCUS-94194**, Rev 1), made by statically
+recompiling the game's MIPS code to C, with the same family of enhancements as the sibling
+*Destruction Derby 2 Enhanced* project, whose recompiler and PS1 runtime this project is built on.
+
+> **Bring your own disc.** No game data is included or downloaded. Everything derived from your
+> disc image is written to `build/`, which is never committed.
+
+## Status
+
+| Area | State |
+|---|---|
+| Boot, intro movie, title | Working |
+| Arcade mode (menus, car / course select, race) | Working, headless and windowed |
+| Gran Turismo (Simulation) mode | Next (lives in `GTMENU.EXE`) |
+| 1440p internal resolution, true 16:9 | Working: wider 3D field of view, HUD at the edges, menus kept 4:3 |
+| Xbox / DualSense / DualShock 4 / keyboard | Presented to the game as a DualShock: left stick steers, triggers drive gas / brake on the right stick, rumble from the game's motors |
+| Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures); visual check in motion pending |
+| Whole-track draw distance | To do: GT's own culling still needs reverse engineering |
+
+## Building
+
+Requirements: Python 3.12 (Pillow only for the debug tools), CMake, Ninja and clang (MinGW target).
+
+```
+py tools/setup.py "path/to/Gran Turismo (USA) (Rev 1).cue"
+cmake -G Ninja -B build/bin -DCMAKE_BUILD_TYPE=Release
+ninja -C build/bin
+build/bin/gtrecomp.exe
+```
+
+Settings are in `gtrecomp.ini` (written on first run): resolution, widescreen, HUD layout, PGXP, texture
+filtering and every controller binding. In the game's options, set the controller to analog to get
+proportional steering, throttle and brake. The pad's Back / View / Create button opens the in-game
+settings menu.
+
+Headless runs for testing: `gtrecomp.exe --headless --frames N --dump-every K --press start@5000+4,cross@5500+4`.
+
+## How it works
+
+- **Five executables.** `SCUS_941.94` (boot), `GTOS` (title, Arcade menus, replays), `GTMENU` (GT mode
+  menus), `GTMAIN` (racing) and `GTEND` all load at `0x80010000` and are self-extracting ("PSLZ", a
+  backwards LZ stream). `tools/pslz.py` unpacks them for the recompiler. At run time each module is
+  recognised by a code signature.
+- **Switching executables.** The game copies a small trampoline onto the stack and runs it to load the
+  next executable. The runtime spots that trampoline, unpacks the new image natively, and restarts on a
+  fresh host stack (`runtime/hooks.cpp`).
+- **Controller.** GT talks to the pad port directly (PsyQ libpad over SIO), so the runtime emulates the
+  serial port and a DualShock, including analog and config mode and the motors (`runtime/sio_pad.cpp`).
+  Its interrupt handler runs from the kernel's priority chains, which the HLE kernel implements.
+- **Rendering.** A software rasterizer keeps authoritative native VRAM, and every primitive is also drawn
+  by Direct3D 11 into a scaled render target. Widescreen widens the GTE projection itself.
