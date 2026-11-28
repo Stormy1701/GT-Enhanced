@@ -59,7 +59,7 @@ constexpr float BIND_X[3] = {196, 388, 572}, BIND_W[3] = {184, 176, 180};
 enum Id {
     ID_NONE, ID_TAB0, ID_TAB1, ID_TAB2, ID_TAB3, ID_TAB4, ID_BROWSE, ID_FIND, ID_CONTROLLER, ID_SHOW, ID_EDIT_CONTROLS,
     ID_RES, ID_DISPLAY, ID_WIDESCREEN, ID_HUD, ID_DRAW, ID_PGXP, ID_FILTER, ID_HUD_STYLE, ID_CAR_DETAIL,
-    ID_UNLOCK_TRACKS, ID_EXTRA_COURSES, ID_SMART_AI, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
+    ID_UNLOCK_TRACKS, ID_EXTRA_COURSES, ID_SMART_AI, ID_STABLE_BRAKING, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
     ID_RESET_BINDS, ID_STEER_LOCK, ID_PEDALS, ID_PUSH_L, ID_PUSH_R, ID_FFB_DIR,
     ID_SLIDER = 500,   // + slider index
     ID_BIND = 1000,    // + action * 3 + column
@@ -592,6 +592,7 @@ void save() {
     set("dev", "unlock_all_tracks", b(val(ID_UNLOCK_TRACKS)));
     set("game", "arcade_extra_courses", b(val(ID_EXTRA_COURSES)));
     set("game", "smart_ai", b(val(ID_SMART_AI)));
+    set("game", "stable_braking", b(val(ID_STABLE_BRAKING)));
 }
 
 // ------------------------------------------------------------------ layout
@@ -660,6 +661,8 @@ void build() {
                    L"SSR11, Autumn Ring Mini and Sunset Coast Road", config_int("game.arcade_extra_courses", 1) != 0);
     y = row_toggle(PG_GAME, y, ID_SMART_AI, L"Smarter opponents",
                    L"Varied lines, safer braking, they race you", config_int("game.smart_ai", 1) != 0);
+    y = row_toggle(PG_GAME, y, ID_STABLE_BRAKING, L"Stable braking",
+                   L"No snap when braking with the wheel turned", config_int("game.stable_braking", 1) != 0);
     y = row_button(PG_GAME, y, ID_EDIT_CONTROLS, L"Controls", L"Controller, keyboard and racing wheel",
                    L"Map controls...");
     card_end(y);

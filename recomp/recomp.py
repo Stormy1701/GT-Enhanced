@@ -80,6 +80,7 @@ HOOKS = {
         0x800205D0: "hook_race_teardown",   # () race teardown before the full set-up again
         0x8001D8A0: "hook_race_camera",     # (view) race camera from the car + per-mode offset (0x8008F268)
         0x8002D198: "hook_pause_menu",      # () in-race pause menu: box + centred items (Continue / Exit ...)
+        0x8005DC38: "hook_car_dynamics",    # (car list, count) one physics tick for every car: brakes -> wheels -> tyres -> body
         0x80020BDC: "hook_car_controls",    # (controls out, pad object, source 0-2, ?) pad object -> car gas / brake / steer
         0x8006C770: "hook_font_size",       # (size 0-3) select the text font
         0x8006C644: "hook_text_cursor",     # (x, y) place the text cursor

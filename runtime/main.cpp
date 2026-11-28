@@ -31,6 +31,7 @@ static void usage() {
             "  --log MASK            log channels (hex): 1 bios 2 cd 4 dma 8 irq 10 gpu 20 spu 40 mem 80 dispatch\n"
             "  --unlock-tracks       every Arcade course selectable (testing; the save is not changed)\n"
             "  --launcher / --no-launcher   show / skip the settings window\n"
+            "  --original-ai / --original-handling   the game's own opponents / player-car handling\n"
             "  --no-widescreen --no-pgxp --no-filter\n");
 }
 
@@ -105,6 +106,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-full-track") g_cfg.full_track = false;
         else if (a == "--no-full-detail-cars") g_cfg.full_detail_cars = false;
         else if (a == "--original-ai") g_cfg.smart_ai = false;
+        else if (a == "--original-handling") g_cfg.stable_braking = false;
         else if (a == "--unlock-tracks") g_cfg.unlock_all_tracks = true;
         else if (a == "--no-extra-courses") g_cfg.arcade_extra = false;
         else if (a == "--no-pgxp") g_cfg.pgxp = false;

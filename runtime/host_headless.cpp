@@ -5,6 +5,7 @@
 #include "render.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -132,6 +133,23 @@ void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
         if (sscanf(e, "%llu,%d", &f0, &st) == 2) {
             g_wheel_active = true;
             g_wheel_steer = frame_no >= f0 ? st / 100.0f : 0.0f;
+        }
+    }
+    // Debug: GT_FAKE_DRIVE=F:GAS:BRAKE:STEER,... switches the analogue gas / brake
+    // (0-255) and a racing wheel's steering (-100..100 %, + = right) at each frame F.
+    if (const char* e = getenv("GT_FAKE_DRIVE")) {
+        extern float g_trig_gas, g_trig_brake;
+        extern bool g_wheel_active;
+        extern float g_wheel_steer;
+        g_wheel_active = true;
+        for (const char* p = e; *p;) {
+            unsigned long long f = 0;
+            int g = 0, br = 0, st = 0;
+            if (sscanf(p, "%llu:%d:%d:%d", &f, &g, &br, &st) != 4) break;
+            if (frame_no >= f) g_trig_gas = g / 255.0f, g_trig_brake = br / 255.0f, g_wheel_steer = st / 100.0f;
+            p = strchr(p, ',');
+            if (!p) break;
+            p++;
         }
     }
     uint16_t pressed = headless_buttons();

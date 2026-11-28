@@ -29,6 +29,7 @@ const char* kDefaultIni = R"INI(; Gran Turismo recomp settings
 disc=
 arcade_extra_courses=1   ; Arcade courses 9-11: Special Stage Route 11, Autumn Ring Mini, Sunset Coast Road
 smart_ai=1               ; opponents spread over the road, brake safer and race you (pass, leave room, defend); 0 = the game's own
+stable_braking=1         ; your car no longer snaps round when you brake or lift off with the wheel turned; 0 = the game's own
 interior_view=1          ; the in-car camera (R1 by default) sits in the driver's seat, with a cockpit
 interior_x=-0.36         ; its eye point in metres from the car's centre (x right, y up, z forward): the driver's seat
 interior_y=1.05
@@ -328,6 +329,7 @@ void config_load(const std::string& path) {
     g_cfg.ai_difficulty = std::clamp((int)getf("game.ai_difficulty", 1), 0, 2);
     g_cfg.auto_repair = getf("game.auto_repair", 0) != 0;
     g_cfg.smart_ai = getf("game.smart_ai", 1) != 0;
+    g_cfg.stable_braking = getf("game.stable_braking", 1) != 0;
     g_cfg.autosave = getf("game.autosave", 1) != 0;
     g_cfg.speed_kph = get("game.speed_units", "kph") != "mph";
     g_cfg.full_detail_cars = getf("video.full_detail_cars", 1) != 0;

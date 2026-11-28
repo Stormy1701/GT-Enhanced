@@ -250,3 +250,85 @@ void gt_controls_exec() {
     dyn = Dyn{};
     interior_vblank = ~0ull;
 }
+
+// ---- stable braking
+//
+// 0x8005DC38 (car list, count) is one physics tick for every car: brake and
+// drive torque (0x80059CF8: front car +22 x spec +1216, rear +24 x +1220),
+// wheel slip and the ABS, then the tyre forces and the body. Per wheel
+// (car + 68 * w, w 0/1 front, 2/3 rear):
+//   +152 s32 suspension load, +156 s32 grip load (0x8005C088, run before
+//   this tick: the load through the car's load curve, x camber, x surface),
+//   +160 s32 load x +172, +180 s16 slip ratio, +182 s16 lateral cap.
+// Lateral force per axle (0x8005C624 -> car +1744 / +1748) is the slip-angle
+// curve (spec +448 / +492, saturating, no drop past the peak) x each wheel's
+// +156, capped by +182; 0x8005CD24 adds a sideslip term (+1752 / +1756) from
+// +160. Yaw rate is car +1792 (0x8005D0DC).
+//
+// The load curve is practically linear (no tyre load sensitivity), and the
+// game brakes at ~1.9 g, so braking moves about a third of the rear axle's
+// grip to the front: the front bites, the rear lets go, and with any lock on
+// the car spins towards the turn (headless, 10% lock from 100 mph: yaw rate
+// 0.04 -> 1.5 rad/s while coasting holds 0.18). Rear-brake bias is a small
+// part of it: no rear brake at all still doubled the yaw.
+//
+// With stable_braking, for human-driven cars, the shift of grip load towards
+// the front axle beyond the car's static split is halved before the tick
+// (both wheels of an axle scaled alike, the car's total kept). Lateral
+// (roll) transfer, the static balance and acceleration squat are untouched,
+// and so is braking power (the total is the same). The static split is the
+// split while the car stands still (the grid), else a slow average while it
+// is neither braking nor accelerating hard. Everything here comes from the
+// car's own state, so replays stay exact while the setting is unchanged.
+namespace {
+constexpr uint32_t CAR_LIST = 0x800B6880u, RACE_CLOCK = 0x80093DBCu;
+constexpr int CAR_STRIDE = 3380, MAX_CARS = 8;
+constexpr double FORWARD_SHIFT_KEPT = 0.5;
+struct Balance {
+    bool valid = false;
+    double front = 0.5;   // static front share of the grip load
+    int32_t speed = 0;    // car +1724 last tick (1/4096 m/s)
+} balance[MAX_CARS];
+uint32_t balance_clock = 0;
+
+void soften_forward_shift(uint32_t car, Balance& b) {
+    int32_t g[4], l[4];
+    for (int w = 0; w < 4; w++) {
+        g[w] = (int32_t)mem_r32(car + 156 + 68 * w);
+        l[w] = (int32_t)mem_r32(car + 160 + 68 * w);
+    }
+    double f = (double)g[0] + g[1], r = (double)g[2] + g[3];
+    int32_t speed = (int32_t)mem_r32(car + 1724);
+    int32_t dv = speed - b.speed;   // per tick (30 Hz): 1.5 m/s^2 = 0.05 m/s = 205
+    b.speed = speed;
+    if (f <= 0 || r <= 0) return;   // a wheel pair off the ground
+    double share = f / (f + r);
+    if (std::abs(speed) < 2048) b.front = share, b.valid = true;   // standing still (< 0.5 m/s)
+    else if (!b.valid) b.front = share, b.valid = true;            // rolling start: first sample
+    else if (std::abs(dv) < 205) b.front += (share - b.front) * 0.02;
+    if (share <= b.front) return;   // weight going back (accelerating): the game's own
+    double nf = (b.front + (share - b.front) * FORWARD_SHIFT_KEPT) * (f + r);
+    double kf = nf / f, kr = (f + r - nf) / r;
+    for (int w = 0; w < 4; w++) {
+        double k = w < 2 ? kf : kr;
+        mem_w32(car + 156 + 68 * w, (uint32_t)(int32_t)std::lround(g[w] * k));
+        mem_w32(car + 160 + 68 * w, (uint32_t)(int32_t)std::lround(l[w] * k));
+    }
+}
+}  // namespace
+
+extern "C" void hook_car_dynamics(CPU* c, RecompFunc orig) {
+    if (g_cfg.stable_braking) {
+        uint32_t clk = mem_r32(RACE_CLOCK);
+        if (clk < balance_clock)   // new race, restart or replay
+            for (auto& b : balance) b = Balance{};
+        balance_clock = clk;
+        uint32_t list = c->r[4];
+        int n = std::clamp((int)c->r[5], 0, MAX_CARS);
+        for (int i = 0; i < n; i++) {
+            uint32_t car = list + CAR_STRIDE * i + 40;
+            if ((int8_t)mem_r8(car + 1689) == 0) soften_forward_shift(car, balance[i]);
+        }
+    }
+    orig(c);
+}
