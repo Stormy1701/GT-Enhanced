@@ -30,6 +30,8 @@
 bool gt_ai_autopilot(CPU* c, int& steer, int& gas, int& brake);   // gt_ai.cpp (debug)
 
 float g_trig_gas = 0, g_trig_brake = 0;   // host gas / brake travel 0..1 (input.cpp)
+bool g_wheel_active = false;              // a racing wheel is connected (input.cpp)
+float g_wheel_steer = 0;                  // its steering -1..1, + = right
 
 namespace {
 constexpr uint32_t PAD_PORT1 = 0x800BC1F0u;
@@ -130,6 +132,21 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
             mem_w8(pad + 82, (uint8_t)(mem_r8(pad + 82) | 0x01));
             mem_w8(pad + 83, (uint8_t)(int8_t)std::clamp(st, -128, 127));
             mem_w16(pad + 80, mem_r16(pad + 80) & ~0x0003u);
+        }
+        // A racing wheel steers whatever the game's controller option says. The
+        // analog decoder 0x80028C10 takes steering from a stick only when the
+        // player's config (its byte +2) names one; otherwise just the d-pad
+        // bits steer, so a wheel sent as the left stick was ignored. Its
+        // steering goes into the pad object at the game's own scale (+-64)
+        // instead; a pad or d-pad turned further still wins.
+        if (g_wheel_active) {
+            uint8_t flags = mem_r8(pad + 82);
+            uint16_t btn = mem_r16(pad + 80);
+            int cur = (flags & 0x01) ? (int8_t)mem_r8(pad + 83) : (btn & 0x01) ? -64 : (btn & 0x02) ? 64 : 0;
+            int w = std::clamp((int)std::lround(g_wheel_steer * 64.0f), -64, 64);
+            mem_w8(pad + 83, (uint8_t)(int8_t)(std::abs(w) >= std::abs(cur) ? w : cur));
+            mem_w8(pad + 82, (uint8_t)(flags | 0x01));
+            mem_w16(pad + 80, btn & ~0x0003u);
         }
         if (g_cfg.analog_triggers) {
             uint8_t flags = mem_r8(pad + 82);

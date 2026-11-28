@@ -665,6 +665,10 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     float brake = std::max(trig(binding("brake")), pedals ? wheel.brake : 0.0f);
     g_trig_gas = g_cfg.analog_triggers ? gas : 0.0f;
     g_trig_brake = g_cfg.analog_triggers ? brake : 0.0f;
+    extern bool g_wheel_active;   // gt_controls.cpp: the wheel steers the car directly
+    extern float g_wheel_steer;
+    g_wheel_active = pedals;
+    g_wheel_steer = pedals ? wheel.steer : 0.0f;
     if (!analog) {
         // digital: the left stick works as the d-pad
         float x = binding("steer"), y = binding("steer_y");

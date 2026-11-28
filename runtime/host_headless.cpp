@@ -123,6 +123,17 @@ void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
             g_trig_brake = br / 255.0f;
         }
     }
+    // Debug: GT_FAKE_WHEEL=F,STEER holds a racing wheel's steering (-100..100 %, + = right) from frame F on.
+    if (const char* e = getenv("GT_FAKE_WHEEL")) {
+        unsigned long long f0 = 0;
+        int st = 0;
+        extern bool g_wheel_active;
+        extern float g_wheel_steer;
+        if (sscanf(e, "%llu,%d", &f0, &st) == 2) {
+            g_wheel_active = true;
+            g_wheel_steer = frame_no >= f0 ? st / 100.0f : 0.0f;
+        }
+    }
     uint16_t pressed = headless_buttons();
     uint16_t b = (uint16_t)~pressed;
     out[0] = 0x00;           // status OK
