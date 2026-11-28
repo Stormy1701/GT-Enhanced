@@ -506,55 +506,69 @@ int custom_race_tyre_percent() {
 
 // ---- the Custom Race screen (windowed build) ----------------------------------
 
+bool custom_race_starting() { return g_phase == START || g_phase == PRESSING; }
+
+bool custom_race_car_info(int id, int& ps, int& kg) {
+    if (g_cars.empty() && !load_table()) return false;
+    if (id <= 0 || id >= (int)g_cars.size() || g_cars[(size_t)id].kg <= 0) return false;
+    ps = g_cars[(size_t)id].ps;
+    kg = g_cars[(size_t)id].kg;
+    return true;
+}
+
 #ifndef GT_HEADLESS_ONLY
 #include "ui.h"
-
-float ui_button_glyph(int which, float cx, float cy, float r);   // ingame_menu.cpp
+#include "front_end.h"
 
 namespace {
 
+// The car list is grouped by maker (GTMAIN keeps each maker's cars together).
+struct MakerRange { int lo, hi; const char* name; };
+const MakerRange kMakerIds[] = {
+    {1, 47, "MAZDA"}, {48, 58, "CHEVROLET"}, {59, 65, "DODGE"}, {66, 116, "HONDA"}, {117, 123, "ASTON MARTIN"},
+    {127, 168, "MITSUBISHI"}, {169, 242, "NISSAN"}, {243, 277, "SUBARU"}, {278, 337, "TOYOTA"}, {338, 343, "TVR"},
+};
+constexpr int N_MAKERS = (int)(sizeof kMakerIds / sizeof kMakerIds[0]);
+int maker_of(int id) {
+    for (int m = 0; m < N_MAKERS; m++)
+        if (id >= kMakerIds[m].lo && id <= kMakerIds[m].hi) return m;
+    return -1;
+}
+// A maker's offered cars, in name order.
+std::vector<int> maker_cars(int m) {
+    std::vector<int> v;
+    for (int id : offered_cars())
+        if (maker_of(id) == m) v.push_back(id);
+    return v;
+}
+
 int g_row = 0;
 bool g_car_list = false;
-int g_list_cur = 0, g_list_top = 0;
+int g_list_maker = 0, g_list_cur = 0, g_list_top = 0;
 
 enum Row { R_CAR, R_COURSE, R_LAPS, R_WEAR, R_DIFF, R_TRANS, R_START, R_BACK, N_ROWS };
-const char* kRowLabel[N_ROWS] = {"Car", "Course", "Laps", "Tyre Wear", "Opponents", "Transmission", "Start Race", "Back"};
+const char* kRowLabel[N_ROWS] = {"CAR", "COURSE", "LAPS", "TYRE WEAR", "RIVALS", "TRANSMISSION", "START RACE", "BACK"};
 const char* kWear[3] = {"Off", "Normal", "Fast"};
 const char* kDiff[3] = {"Easy", "Matched", "Hard"};
 const char* kTrans[2] = {"Automatic", "Manual"};
+const char* kHelp[N_ROWS] = {
+    "Any of the game's road cars. Select opens the full list.",
+    "Every circuit, forwards and reversed (II), the Test Course and Sunset Coast Road.",
+    "From a single lap to fifty.",
+    "Grip fades with distance and wheelspin. Fast wears a set out in a few laps.",
+    "Rivals are picked by power to weight: Easy slower, Matched equal, Hard quicker.",
+    "Shift for yourself, or let the car do it.",
+    "To the grid.",
+    "Back to the Arcade menu.",
+};
 
-uint32_t rgba(int r, int g, int b, int a = 255) {
-    return (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
-}
-void add(UiItem::Kind k, float x0, float y0, float x1, float y1, float r, uint32_t c0, uint32_t c1) {
-    UiItem it;
-    it.kind = k; it.x0 = x0; it.y0 = y0; it.x1 = x1; it.y1 = y1; it.r = r; it.c0 = c0; it.c1 = c1;
-    g_ui.push_back(it);
-}
-void text(const std::string& s, float x, float y, float cap, uint32_t c0, uint32_t c1, int align, float shadow = 0) {
-    UiItem it;
-    it.kind = UiItem::TEXT; it.x0 = x; it.y0 = y; it.r = cap; it.c0 = c0; it.c1 = c1; it.align = align;
-    it.shadow = shadow; it.text = s;
-    g_ui.push_back(it);
-}
-
-std::string car_line(int id) {
-    if (!car_ok(id)) return "-";
-    return g_cars[(size_t)id].name;
-}
-std::string car_stats(int id) {
-    if (!car_ok(id)) return "";
-    const CarInfo& c = g_cars[(size_t)id];
-    char b[64];
-    snprintf(b, sizeof b, "%d PS  %d kg", c.ps, c.kg);
-    return b;
-}
+std::string car_line(int id) { return car_ok(id) ? g_cars[(size_t)id].name : "-"; }
 
 std::string value(int row) {
     switch (row) {
     case R_CAR: return car_line(g_set.car);
     case R_COURSE: return kCourses[g_set.course].name;
-    case R_LAPS: return std::to_string(g_set.laps);
+    case R_LAPS: return std::to_string(g_set.laps) + (g_set.laps == 1 ? " lap" : " laps");
     case R_WEAR: return kWear[g_set.wear];
     case R_DIFF: return kDiff[g_set.diff];
     case R_TRANS: return kTrans[g_set.trans];
@@ -580,18 +594,34 @@ void step(int row, int d) {
     }
 }
 
+void open_list() {
+    g_car_list = true;
+    g_list_maker = std::max(0, maker_of(g_set.car));
+    std::vector<int> v = maker_cars(g_list_maker);
+    g_list_cur = std::max(0, (int)(std::find(v.begin(), v.end(), g_set.car) - v.begin()));
+    if (g_list_cur >= (int)v.size()) g_list_cur = 0;
+    g_list_top = 0;
+}
+
 }  // namespace
 
 bool custom_race_panel_update(const MenuInput& in) {
     if (g_phase != PANEL) return false;
     if (g_car_list) {
-        std::vector<int> v = offered_cars();
+        std::vector<int> v = maker_cars(g_list_maker);
         int n = (int)v.size();
-        if (in.up) g_list_cur = (g_list_cur + n - 1) % std::max(1, n);
-        if (in.down) g_list_cur = (g_list_cur + 1) % std::max(1, n);
-        if (in.left) g_list_cur = std::max(0, g_list_cur - 10);
-        if (in.right) g_list_cur = std::min(n - 1, g_list_cur + 10);
-        if (in.accept && n) { g_set.car = v[(size_t)g_list_cur]; g_car_list = false; }
+        if (in.left || in.right) {
+            // the next maker that has cars on offer
+            for (int k = 0; k < N_MAKERS; k++) {
+                g_list_maker = (g_list_maker + (in.left ? N_MAKERS - 1 : 1)) % N_MAKERS;
+                if (!maker_cars(g_list_maker).empty()) break;
+            }
+            g_list_cur = g_list_top = 0;
+            return true;
+        }
+        if (in.up && n) g_list_cur = (g_list_cur + n - 1) % n;
+        if (in.down && n) g_list_cur = (g_list_cur + 1) % n;
+        if (in.accept && n) { g_set.car = v[(size_t)std::clamp(g_list_cur, 0, n - 1)]; g_car_list = false; }
         if (in.back || in.toggle) g_car_list = false;
         return true;
     }
@@ -608,12 +638,7 @@ bool custom_race_panel_update(const MenuInput& in) {
             g_phase = IDLE;
             return false;
         } else if (g_row == R_CAR) {
-            std::vector<int> v = offered_cars();
-            if (!v.empty()) {
-                g_car_list = true;
-                g_list_cur = std::max(0, (int)(std::find(v.begin(), v.end(), g_set.car) - v.begin()));
-                if (g_list_cur >= (int)v.size()) g_list_cur = 0;
-            }
+            if (!offered_cars().empty()) open_list();
         } else {
             step(g_row, 1);
         }
@@ -621,106 +646,151 @@ bool custom_race_panel_update(const MenuInput& in) {
     return true;
 }
 
-void custom_race_panel_build() {
-    int W, H;
-    ui_output_size(W, H);
-    float u = H / 1080.0f;
-    const uint32_t white = rgba(255, 255, 255), soft = rgba(214, 220, 232), dim = rgba(170, 176, 190),
-                   orange = rgba(255, 122, 24), orange_d = rgba(196, 72, 8);
-    if (g_phase == START || g_phase == PRESSING) {
-        // the menus the race goes through run underneath
-        add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(6, 8, 12), rgba(14, 16, 22));
-        text("CUSTOM RACE", W * 0.5f, H * 0.42f, 56 * u, white, rgba(255, 170, 70), 0, 3 * u);
-        text(kCourses[g_set.course].name, W * 0.5f, H * 0.5f, 30 * u, soft, soft, 0);
-        text(car_line(g_set.car), W * 0.5f, H * 0.55f, 26 * u, dim, dim, 0);
-        float t = (float)((vblank() - g_phase_vblank) % 120) / 120.0f;
-        float bw = 360 * u, bx = (W - bw) * 0.5f, by = H * 0.62f;
-        add(UiItem::RRECT, bx, by, bx + bw, by + 8 * u, 4 * u, rgba(40, 44, 56), rgba(40, 44, 56));
-        float x0 = bx + bw * std::max(0.0f, t * 1.3f - 0.3f), x1 = bx + bw * std::min(1.0f, t * 1.3f);
-        add(UiItem::RRECT, x0, by, x1, by + 8 * u, 4 * u, orange, orange_d);
+// The redrawn front end (front_end.cpp) draws Custom Race itself.
+void custom_race_panel_build() {}
+
+namespace {
+
+using namespace fe;
+
+// The car summary panel (setup screen and car list).
+void car_panel(FeCanvas& c, int id, float x0, float y0, float x1) {
+    float u = c.u, h = 420 * u;
+    c.slant(x0, y0, x1, y0 + h, 0, fe::PANEL, PANEL_D, 1.5f * u);
+    c.rect(x0, y0, x1, y0 + 6 * u, ACCENT, ACCENT_D);
+    if (!car_ok(id)) {
+        c.text("The car list is read from the game", x0 + 40 * u, y0 + 70 * u, 24 * u, SOFT, SOFT, -1, 1);
+        c.text("the first time any race loads.", x0 + 40 * u, y0 + 110 * u, 24 * u, SOFT, SOFT, -1, 1);
+        c.text("Race once (or let the title demo run).", x0 + 40 * u, y0 + 150 * u, 24 * u, DIM, DIM, -1, 1);
         return;
     }
-    if (g_phase != PANEL) return;
-    add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 170), rgba(0, 0, 0, 210));
-    float pw = std::min((float)W - 40 * u, 1180 * u), rowh = 62 * u;
-    float ph = 150 * u + rowh * N_ROWS + 170 * u;
-    float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
-    add(UiItem::RRECT, px + 8 * u, py + 10 * u, px + pw + 8 * u, py + ph + 10 * u, 22 * u, rgba(0, 0, 0, 120), rgba(0, 0, 0, 120));
-    add(UiItem::RRECT, px, py, px + pw, py + ph, 22 * u, rgba(36, 40, 52, 248), rgba(14, 16, 22, 248));
-    add(UiItem::RECT, px + 40 * u, py + 112 * u, px + pw - 40 * u, py + 116 * u, 0, orange, orange);
-    text("CUSTOM RACE", px + 44 * u, py + 66 * u, 40 * u, white, rgba(255, 170, 70), -1, 3 * u);
-    text("Arcade", px + pw - 44 * u, py + 70 * u, 24 * u, dim, dim, 1);
-    float y = py + 150 * u;
-    if (g_cars.empty()) {
-        text("The car list is read from the game the first time a race loads.", px + pw * 0.5f, y + 60 * u, 26 * u, soft, soft, 0);
-        text("Race once in Single Race (or let the title demo play), then come back.", px + pw * 0.5f, y + 104 * u, 26 * u, soft, soft, 0);
-    }
+    const CarInfo& ci = g_cars[(size_t)id];
+    int m = maker_of(id);
+    c.text(m >= 0 ? kMakerIds[m].name : "", x0 + 40 * u, y0 + 52 * u, 20 * u, ACCENT, ACCENT, -1, 1);
+    c.text(ci.name, x0 + 38 * u, y0 + 100 * u, 40 * u, WHITE, SOFT, -1, 0);
+    char b[64];
+    float y = y0 + 170 * u;
+    snprintf(b, sizeof b, "%d PS", ci.ps);
+    c.stat(x0 + 40 * u, x1 - 40 * u, y, "POWER", b, 26 * u);
+    y += 60 * u;
+    snprintf(b, sizeof b, "%d kg", ci.kg);
+    c.stat(x0 + 40 * u, x1 - 40 * u, y, "WEIGHT", b, 26 * u);
+    y += 60 * u;
+    snprintf(b, sizeof b, "%.1f kg / PS", (double)ci.kg / std::max(1, ci.ps));
+    c.stat(x0 + 40 * u, x1 - 40 * u, y, "POWER TO WEIGHT", b, 26 * u);
+    y += 60 * u;
+    snprintf(b, sizeof b, "%d rpm", ci.redline);
+    c.stat(x0 + 40 * u, x1 - 40 * u, y, "REDLINE", b, 26 * u);
+}
+
+void setup_screen(FeCanvas& c) {
+    float u = c.u;
+    c.backdrop("fe_garage");
+    c.quad(0, 0, c.X0 + 1100 * u, 0, c.X0 + 860 * u, c.H, 0, c.H, rgba(0, 0, 0, 150), rgba(0, 0, 0, 170), 160 * u);
+    c.header("ARCADE  /  CUSTOM RACE", "RACE SETUP", "Records are not kept");
+    float x0 = c.X0 + 96 * u, x1 = x0 + 920 * u, rh = 68 * u, gap = 10 * u, y = 220 * u;
     for (int i = 0; i < N_ROWS; i++) {
+        if (i == R_START) y += 18 * u;
         bool sel = i == g_row;
-        float cy = y + rowh * 0.5f;
-        if (sel) add(UiItem::RRECT, px + 28 * u, y + 4 * u, px + pw - 28 * u, y + rowh - 4 * u, 12 * u, rgba(255, 122, 24, 230), rgba(196, 72, 8, 230));
-        uint32_t tc = sel ? white : soft;
-        if (i == R_START) add(UiItem::RECT, px + 40 * u, y - 2 * u, px + pw - 40 * u, y, 0, rgba(70, 74, 88), rgba(70, 74, 88));
-        text(kRowLabel[i], px + 52 * u, cy, 28 * u, tc, tc, -1, sel ? 2 * u : 0);
-        if (i < R_START) {
+        float shift = sel ? 22 * u : 0, cy = y + rh * 0.5f;
+        bool action = i >= R_START;
+        c.card(x0 + shift, y, x1 + shift, y + rh, sel, false, i == R_START ? ACCENT : action ? rgba(140, 140, 150) : rgba(255, 255, 255, 70));
+        uint32_t tc = sel ? rgba(16, 18, 24) : WHITE, vc = sel ? rgba(30, 34, 44) : SOFT;
+        c.text(kRowLabel[i], x0 + shift + 56 * u, cy, 26 * u, tc, tc, -1, 0);
+        if (!action) {
             std::string v = value(i);
-            float vx = px + pw * 0.56f;   // centre of the value column (the car row has its figures at the right)
-            text(v, vx, cy, 28 * u, tc, tc, 0);
-            if (i == R_CAR) text(car_stats(g_set.car), px + pw - 60 * u, cy, 22 * u, sel ? white : dim, sel ? white : dim, 1);
+            float vx = x1 + shift - 70 * u;
+            c.text(v, vx, cy, 26 * u, vc, vc, 1, 1);
             if (sel) {
-                float w = ui_text_width(v, 28 * u) * 0.5f + 26 * u;
-                uint32_t ac = rgba(255, 255, 255, 230);
-                add(UiItem::LINE, vx - w, cy, vx - w + 12 * u, cy - 12 * u, 4 * u, ac, ac);
-                add(UiItem::LINE, vx - w, cy, vx - w + 12 * u, cy + 12 * u, 4 * u, ac, ac);
-                add(UiItem::LINE, vx + w, cy, vx + w - 12 * u, cy - 12 * u, 4 * u, ac, ac);
-                add(UiItem::LINE, vx + w, cy, vx + w - 12 * u, cy + 12 * u, 4 * u, ac, ac);
+                float w = c.text_w(v, 26 * u, 1);
+                uint32_t ac = rgba(16, 18, 24);
+                c.quad(vx - w - 34 * u, cy, vx - w - 20 * u, cy - 12 * u, vx - w - 20 * u, cy + 12 * u, vx - w - 34 * u, cy, ac, ac);
+                c.quad(vx + 26 * u, cy, vx + 12 * u, cy + 12 * u, vx + 12 * u, cy - 12 * u, vx + 26 * u, cy, ac, ac);
             }
         }
-        y += rowh;
+        y += rh + gap;
     }
-    static const char* kHelp[N_ROWS] = {
-        "Any car in the game. Select opens the full list.",
-        "Every circuit, forwards and reversed (II).",
-        "1 to 50 laps.",
-        "Grip fades with distance and wheelspin; Fast wears a set out in a few laps.",
-        "Opponents are picked by power to weight: Easy slower, Matched equal, Hard quicker.",
-        "Automatic or manual gearbox.",
-        "Start the race.",
-        "Back to the Arcade menu.",
-    };
-    text(kHelp[g_row], W * 0.5f, y + 44 * u, 21 * u, rgba(186, 192, 206), rgba(186, 192, 206), 0);
-    float hy = py + ph - 40 * u, hx = px + pw - 52 * u;
-    std::string back = "Back", sel = g_row >= R_START ? "Select" : g_row == R_CAR ? "Car list" : "Change";
-    hx -= ui_text_width(back, 22 * u);
-    text(back, hx, hy, 22 * u, rgba(230, 234, 242), rgba(230, 234, 242), -1);
-    ui_button_glyph(1, hx - 26 * u, hy, 18 * u);
-    hx -= 70 * u + ui_text_width(sel, 22 * u);
-    text(sel, hx, hy, 22 * u, rgba(230, 234, 242), rgba(230, 234, 242), -1);
-    ui_button_glyph(0, hx - 26 * u, hy, 18 * u);
+    float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u;
+    car_panel(c, g_set.car, px0, 230 * u, px1);
+    // course and race summary
+    float sy = 690 * u;
+    c.slant(px0, sy, px1, sy + 170 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
+    c.text("COURSE", px0 + 40 * u, sy + 40 * u, 18 * u, DIM, DIM, -1, 1);
+    c.text(kCourses[g_set.course].name, px0 + 40 * u, sy + 84 * u, 30 * u, WHITE, SOFT, -1, 0);
+    std::string sum = value(R_LAPS) + "  /  tyre wear " + kWear[g_set.wear] + "  /  " + kTrans[g_set.trans];
+    c.text(sum, px0 + 40 * u, sy + 130 * u, 20 * u, SOFT, SOFT, -1, 1);
+    c.text(kHelp[g_row], c.X0 + 96 * u, c.H - 120 * u, 22 * u, SOFT, SOFT, -1, 1);
+    if (g_row < R_START)
+        c.footer({{2, "Change"}, {3, "Choose"}, {0, g_row == R_CAR ? "Car list" : "Change"}, {1, "Back"}});
+    else
+        c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
+}
 
-    if (g_car_list) {
-        std::vector<int> v = offered_cars();
-        add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 120), rgba(0, 0, 0, 120));
-        const int shown = 12;
-        float lw = std::min((float)W - 40 * u, 1000 * u), lrh = 56 * u, lh = 150 * u + lrh * shown + 70 * u;
-        float lx = (W - lw) * 0.5f, ly = (H - lh) * 0.5f;
-        add(UiItem::RRECT, lx, ly, lx + lw, ly + lh, 22 * u, rgba(40, 44, 58, 252), rgba(16, 18, 24, 252));
-        add(UiItem::RECT, lx + 40 * u, ly + 112 * u, lx + lw - 40 * u, ly + 116 * u, 0, orange, orange);
-        text("CHOOSE A CAR", lx + 44 * u, ly + 66 * u, 40 * u, white, rgba(255, 170, 70), -1, 3 * u);
-        text(std::to_string(g_list_cur + 1) + " / " + std::to_string(v.size()), lx + lw - 44 * u, ly + 70 * u, 24 * u, dim, dim, 1);
-        g_list_top = std::clamp(g_list_top, std::max(0, g_list_cur - shown + 1), g_list_cur);
-        float ry = ly + 140 * u;
-        for (int k = 0; k < shown && g_list_top + k < (int)v.size(); k++) {
-            int id = v[(size_t)(g_list_top + k)];
-            bool s = g_list_top + k == g_list_cur;
-            float cy = ry + lrh * 0.5f;
-            if (s) add(UiItem::RRECT, lx + 28 * u, ry + 3 * u, lx + lw - 28 * u, ry + lrh - 3 * u, 12 * u, rgba(255, 122, 24, 230), rgba(196, 72, 8, 230));
-            uint32_t tc = s ? white : soft;
-            text(g_cars[(size_t)id].name, lx + 56 * u, cy, 26 * u, tc, tc, -1);
-            text(car_stats(id), lx + lw - 56 * u, cy, 22 * u, s ? white : dim, s ? white : dim, 1);
-            ry += lrh;
-        }
-        text("Up / down: car   Left / right: 10 at a time", W * 0.5f, ly + lh - 30 * u, 19 * u, dim, dim, 0);
+void list_screen(FeCanvas& c) {
+    float u = c.u;
+    c.backdrop("fe_garage");
+    c.quad(0, 0, c.X0 + 1300 * u, 0, c.X0 + 1060 * u, c.H, 0, c.H, rgba(0, 0, 0, 150), rgba(0, 0, 0, 170), 160 * u);
+    c.header("ARCADE  /  CUSTOM RACE", "CAR");
+    // makers: a tab strip
+    float x = c.X0 + 96 * u, ty = 214 * u;
+    for (int m = 0; m < N_MAKERS; m++) {
+        bool s = m == g_list_maker;
+        float w = c.text_w(kMakerIds[m].name, 18 * u, 1) + 36 * u;
+        if (s) c.slant(x, ty - 22 * u, x + w, ty + 22 * u, 8 * u, ACCENT, ACCENT_D);
+        c.text(kMakerIds[m].name, x + w * 0.5f + 4 * u, ty, 18 * u, s ? WHITE : DIM, s ? WHITE : DIM, 0, 1);
+        x += w + 8 * u;
     }
+    std::vector<int> v = maker_cars(g_list_maker);
+    int n = (int)v.size();
+    const int shown = 9;
+    g_list_cur = std::clamp(g_list_cur, 0, std::max(0, n - 1));
+    g_list_top = std::clamp(g_list_top, std::max(0, g_list_cur - shown + 1), g_list_cur);
+    float x0 = c.X0 + 96 * u, x1 = x0 + 900 * u, rh = 62 * u, gap = 8 * u, y = 270 * u;
+    for (int k = 0; k < shown && g_list_top + k < n; k++) {
+        int id = v[(size_t)(g_list_top + k)];
+        bool s = g_list_top + k == g_list_cur;
+        float shift = s ? 22 * u : 0, cy = y + rh * 0.5f;
+        c.card(x0 + shift, y, x1 + shift, y + rh, s, false, id == g_set.car ? ACCENT : rgba(255, 255, 255, 50));
+        uint32_t tc = s ? rgba(16, 18, 24) : WHITE, vc = s ? rgba(40, 44, 56) : DIM;
+        c.text(g_cars[(size_t)id].name, x0 + shift + 56 * u, cy, 24 * u, tc, tc, -1, 0);
+        char b[48];
+        snprintf(b, sizeof b, "%d PS   %d kg", g_cars[(size_t)id].ps, g_cars[(size_t)id].kg);
+        c.text(b, x1 + shift - 60 * u, cy, 20 * u, vc, vc, 1, 1);
+        y += rh + gap;
+    }
+    char cnt[32];
+    snprintf(cnt, sizeof cnt, "%d / %d", n ? g_list_cur + 1 : 0, n);
+    c.text(cnt, x1, y + 24 * u, 20 * u, DIM, DIM, 1, 1);
+    if (g_list_top > 0) c.text("...", x0 + 56 * u, 252 * u, 20 * u, DIM, DIM, -1, 1);
+    float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u;
+    car_panel(c, n ? v[(size_t)g_list_cur] : 0, px0, 270 * u, px1);
+    c.footer({{2, "Maker"}, {3, "Car"}, {0, "Select"}, {1, "Back"}});
+}
+
+void starting_screen(FeCanvas& c) {
+    float u = c.u;
+    c.backdrop("fe_menu", 0.55f);
+    float cx = c.X0 + 960 * u, cy = c.H * 0.46f;
+    c.slant(cx - 520 * u, cy - 150 * u, cx + 520 * u, cy + 190 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
+    c.rect(cx - 520 * u, cy - 150 * u, cx + 520 * u, cy - 144 * u, ACCENT, ACCENT_D);
+    c.text("CUSTOM RACE", cx, cy - 86 * u, 24 * u, ACCENT, ACCENT, 0, 1);
+    c.text(kCourses[g_set.course].name, cx, cy - 20 * u, 52 * u, WHITE, SOFT, 0, 0, 0, 3 * u);
+    std::string sub = car_line(g_set.car) + "   /   " + value(R_LAPS);
+    c.text(sub, cx, cy + 50 * u, 26 * u, SOFT, SOFT, 0, 1);
+    float t = (float)((c.t - g_phase_vblank) % 120) / 120.0f;
+    float bw = 640 * u, bx = cx - bw * 0.5f, by = cy + 120 * u;
+    c.rect(bx, by, bx + bw, by + 8 * u, rgba(255, 255, 255, 30), rgba(255, 255, 255, 30));
+    float a = bx + bw * std::max(0.0f, t * 1.3f - 0.3f), b = bx + bw * std::min(1.0f, t * 1.3f);
+    c.rect(a, by, b, by + 8 * u, ACCENT, ACCENT_D);
+}
+
+}  // namespace
+
+bool custom_race_fe_build(FeCanvas& c) {
+    if (g_phase == START || g_phase == PRESSING) { starting_screen(c); return true; }
+    if (g_phase != Phase::PANEL) return false;
+    if (g_car_list) list_screen(c);
+    else setup_screen(c);
+    return true;
 }
 #endif

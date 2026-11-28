@@ -783,8 +783,11 @@ std::vector<FrontGlyph> g_front;
 constexpr uint32_t GTOS_PKT_PTR = 0x8007A0D4;
 }  // namespace
 
+void fe_note_text(int font, int x, int y, const char* s);
+
 extern "C" void hook_front_text(CPU* c, RecompFunc orig) {
     std::string s = read_str(mem_r32(c->r[29] + 16), 64);
+    fe_note_text(0, 0, 0, s.c_str());   // front_end.cpp
     uint32_t p0 = mem_r32(GTOS_PKT_PTR);
     orig(c);
     uint32_t p1 = mem_r32(GTOS_PKT_PTR);

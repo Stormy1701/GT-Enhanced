@@ -373,6 +373,7 @@ extern "C" void hook_object_xform(CPU* c, RecompFunc orig) {
 // ------------------------------------------------------------------ per frame
 
 void custom_race_vblank();
-void hooks_vblank() { custom_race_vblank(); }
+void fe_vblank();
+void hooks_vblank() { custom_race_vblank(); fe_vblank(); }
 
 

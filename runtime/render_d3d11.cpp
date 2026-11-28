@@ -21,6 +21,7 @@
 #include "render.h"
 #include "rt.h"
 #include "ui.h"
+#include "front_end.h"
 
 
 int config_int(const char* key, int def);
@@ -150,7 +151,8 @@ float4 ps_main(PSIn i) : SV_Target {
         uint c = V(int2(floor(i.uv)));
         return float4(c15(c), 1.0);
     }
-    if (!(flags & 1)) return float4(i.col.rgb, 1.0);
+    // a redrawn front-end screen clears to transparent (front_end.h)
+    if (!(flags & 1)) return float4(i.col.rgb, i.win == 0xFEC1EA00u ? 0.0 : 1.0);
     uint pmode = (flags >> 3) & 3;
     float3 rgb;
     // Distant polygons can squeeze many texels into one output pixel (a far
@@ -222,6 +224,7 @@ float4 fs_ps(FSOut i) : SV_Target {
         return float4(r / 255.0, g / 255.0, bl / 255.0, 1);
     }
     float2 uv = lerp(src_rect.xy, src_rect.zw, i.uv);
+    if (scale.w > 0.5) return rt.SampleLevel(lin, uv, 0);   // front end: the 3D layer, premultiplied
     return float4(rt.SampleLevel(lin, uv, 0).rgb, 1);
 }
 )HLSL";
@@ -272,6 +275,7 @@ public:
     ID3D11VertexShader* fsvs = nullptr;
     ID3D11PixelShader* fsps = nullptr;
     ID3D11BlendState* blend[6] = {};
+    ID3D11BlendState* blend_keep[6] = {};   // the same, keeping the target's alpha (redrawn front end)
     ID3D11RasterizerState* rs = nullptr;
     ID3D11SamplerState* samp = nullptr;
     static constexpr uint32_t VB_CAP = 1u << 18;
@@ -527,6 +531,13 @@ public:
             default: r.SrcBlend = D3D11_BLEND_ONE; r.DestBlend = D3D11_BLEND_ZERO; r.BlendOp = D3D11_BLEND_OP_ADD; break;
             }
             dev->CreateBlendState(&b, &blend[i]);
+            // Semi-transparent primitives on a redrawn front-end screen leave the
+            // alpha alone: the car select's see-through floor must not turn the
+            // transparent clear around the car into an opaque box. Additive
+            // modes are weighted by the target's alpha as well.
+            r.SrcBlendAlpha = D3D11_BLEND_ZERO; r.DestBlendAlpha = D3D11_BLEND_ONE;
+            if (i == 2 || i == 4) r.SrcBlend = D3D11_BLEND_DEST_ALPHA;
+            dev->CreateBlendState(&b, &blend_keep[i]);
         }
         D3D11_RASTERIZER_DESC rd{};
         rd.FillMode = D3D11_FILL_SOLID;
@@ -1076,7 +1087,8 @@ public:
         for (auto& b : batches) {
             static const float f05[4] = {0.5f, 0.5f, 0.5f, 0.5f}, f025[4] = {0.25f, 0.25f, 0.25f, 0.25f};
             if (b.hd != bound_hd) { bound_hd = b.hd; ctx->PSSetShaderResources(3, 1, &bound_hd); }
-            ctx->OMSetBlendState(blend[b.blend], b.blend == 4 ? f025 : f05, 0xFFFFFFFF);
+            bool keep = b.blend >= 1 && b.blend <= 4 && fe_screen() != FE_NONE;
+            ctx->OMSetBlendState(keep ? blend_keep[b.blend] : blend[b.blend], b.blend == 4 ? f025 : f05, 0xFFFFFFFF);
             ctx->RSSetScissorRects(1, &b.scissor);
             ctx->Draw(b.count, b.start);
         }
@@ -1472,8 +1484,169 @@ public:
         return true;
     }
 
+    // ---- redrawn front-end screens (front_end.h) ------------------------------
+    // The game's 2D layer is left out: a full-screen opaque background becomes
+    // a transparent clear, textured sprites are kept (draw-area relative) for
+    // the fe ops that re-place them, the rest is dropped.
+    struct FeSpr { HwVtx v[6]; int n; int blend; float x0, y0, x1, y1; };
+    std::vector<FeSpr> fe_spr_pending, fe_spr_shown;
+    std::vector<FeOp> fe_ops;
+    void fe_clear(int x, int y, int w, int h) {
+        HwVtx q[6];
+        auto mk = [&](float px, float py) { return HwVtx{px, py, 1.0f, 0xFF000000u, 0, 0, 0, 0xFEC1EA00u}; };
+        q[0] = mk((float)x, (float)y); q[1] = mk((float)(x + w), (float)y); q[2] = mk((float)x, (float)(y + h));
+        q[3] = q[1]; q[4] = mk((float)(x + w), (float)(y + h)); q[5] = q[2];
+        RECT sc{x * sx, y * sy, (x + w) * sx, (y + h) * sy};
+        push(q, 6, 0, sc);
+    }
+    void fe_2d(HwVtx* v, int n, const RState& draw, const RState& clip) {
+        all_prims++;
+        float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
+        for (int i = 1; i < n; i++) {
+            x0 = std::min(x0, v[i].x); x1 = std::max(x1, v[i].x);
+            y0 = std::min(y0, v[i].y); y1 = std::max(y1, v[i].y);
+        }
+        float cw = (float)(clip.clip_x1 - clip.clip_x0 + 1), ch = (float)(clip.clip_y1 - clip.clip_y0 + 1);
+        if (!draw.semi && n >= 3 && x1 - x0 >= cw * 0.9f && y1 - y0 >= ch * 0.75f) {
+            flush();
+            fe_clear(clip.clip_x0, clip.clip_y0, (int)cw, (int)ch);
+            return;
+        }
+        if (!draw.textured || (n != 6 && n != 3) || fe_spr_pending.size() > 512) return;
+        FeSpr f;
+        f.n = n;
+        f.blend = draw.semi ? 1 + (int)draw.semi_mode : 0;
+        uint32_t base = F_TEXTURED | (draw.raw ? F_RAW : 0) | F_FILTER | F_CLAMP;
+        for (int i = 0; i < n; i++) {
+            f.v[i] = v[i];
+            f.v[i].x -= (float)clip.clip_x0;
+            f.v[i].y -= (float)clip.clip_y0;
+            f.v[i].w = 1.0f;
+            f.v[i].tex = pack_tex(draw, base);
+        }
+        f.x0 = x0 - clip.clip_x0; f.x1 = x1 - clip.clip_x0; f.y0 = y0 - clip.clip_y0; f.y1 = y1 - clip.clip_y0;
+        fe_spr_pending.push_back(f);
+    }
+    void fe_draw(const HwVtx* q, int n, ID3D11ShaderResourceView* srv, int blend_mode) {
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+        memcpy(m.pData, q, (size_t)n * sizeof(HwVtx));
+        ctx->Unmap(vb, 0);
+        UINT stride = sizeof(HwVtx), off = 0;
+        ctx->IASetInputLayout(layout);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->IASetVertexBuffers(0, 1, &vb, &stride, &off);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->PSSetShaderResources(0, 1, &vram_srv);
+        if (srv) ctx->PSSetShaderResources(3, 1, &srv);
+        ctx->PSSetSamplers(0, 1, &samp);
+        ctx->RSSetState(rs);
+        D3D11_VIEWPORT full{0, 0, (float)out_w, (float)out_h, 0, 1};
+        ctx->RSSetViewports(1, &full);
+        D3D11_RECT sc{0, 0, out_w, out_h};
+        ctx->RSSetScissorRects(1, &sc);
+        float bf[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+        if (blend_mode == 4) bf[0] = bf[1] = bf[2] = bf[3] = 0.25f;
+        ctx->OMSetBlendState(blend[blend_mode], bf, 0xFFFFFFFF);
+        ctx->Draw((UINT)n, 0);
+        ID3D11ShaderResourceView* none = nullptr;
+        ctx->PSSetShaderResources(0, 1, &none);
+        ctx->PSSetShaderResources(3, 1, &none);
+    }
+    // An HD image into an output rectangle (premultiplied; tint alpha < 255 = 1/2 or 1/4 opacity).
+    void fe_quad(ID3D11ShaderResourceView* srv, float x0, float y0, float x1, float y1, float u0, float v0, float u1,
+                 float v1, uint32_t tint) {
+        float kx = 1024.0f / (float)out_w, ky = 512.0f / (float)out_h;
+        uint32_t t = (uint32_t)(F_HD | F_RAW) << 22;
+        int a = (int)(tint >> 24);
+        uint32_t win = a >= 192 ? 0u : a >= 96 ? 1u : 4u;
+        auto mk = [&](float X, float Y, float u, float v) { return HwVtx{X * kx, Y * ky, 1.0f, tint, u, v, t, win}; };
+        HwVtx q[6] = {mk(x0, y0, u0, v0), mk(x1, y0, u1, v0), mk(x0, y1, u0, v1),
+                      mk(x1, y0, u1, v0), mk(x1, y1, u1, v1), mk(x0, y1, u0, v1)};
+        fe_draw(q, 6, srv, BLEND_PREMUL);
+    }
+    // The frame from fe_build's ops; false: not a redrawn screen.
+    bool fe_compose(const DisplayInfo& d) {
+        if (fe_screen() == FE_NONE) return false;
+        fe_ops.clear();
+        if (!fe_build(fe_ops, out_w, out_h)) return false;
+        if (!dirty.empty()) upload_dirty();
+        float nx = (float)d.w / 320.0f, ny = (float)d.h / 240.0f;   // native layout units -> display px
+        for (const FeOp& op : fe_ops) {
+            switch (op.kind) {
+            case FeOp::UI: {
+                if (op.ui.empty()) break;
+                HudOverlay& f = op.font == 1 && race_font_ok ? race_font : overlay;
+                f.draw_ui(ctx, op.ui, out_w, out_h);
+                break;
+            }
+            case FeOp::IMAGE: {
+                ID3D11ShaderResourceView* srv = hd.active() ? hd.named(("ui_" + op.image).c_str()) : nullptr;
+                if (srv) fe_quad(srv, op.d[0], op.d[1], op.d[2], op.d[3], op.s[0], op.s[1], op.s[2], op.s[3], op.tint);
+                break;
+            }
+            case FeOp::GAME: {
+                struct { float src[4]; int disp[4]; float scale[4]; } c;
+                float W = 1024.0f * sx, H = 512.0f * sy;
+                c.src[0] = ((float)d.x + op.s[0] * nx) * sx / W; c.src[1] = ((float)d.y + op.s[1] * ny) * sy / H;
+                c.src[2] = ((float)d.x + op.s[2] * nx) * sx / W; c.src[3] = ((float)d.y + op.s[3] * ny) * sy / H;
+                c.disp[0] = (int)d.x; c.disp[1] = (int)d.y; c.disp[2] = (int)d.w; c.disp[3] = (int)d.h;
+                c.scale[0] = (float)sx; c.scale[1] = (float)sy; c.scale[2] = 0; c.scale[3] = 1;
+                D3D11_MAPPED_SUBRESOURCE m;
+                if (FAILED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) break;
+                memcpy(m.pData, &c, sizeof c);
+                ctx->Unmap(cb, 0);
+                D3D11_VIEWPORT vp{op.d[0], op.d[1], op.d[2] - op.d[0], op.d[3] - op.d[1], 0, 1};
+                ctx->RSSetViewports(1, &vp);
+                D3D11_RECT full{0, 0, out_w, out_h};
+                ctx->RSSetScissorRects(1, &full);
+                ctx->IASetInputLayout(nullptr);
+                ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                ctx->VSSetShader(fsvs, nullptr, 0);
+                ctx->PSSetShader(fsps, nullptr, 0);
+                ctx->PSSetConstantBuffers(0, 1, &cb);
+                ID3D11ShaderResourceView* srvs[2] = {vram_srv, rt_srv};
+                ctx->PSSetShaderResources(0, 2, srvs);
+                ctx->PSSetSamplers(0, 1, &samp);
+                ctx->OMSetBlendState(blend[BLEND_PREMUL], nullptr, 0xFFFFFFFF);
+                ctx->Draw(3, 0);
+                ID3D11ShaderResourceView* none[2] = {nullptr, nullptr};
+                ctx->PSSetShaderResources(0, 2, none);
+                break;
+            }
+            case FeOp::SPRITE: {
+                float sx0 = op.s[0] * nx, sy0 = op.s[1] * ny, sx1 = op.s[2] * nx, sy1 = op.s[3] * ny;
+                float kx = (op.d[2] - op.d[0]) / std::max(1.0f, sx1 - sx0), ky = (op.d[3] - op.d[1]) / std::max(1.0f, sy1 - sy0);
+                float vx = 1024.0f / (float)out_w, vy = 512.0f / (float)out_h;
+                for (const FeSpr& f : fe_spr_shown) {
+                    float cx = (f.x0 + f.x1) * 0.5f, cy = (f.y0 + f.y1) * 0.5f;
+                    if (cx < sx0 || cx > sx1 || cy < sy0 || cy > sy1) continue;
+                    HwVtx q[6];
+                    for (int i = 0; i < f.n; i++) {
+                        q[i] = f.v[i];
+                        q[i].x = (op.d[0] + (f.v[i].x - sx0) * kx) * vx;
+                        q[i].y = (op.d[1] + (f.v[i].y - sy0) * ky) * vy;
+                    }
+                    if (f.blend) {
+                        for (int i = 0; i < f.n; i++) q[i].tex |= (uint32_t)F_PASS_OPAQUE << 22;
+                        fe_draw(q, f.n, nullptr, 0);
+                        for (int i = 0; i < f.n; i++) q[i].tex = (q[i].tex & ~((uint32_t)F_PASS_OPAQUE << 22)) | ((uint32_t)F_PASS_SEMI << 22);
+                        fe_draw(q, f.n, nullptr, f.blend);
+                    } else {
+                        fe_draw(q, f.n, nullptr, 0);
+                    }
+                }
+                break;
+            }
+            }
+        }
+        return true;
+    }
+
     // Push a 2D primitive, then classify it.
     void push_2d(HwVtx* v, int n, const RState& draw, const RState& clip) {
+        if (fe_screen() != FE_NONE) { fe_2d(v, n, draw, clip); return; }
         if (n == 3 && hd.active() && loading_bar(v, draw)) return;
         if (!draw.semi && n >= 3) {   // an opaque full-screen 2D background replaces the frame
             float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
@@ -1631,6 +1804,14 @@ public:
     void fill(int x, int y, int w, int h, uint32_t c) override {
         soft->fill(x, y, w, h, c);
         if (!ok) return;
+        if (covers_display(x, y, w, h) && fe_screen() != FE_NONE) {
+            hd.on_overwrite(x, y, w, h);
+            mark_dirty(x, y, w, h);
+            flush();
+            fe_clear(x, y, w, h);
+            flush();
+            return;
+        }
         if (covers_display(x, y, w, h)) wipe();
         hd.on_overwrite(x, y, w, h);
         drop_upload_sides(x, y, w, h);
@@ -1732,10 +1913,13 @@ public:
             else if (wiped && (picture_now || ++flat_frames > 20)) frame3d = false;
             if (is3d || wiped_now || !side_pending.empty() || !frame3d) side_shown.swap(side_pending);
             mglyph_shown.swap(mglyph_pending);
+            fe_spr_shown.swap(fe_spr_pending);
+            fe_frame_done();
         }
         else if (picture_now && !is3d) frame3d = false;
         side_pending.clear();
         mglyph_pending.clear();
+        fe_spr_pending.clear();
         wiped_now = picture_now = false;
         if (all_prims > 0) pad_frame_end();
         gte_prims = all_prims = 0;
@@ -1779,7 +1963,9 @@ public:
         float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &bb_rtv, nullptr);
         ctx->ClearRenderTargetView(bb_rtv, clear);
-        if (d.enabled && d.w && d.h) {
+        if (d.enabled && d.w && d.h && !d.depth24 && fe_compose(d)) {
+            // a redrawn front-end screen (front_end.h)
+        } else if (d.enabled && d.w && d.h) {
             // Fit the display into the window at the configured aspect.
             // Only gameplay is 16:9; menus (2D or with 3D models) and loading
             // screens are shown at 4:3, HD side strips fill the bars.
@@ -2224,6 +2410,11 @@ std::vector<UiItem> g_ui;
 
 void ui_redraw() {
     if (g_d3d && g_d3d->ok) g_d3d->present_again();
+}
+
+float ui_text_width_font(const std::string& s, float cap, int font) {
+    if (font == 1 && g_d3d && g_d3d->ok && g_d3d->race_font_ok) return g_d3d->race_font.text_width(s, cap);
+    return ui_text_width(s, cap);
 }
 
 float ui_text_width(const std::string& s, float cap) {

@@ -43,6 +43,9 @@ HOOKS = {
         0x80022A18: "hook_menu_draw",          # (menu) draw a menu list (Arcade menu gets "Custom Race")
         0x80022AF0: "hook_menu_input",         # (menu, pad) -> item picked, -1 none, -2 back
         0x8002FDA4: "hook_front_text",         # (font, x, y, ?, string) print a menu string (HD front-end text, gt_hud.cpp)
+        # Redrawn front end (runtime/front_end.cpp)
+        0x8001F178: "hook_fe_small_text",      # (ot, x, y, string, ?) small-font string (course records panel)
+        0x8001E338: "hook_fe_time_text",       # (ot, x, y, string) a record time
     },
     "gtmenu": {},
     "gtmain": {

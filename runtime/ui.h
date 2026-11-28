@@ -7,6 +7,7 @@
 extern std::vector<UiItem> g_ui;           // drawn over every presented frame (output pixels)
 void ui_redraw();                          // present the last frame again with g_ui on top
 float ui_text_width(const std::string& s, float cap);
+float ui_text_width_font(const std::string& s, float cap, int font);   // 0 bold italic, 1 bold upright
 void ui_output_size(int& w, int& h);
 
 // ---- in-game settings menu (ingame_menu.cpp) ----
