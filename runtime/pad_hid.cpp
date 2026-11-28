@@ -32,6 +32,7 @@ struct Dev {
 } dev;
 
 DWORD next_scan = 0;
+bool scan_pending = true;
 
 uint32_t crc32_table[256];
 void crc_init() {
@@ -201,13 +202,20 @@ void put_effect(uint8_t* p, const TriggerFx& fx) {
 
 }  // namespace
 
+void hidpad_devices_changed() {
+    scan_pending = true;
+    next_scan = GetTickCount() + 500;
+}
+
 void hidpad_poll(HidPadState& out) {
     static bool init = false;
     if (!init) { crc_init(); init = true; }
     if (dev.h == INVALID_HANDLE_VALUE) {
         DWORD now = GetTickCount();
-        if ((int32_t)(now - next_scan) >= 0) {
-            next_scan = now + 2000;
+        // the scan (SetupDi enumeration) runs at start and after a device
+        // change (hidpad_devices_changed), not on a timer
+        if (scan_pending && (int32_t)(now - next_scan) >= 0) {
+            scan_pending = false;
             scan();
         }
         if (dev.h == INVALID_HANDLE_VALUE) { out = HidPadState{}; return; }

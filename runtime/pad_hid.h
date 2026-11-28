@@ -36,5 +36,6 @@ struct HidPadOutput {
 };
 
 void hidpad_poll(HidPadState& out);
+void hidpad_devices_changed();   // WM_DEVICECHANGE: rescan for a DualSense / DualShock 4
 void hidpad_output(const HidPadOutput& o);
 void hidpad_shutdown();

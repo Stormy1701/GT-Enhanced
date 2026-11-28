@@ -93,6 +93,16 @@ extern "C" void hook_sky(CPU* c, RecompFunc orig) {
     }
 }
 
+// "sky_<course>" for the course GTMAIN is loading or racing, or null.
+const char* gt_sky_course_stem() {
+    const char* mod = nullptr;   // the course index in RAM means nothing in the other executables
+    dispatch_lookup(0x80010000u, &mod);
+    if (!mod || strcmp(mod, "gtmain") != 0) return nullptr;
+    update_name();
+    if (strlen(sky_name) <= 4) return nullptr;
+    return course_seen.empty() ? nullptr : sky_name;
+}
+
 bool gt_sky_view(uint32_t ot_entry, GtSkyView* out) {
     uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
     ot_entry &= 0x1FFFFF;

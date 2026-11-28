@@ -1,6 +1,7 @@
 // Headless host: no window or audio. Supports scripted pad input and periodic
 // frame dumps for automated boot testing.
 #include "rt.h"
+#include "recomp.h"
 #include "render.h"
 #include <cstdio>
 #include <cstdlib>
@@ -63,6 +64,20 @@ uint16_t headless_buttons() {
 
 void headless_frame() {
     frame_no++;
+    void trophies_tick();
+    trophies_tick();
+    // Debug: GT_RAMDUMP=F1,F2,... writes main RAM to ram_<F>.bin at those frames.
+    if (const char* e = getenv("GT_RAMDUMP")) {
+        for (const char* p = e; *p;) {
+            unsigned long long f = strtoull(p, (char**)&p, 10);
+            if (f == frame_no) {
+                char name[64];
+                snprintf(name, sizeof name, "ram_%05llu.bin", f);
+                if (FILE* fp = fopen(name, "wb")) { fwrite(g_ram, 1, 0x200000, fp); fclose(fp); }
+            }
+            if (*p == ',') p++; else break;
+        }
+    }
     if (g_dump_every && frame_no % (uint64_t)g_dump_every == 0) {
         char name[64];
         snprintf(name, sizeof name, "frame_%05llu.bmp", (unsigned long long)frame_no);
@@ -96,6 +111,16 @@ void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
             out[7] = 0;
             *len = 8;
             return;
+        }
+    }
+    // Debug: GT_FAKE_TRIGGERS=F,GAS,BRAKE holds the analogue gas / brake (0-255) from frame F on.
+    if (const char* e = getenv("GT_FAKE_TRIGGERS")) {
+        unsigned long long f0 = 0;
+        int g = 0, br = 0;
+        extern float g_trig_gas, g_trig_brake;
+        if (sscanf(e, "%llu,%d,%d", &f0, &g, &br) == 3 && frame_no >= f0) {
+            g_trig_gas = g / 255.0f;
+            g_trig_brake = br / 255.0f;
         }
     }
     uint16_t pressed = headless_buttons();

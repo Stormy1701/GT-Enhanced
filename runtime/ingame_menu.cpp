@@ -7,6 +7,7 @@
 #include <vector>
 #include "rt.h"
 #include "ui.h"
+#include "trophies.h"
 
 void config_save_features(const std::string& path);
 
@@ -17,6 +18,8 @@ int cur = 0;
 bool confirm_exit = false;
 int confirm_sel = 1;   // 0 Yes, 1 No
 bool dirty = false;
+bool trophy_view = false;
+int trophy_top = 0;   // first trophy row shown
 
 struct Toast { std::string text; int frames; };
 Toast toast{"", 0};
@@ -43,6 +46,7 @@ std::vector<Row> rows() {
          {"Off", "25%", "50%", "75%", "100%"}, &vib, nullptr},
         {"Button Prompts", "Controller buttons shown in this menu. Auto follows the pad you use.",
          {"Auto", "Xbox", "PlayStation"}, &prompts, nullptr},
+        {"Trophies", "Trophies unlocked so far.", {}, nullptr, nullptr},
         {"Exit Game", "Quit to the desktop. Unsaved progress since the last save is lost.", {}, nullptr, nullptr},
     };
 }
@@ -60,6 +64,7 @@ int value_of(const Row& r) { return r.ival ? *r.ival : r.bval ? (*r.bval ? 1 : 0
 
 void close_menu() {
     open_ = false;
+    trophy_view = false;
     confirm_exit = false;
     if (dirty) config_save_features("gtrecomp.ini");
     dirty = false;
@@ -141,6 +146,14 @@ bool ingame_menu_update(const MenuInput& in) {
         }
         return true;
     }
+    if (trophy_view) {
+        int n = (int)trophy_list().size();
+        if (in.up) trophy_top = std::max(0, trophy_top - 1);
+        if (in.down) trophy_top = std::min(std::max(0, n - 8), trophy_top + 1);
+        if (in.back || in.accept) trophy_view = false;
+        if (in.toggle) { close_menu(); return false; }
+        return true;
+    }
     if (in.toggle || in.back) { close_menu(); return false; }
     if (in.up) cur = (cur + (int)rs.size() - 1) % (int)rs.size();
     if (in.down) cur = (cur + 1) % (int)rs.size();
@@ -151,6 +164,7 @@ bool ingame_menu_update(const MenuInput& in) {
         if (in.right || in.accept) apply(cur, (v + 1) % n);
     } else if (in.accept) {
         if (cur == 0) { close_menu(); return false; }
+        if (std::string(r.label) == "Trophies") { trophy_view = true; trophy_top = 0; return true; }
         confirm_exit = true;
         confirm_sel = 1;
     }
@@ -183,6 +197,10 @@ void ingame_menu_build() {
                     rgba(255, 122, 24, 230), rgba(196, 72, 8, 230));
             uint32_t tc = sel ? rgba(255, 255, 255) : rgba(214, 220, 232);
             text(r.label, px + 52 * u, cy, 26 * u, tc, tc, -1, sel ? 2 * u : 0);
+            if (std::string(r.label) == "Trophies") {
+                std::string v = std::to_string(trophy_count()) + " / " + std::to_string(trophy_list().size());
+                text(v, px + pw - 190 * u, cy, 26 * u, tc, tc, 0);
+            }
             if (!r.values.empty()) {
                 std::string v = r.values[value_of(r)];
                 float vx = px + pw - 190 * u;   // centre of the value column
@@ -209,6 +227,35 @@ void ingame_menu_build() {
         hx -= 70 * u + ui_text_width(sel, 22 * u);
         text(sel, hx, hy, 22 * u, rgba(230, 234, 242), rgba(230, 234, 242), -1);
         ui_button_glyph(0, hx - 26 * u, hy, 18 * u);
+        if (trophy_view) {
+            // trophy list over the settings panel
+            const auto& ts = trophy_list();
+            add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 120), rgba(0, 0, 0, 120));
+            float tw = std::min((float)W - 40 * u, 1100 * u), trh = 84 * u;
+            int shown = std::min(8, (int)ts.size());
+            float th = 150 * u + trh * shown + 60 * u;
+            float tx = (W - tw) * 0.5f, ty = (H - th) * 0.5f;
+            add(UiItem::RRECT, tx, ty, tx + tw, ty + th, 22 * u, rgba(40, 44, 58, 250), rgba(16, 18, 24, 250));
+            add(UiItem::RECT, tx + 40 * u, ty + 112 * u, tx + tw - 40 * u, ty + 116 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
+            text("TROPHIES", tx + 44 * u, ty + 66 * u, 40 * u, rgba(255, 255, 255), rgba(255, 170, 70), -1, 3 * u);
+            std::string cnt = std::to_string(trophy_count()) + " / " + std::to_string(ts.size()) + " unlocked";
+            text(cnt, tx + tw - 44 * u, ty + 70 * u, 24 * u, rgba(170, 176, 190), rgba(150, 156, 170), 1);
+            float ry = ty + 140 * u;
+            for (int k = 0; k < shown; k++) {
+                const Trophy& t = ts[(size_t)(trophy_top + k)];
+                bool on = trophy_unlocked(t.id);
+                float cy = ry + trh * 0.5f;
+                uint32_t medal = on ? rgba(255, 196, 60) : rgba(70, 74, 88);
+                add(UiItem::DISC, tx + 70 * u, cy, 0, 0, 22 * u, medal, on ? rgba(200, 130, 20) : medal);
+                uint32_t nc = on ? rgba(255, 255, 255) : rgba(150, 156, 170);
+                text(t.name, tx + 112 * u, cy - 14 * u, 26 * u, nc, nc, -1);
+                text(t.desc, tx + 112 * u, cy + 18 * u, 19 * u, rgba(170, 176, 190), rgba(170, 176, 190), -1);
+                if (!on) text("Locked", tx + tw - 52 * u, cy, 20 * u, rgba(120, 126, 140), rgba(120, 126, 140), 1);
+                ry += trh;
+            }
+            if ((int)ts.size() > shown)
+                text("Up / down to scroll", W * 0.5f, ty + th - 30 * u, 18 * u, rgba(150, 156, 170), rgba(150, 156, 170), 0);
+        }
         if (confirm_exit) {
             add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 120), rgba(0, 0, 0, 120));
             float cw = 640 * u, ch = 250 * u, cx = (W - cw) * 0.5f, cy = (H - ch) * 0.5f;

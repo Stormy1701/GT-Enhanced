@@ -13,14 +13,22 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 |---|---|
 | Boot, intro movie, title | Working |
 | Arcade mode (menus, car / course select, race) | Working, headless and windowed |
-| Gran Turismo (Simulation) mode | Next (lives in `GTMENU.EXE`) |
+| Gran Turismo (Simulation) mode | Boots to the GT world map (needed BIOS `strstr`); licence centre and licence tests load and run (headless checks); the rest of GT mode is untested |
 | 1440p internal resolution, true 16:9 | Working: 16:9 for gameplay only (races and replays, wider 3D field of view); every menu, car / course select and loading screen stays 4:3 |
 | HD race HUD | Working (`hud_style=1`): the HUD keeps the original look, but every character (lap, position, timers, records, gear, speed, course name, countdown) is drawn at output resolution in its original colour and outline instead of the 320x240 bitmap font; the tachometer is redrawn from its exact geometry (smooth dial, numerals on their ticks, needle reading against the numerals) and the course name at the start is drawn smaller. With `hud=2` (default) the HUD sits at the sides of the 16:9 picture |
-| Xbox / DualSense / DualShock 4 / keyboard | Presented to the game as a DualShock: left stick steers, triggers drive gas / brake on the right stick, rumble from the game's motors |
+| Xbox / DualSense / DualShock 4 / keyboard | Presented to the game as a DualShock: left stick steers, rumble from the game's motors. With `analog_triggers=1` (default) gas and brake reach the car each from its own trigger, so both can be held at once (the game's own neGcon-style analogue path, `runtime/gt_controls.cpp`) |
+| DualSense adaptive triggers | `trigger_effects=1`: brake (L2) resistance that hardens with speed, light throttle (R2) resistance that buzzes on the rev limiter; written, not yet felt on a pad |
+| Racing wheels + force feedback | DirectInput wheels (`[wheel]` in the ini): steering without dead zone, pedals as independent gas / brake, buttons mapped to pad names, force feedback (speed-sensitive centring spring, damper, the game's rumble through the rim). Written without a wheel to test on |
+| Borderless fullscreen | F11 / Alt+Enter or the launcher's Display mode; the choice is remembered and the mouse pointer is hidden |
+| Interior view | `interior_view=1` (`[game]`): the game's in-car camera (R1 cycles the views) moves to the driver's seat (`interior_x/y/z`, metres; default left-hand drive, -0.36 m) and gets a car interior drawn at output resolution: headliner with a folded sun visor, a thick near A-pillar at the left with the side window, belt line and door mirror beyond it, glass running to the right edge, cowl and dashboard with a defroster slot, an instrument binnacle whose rev counter and speedometer follow the car, and the top of the steering wheel turning with your steering; the game's rear-view mirror (without its black frame lines) hangs from the headliner and the HUD stays on top. `interior_view=0` gives back the original bumper-height view |
+| HD distant hills | `hd_hills=1`: every 64x32 panel of a course's ring of distant mountains is drawn from an 8x remake (`tools/hd_hills.py`: smoothed colour, a fractal ridge line instead of 8-pixel steps, gullies / scree / snow streaks and forest speckle, seamless between panels). City skylines and cloud strips stay original |
+| Restart | "Restart" in the in-race pause menu for races, time trials and licence tests (`restart_option=1`), through the game's own rebuild-from-the-grid path (`runtime/gt_restart.cpp`) |
+| Trophies | 12 built-in trophies (speed, Restart, Simulation mode, Arcade clears); toast on unlock, list in the in-game menu, kept in `saves/trophies.ini` |
 | Music (XA-ADPCM streams: title, race) | Working |
 | Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures, and the camera's sub-unit position restored to scenery transforms); visual check in motion pending |
 | Full-detail cars | Working (`full_detail_cars=1`): opponents keep their near model and wheels at any distance |
 | Whole-track draw distance | Working (`full_track=1`): every track section is considered each frame, past the GTE's 32767-unit depth limit, with no extra emulated cost |
+| Smarter opponents | Working (`smart_ai=1`, launcher: Game > Smarter opponents; `--original-ai` turns it off): opponents spread over the road instead of queuing on one line, brake earlier when off their line or in traffic, and race you - they pass on the side with room or ease off, leave room side by side and cover a faster car behind. Replays stay exact. Headless on four Arcade courses: car contacts 17 -> 2, pace within 1% |
 | HD skies | Working (`hd_sky=1`, windowed build): each course's low-poly sky dome is replaced by an 8192x2304 panorama from `tools/hd_sky.py` (gradients measured from the original domes, plus new clouds, sun and halo, stars and city glow at night); the game's own ring of distant mountains / skyline still draws on top |
 
 ## Building
@@ -60,6 +68,15 @@ settings menu.
 every course (a few minutes; `--only end,testline` for some, `--size` for another resolution). Without them the
 game's sky is drawn as before. `GT_SKYLOG=1` dumps the sky model of the course raced (`sky_<course>.bin`), and
 `tools/sky_model.py` turns it into a reference panorama of the original sky.
+
+**HD distant hills** come from your own disc: `py -3.12 tools/hd_hills.py --run build/bin/gtrecomp.exe "path/to/game.cue" build/bin/hd`
+races every course headless (about a minute), captures each hill panel as the game decodes it (`GT_HILLLOG=1`) and writes
+`hill_<course>_<key>.png`; without them the original panels are drawn.
+
+Debug: `GT_TELEMETRY=1` logs the player's car and controls, `GT_FAKE_TRIGGERS=F,GAS,BRAKE` (headless) holds analogue
+gas / brake from frame F, `GT_PAUSELOG=1` logs the pause menu, `GT_RAMDUMP=F1,F2` (headless) writes RAM snapshots. `GT_HOSTLOG=1` (windowed) logs host time per vblank (spikes over 12 ms, and a summary every 300).
+`GT_AILOG=1` logs the opponents (state every 3 s, impacts; `=2` adds a per-tick trace of the cars each one sees),
+`GT_AUTOPILOT=1` (headless) drives the player's car round the racing line so races finish into their replay.
 
 Headless runs for testing: `gtrecomp.exe --headless --frames N --dump-every K --press start@5000+4,cross@5500+4`.
 

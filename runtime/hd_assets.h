@@ -77,6 +77,14 @@ public:
     // sprite the renderer recognises itself), or null.
     ID3D11ShaderResourceView* named(const char* stem);
 
+    // Decode the named images whose stem starts with `prefix` on a worker
+    // thread; pump() (once per presented frame) turns decoded ones into
+    // textures a few at a time. A course's sky and hill panels are queued
+    // while it loads, so their first draw does not stall a race frame (an
+    // 8192x2304 sky took ~200 ms, each hill panel a few ms as it came into view).
+    void prefetch(const std::string& prefix);
+    void pump();
+
     // GT_HDDUMP: write images only while this is on (2D screens, not races).
     void set_dump_window(bool on) { dump_now = on; }
 
@@ -91,7 +99,20 @@ private:
         float ref[3] = {};
         int side[2] = {-1, -1};  // <hash>_l / _r side strips
         int xbox = -1;           // <stem>@xbox: Xbox button prompt version
+        bool queued = false;     // handed to the prefetch worker
     };
+    struct Decoded {             // a PNG read and premultiplied (any thread)
+        int img = -1;
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
+        float mean[3] = {};
+        bool ok = false;
+    };
+    struct Loader;               // prefetch worker thread (hd_assets.cpp)
+    Loader* loader = nullptr;
+    static void decode(const std::string& path, Decoded& out, void* wic_factory);
+    ID3D11ShaderResourceView* make_texture(Decoded& d);
+    bool take_decoded(int wait_for);   // textures for finished decodes; true once wait_for is done
     struct Region {
         int x, y, w, h;          // VRAM halfwords
         uint64_t key;

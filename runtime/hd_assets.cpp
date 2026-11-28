@@ -25,8 +25,8 @@ IWICImagingFactory* wic() {
 }
 
 // RGBA8 (straight alpha) from a PNG.
-bool read_png(const std::string& path, std::vector<uint8_t>& px, int& w, int& h) {
-    IWICImagingFactory* f = wic();
+bool read_png(const std::string& path, std::vector<uint8_t>& px, int& w, int& h, IWICImagingFactory* f = nullptr) {
+    if (!f) f = wic();
     if (!f) return false;
     std::wstring wp = std::filesystem::path(path).wstring();
     IWICBitmapDecoder* dec = nullptr;
@@ -143,7 +143,8 @@ bool HdAssets::init(ID3D11Device* d, ID3D11DeviceContext* c, const std::string& 
             continue;
         }
         // race_<name>.png / ui_<name>.png: artwork the renderer asks for by name (not an upload)
-        if (stem.rfind("race_", 0) == 0 || stem.rfind("ui_", 0) == 0 || stem.rfind("sky_", 0) == 0) {
+        if (stem.rfind("race_", 0) == 0 || stem.rfind("ui_", 0) == 0 || stem.rfind("sky_", 0) == 0 ||
+            stem.rfind("hill_", 0) == 0) {
             images.push_back({p.string()});
             named_imgs.push_back({stem, (int)images.size() - 1});
             continue;
@@ -205,18 +206,104 @@ int HdAssets::find_image(const std::string& stem) const {
     return it != by_name.end() && it->first == stem ? it->second : -1;
 }
 
-ID3D11ShaderResourceView* HdAssets::load(int idx) {
-    Image& im = images[idx];
-    if (im.tried) return im.srv;
-    im.tried = true;
-    std::vector<uint8_t> px;
-    int w, h;
-    if (!read_png(im.path, px, w, h)) {
-        rt_log(LOG_GPU, "HD assets: cannot read %s", im.path.c_str());
-        return nullptr;
+// ---- prefetch worker
+//
+// One Win32 thread decodes queued PNGs (WIC, its own factory) into Decoded
+// buffers; the render thread makes the textures (D3D11 immediate context).
+struct HdAssets::Loader {
+    CRITICAL_SECTION cs;
+    HANDLE wake = nullptr;
+    std::vector<std::pair<int, std::string>> todo;   // image, path (FIFO)
+    std::vector<Decoded> done;
+    static DWORD WINAPI run(void* p) {
+        Loader* l = (Loader*)p;
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        IWICImagingFactory* f = nullptr;
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f));
+        for (;;) {
+            WaitForSingleObject(l->wake, INFINITE);
+            for (;;) {
+                std::pair<int, std::string> job;
+                EnterCriticalSection(&l->cs);
+                bool any = !l->todo.empty();
+                if (any) { job = std::move(l->todo.front()); l->todo.erase(l->todo.begin()); }
+                LeaveCriticalSection(&l->cs);
+                if (!any) break;
+                Decoded d;
+                d.img = job.first;
+                HdAssets::decode(job.second, d, f);
+                EnterCriticalSection(&l->cs);
+                l->done.push_back(std::move(d));
+                LeaveCriticalSection(&l->cs);
+            }
+        }
     }
+};
+
+void HdAssets::prefetch(const std::string& prefix) {
+    if (!enabled) return;
+    std::vector<std::pair<int, std::string>> jobs;
+    for (auto& [s, idx] : named_imgs)
+        if (s.compare(0, prefix.size(), prefix) == 0 && !images[idx].tried && !images[idx].queued) {
+            images[idx].queued = true;
+            jobs.push_back({idx, images[idx].path});
+        }
+    if (jobs.empty()) return;
+    if (!loader) {
+        loader = new Loader;
+        InitializeCriticalSection(&loader->cs);
+        loader->wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+        HANDLE th = CreateThread(nullptr, 0, Loader::run, loader, 0, nullptr);
+        if (th) {
+            SetThreadPriority(th, THREAD_PRIORITY_BELOW_NORMAL);
+            CloseHandle(th);
+        }
+    }
+    EnterCriticalSection(&loader->cs);
+    for (auto& j : jobs) loader->todo.push_back(std::move(j));
+    LeaveCriticalSection(&loader->cs);
+    SetEvent(loader->wake);
+    rt_log(LOG_GPU, "HD assets: prefetching %zu images (%s*)", jobs.size(), prefix.c_str());
+}
+
+bool HdAssets::take_decoded(int wait_for) {
+    if (!loader) return false;
+    std::vector<Decoded> got;
+    EnterCriticalSection(&loader->cs);
+    if (wait_for >= 0) {
+        got.swap(loader->done);   // everything finished (the wanted one may be among them)
+    } else {
+        // a frame's share: textures for up to ~4 Mpixels (one sky, or a batch of hill panels)
+        size_t px = 0, n = 0;
+        while (n < loader->done.size() && (n == 0 || px + loader->done[n].px.size() / 4 <= (4u << 20)))
+            px += loader->done[n++].px.size() / 4;
+        for (size_t i = 0; i < n; i++) got.push_back(std::move(loader->done[i]));
+        loader->done.erase(loader->done.begin(), loader->done.begin() + (ptrdiff_t)n);
+    }
+    LeaveCriticalSection(&loader->cs);
+    bool found = false;
+    for (Decoded& d : got) {
+        Image& im = images[d.img];
+        im.queued = false;
+        if (!im.tried) {
+            im.tried = true;
+            make_texture(d);
+        }
+        if (d.img == wait_for) found = true;
+    }
+    return found;
+}
+
+void HdAssets::pump() {
+    if (loader) take_decoded(-1);
+}
+
+void HdAssets::decode(const std::string& path, Decoded& d, void* factory) {
+    d.ok = read_png(path, d.px, d.w, d.h, (IWICImagingFactory*)factory);
+    if (!d.ok) return;
     // Premultiplied alpha: mip levels and bilinear filtering then never
     // bleed the colour of transparent texels into the edges.
+    std::vector<uint8_t>& px = d.px;
     double sum[4] = {};
     for (size_t i = 0; i < px.size(); i += 4) {
         for (int k = 0; k < 3; k++) {
@@ -226,7 +313,32 @@ ID3D11ShaderResourceView* HdAssets::load(int idx) {
         sum[3] += px[i + 3];
     }
     // mean colour of the visible artwork, for following palette fades
-    for (int k = 0; k < 3; k++) im.mean[k] = sum[3] > 0 ? (float)(sum[k] / sum[3]) : 0.0f;
+    for (int k = 0; k < 3; k++) d.mean[k] = sum[3] > 0 ? (float)(sum[k] / sum[3]) : 0.0f;
+}
+
+ID3D11ShaderResourceView* HdAssets::load(int idx) {
+    Image& im = images[idx];
+    if (im.tried) return im.srv;
+    if (im.queued) {   // being prefetched: wait for the worker instead of decoding twice
+        while (!take_decoded(idx)) Sleep(1);
+        return im.srv;
+    }
+    im.tried = true;
+    Decoded d;
+    d.img = idx;
+    decode(im.path, d, nullptr);
+    return make_texture(d);
+}
+
+ID3D11ShaderResourceView* HdAssets::make_texture(Decoded& dd) {
+    Image& im = images[dd.img];
+    if (!dd.ok) {
+        rt_log(LOG_GPU, "HD assets: cannot read %s", im.path.c_str());
+        return nullptr;
+    }
+    std::vector<uint8_t>& px = dd.px;
+    int w = dd.w, h = dd.h;
+    for (int k = 0; k < 3; k++) im.mean[k] = dd.mean[k];
     D3D11_TEXTURE2D_DESC td{};
     td.Width = (UINT)w; td.Height = (UINT)h;
     td.MipLevels = 0; td.ArraySize = 1;

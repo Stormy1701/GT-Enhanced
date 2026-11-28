@@ -154,13 +154,18 @@ struct HostConfig {
     bool arcade_extra = true;     // Arcade courses 9-11: SSR11, Autumn Ring Mini, coast road (arcade_courses.cpp)
     // gameplay / controller features (in-game settings menu, [game] and [input])
     int ai_difficulty = 1;        // 0 easy, 1 medium (the game's own), 2 hard
+    bool smart_ai = true;         // opponents: varied lines, safer braking, race the player (gt_ai.cpp)
     bool auto_repair = false;     // pit stop repairs every zone at once
     bool autosave = true;         // championship progress written to the memory card
     bool full_detail_cars = true; // opponents' cars use the near model at every distance
     int vibration = 100;          // rumble strength, percent (0 = off)
     bool trigger_effects = true;  // DualSense adaptive triggers
+    bool analog_triggers = true;  // gas / brake from their own analogue sources (gt_controls.cpp)
     int prompts = 0;              // button prompts: 0 auto (last pad used), 1 Xbox, 2 PlayStation
     bool speed_kph = true;        // race HUD speed in km/h (false: the game's mph)
+    bool interior_view = true;    // in-car camera (R1) from the driver's seat, with a cockpit (gt_controls.cpp)
+    float interior_x = -0.36f, interior_y = 1.05f, interior_z = -0.35f;   // eye point, m from the car's centre
+    bool hd_hills = true;         // races: HD distant-hill panels (hd/hill_<course>_<key>.png, tools/hd_hills.py)
     bool hd_sky = false;          // races: HD sky panorama (hd/sky_<course>.png, gt_sky.cpp) instead of the game's dome
     bool headless = false;
     bool skip_fmv = false;

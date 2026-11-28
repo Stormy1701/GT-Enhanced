@@ -54,6 +54,11 @@ HOOKS = {
         0x8002753C: "hook_arcade_slot",     # (course file) -> slot in the 8-course Arcade list, -1 if absent
         0x80069F1C: "hook_load_from_spu",   # (buffer) save data block in from SPU RAM
         0x8006A118: "hook_save_to_spu",     # (buffer) save data block out to SPU RAM (race end)
+        # Opponent driving (runtime/gt_ai.cpp)
+        0x80055D18: "hook_ai_drive",        # (car) AI driver: steer / gas / brake for one opponent, each sim tick
+        0x80055BD4: "hook_ai_target",       # (car, lookahead, &dx, &dz) steering target on the car's line
+        0x80054A60: "hook_ai_brake_point",  # (car) next line node + when to start braking for it
+        0x80053CA0: "hook_ai_corner_speed", # (car) target speed for the next line node (car +1920)
         # HD race HUD (runtime/gt_hud.cpp): the HUD elements, and the text system they print with
         0x8002C2E0: "hook_draw_tach",       # (ot, x, y, car) tachometer: dial, needle, gear, speed
         0x8002D8C0: "hook_hud_total",       # (ot, x, y) total time
@@ -67,7 +72,15 @@ HOOKS = {
         0x800301BC: "hook_hud_map",         # (ot, x, y) course map sprite + car dots
         0x8002FD94: "hook_hud_lap_popup",   # (?, str) lap time shown mid-screen as a lap ends
         0x8002FDE8: "hook_hud_split",       # (str) split time against the best lap ("+0.123" / "-0.123")
+        0x8002CE14: "hook_pause_list",      # (item list or 0) pause menu items for the race type (gt_restart.cpp)
+        0x8002CE30: "hook_pause_layout",    # () pause menu box from the item names
+        0x8002CF4C: "hook_pause_input",     # () pause / pause menu input, every race frame
+        0x8003A168: "hook_pit_settings",    # (car) pit car-settings screen ("Pit in"); 0 = set the race up again
+        0x8002E3E4: "hook_pit_resetup",     # () race set-up step (last before the pit path's race-type test)
+        0x800205D0: "hook_race_teardown",   # () race teardown before the full set-up again
+        0x8001D8A0: "hook_race_camera",     # (view) race camera from the car + per-mode offset (0x8008F268)
         0x8002D198: "hook_pause_menu",      # () in-race pause menu: box + centred items (Continue / Exit ...)
+        0x80020BDC: "hook_car_controls",    # (controls out, pad object, source 0-2, ?) pad object -> car gas / brake / steer
         0x8006C770: "hook_font_size",       # (size 0-3) select the text font
         0x8006C644: "hook_text_cursor",     # (x, y) place the text cursor
         0x8006C55C: "hook_text_putc",       # (ch) print one character at the cursor

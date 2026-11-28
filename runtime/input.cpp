@@ -15,6 +15,7 @@
 #include "rt.h"
 #include "pad_hid.h"
 #include "ui.h"
+#include "wheel.h"
 
 namespace {
 
@@ -26,6 +27,12 @@ const char* kDefaultIni = R"INI(; Gran Turismo recomp settings
 ; search next to the exe and up to two folders above it (plus their subfolders).
 disc=
 arcade_extra_courses=1   ; Arcade courses 9-11: Special Stage Route 11, Autumn Ring Mini, Sunset Coast Road
+smart_ai=1               ; opponents spread over the road, brake safer and race you (pass, leave room, defend); 0 = the game's own
+interior_view=1          ; the in-car camera (R1 by default) sits in the driver's seat, with a cockpit
+interior_x=-0.36         ; its eye point in metres from the car's centre (x right, y up, z forward): the driver's seat
+interior_y=1.05
+interior_z=-0.35
+restart_option=1         ; "Restart" in the in-race pause menu (races, time trials, licence tests)
 
 [launcher]
 show=1                   ; 1 = show the settings launcher at startup (or run with --launcher)
@@ -47,12 +54,16 @@ texture_filter=1         ; smooth (bilinear) textures on 3D scenery; 0 = sharp P
 full_track=1             ; 1 = draw the whole track (no pop-in); 0 = game's own draw distance
 draw_distance=2.0        ; with full_track=0: multiplier on the game's far clip distance
 full_detail_cars=1       ; 1 = cars keep their full-detail model and wheels at any distance
+hd_sky=1                 ; HD race skies (hd/sky_<course>.png from tools/hd_sky.py)
+hd_hills=1               ; HD distant hills (hd/hill_*.png from tools/hd_hills.py)
 
 [input]
 ; controller = dualshock (analog sticks; gas / brake on the right stick, set the game's
 ;              controller options to "analog") | digital (standard PlayStation pad)
 controller=dualshock
 vibration=100            ; rumble strength in percent (0 = off)
+trigger_effects=1        ; DualSense adaptive triggers: brake and throttle resistance
+analog_triggers=1        ; gas and brake each on their own analogue trigger / pedal (both at once works)
 ; Xbox pads use XInput; DualSense / DualShock 4 are read directly (USB or Bluetooth)
 ; and use the same pad.* names (pad.a = Cross, pad.b = Circle, pad.x = Square,
 ; pad.y = Triangle, pad.back = Create/Share/touchpad, pad.start = Options).
@@ -70,6 +81,7 @@ steer_y=pad.ly           ; left stick Y
 gas=pad.rt|pad.ry+       ; right stick up (analogue)
 brake=pad.lt|pad.ry-     ; right stick down (analogue)
 right_x=pad.rx
+right_y=pad.ry           ; right stick Y as the game sees it (gas / brake above come on top)
 steer_deadzone=0.08
 steer_curve=1.0          ; >1 = finer control near centre
 trigger_deadzone=0.02
@@ -91,6 +103,35 @@ d_up=pad.dpup|key.UP
 d_down=pad.dpdown|key.DOWN
 d_left=pad.dpleft|key.LEFT
 d_right=pad.dpright|key.RIGHT
+
+[wheel]
+; Racing wheels (DirectInput: Logitech, Thrustmaster, Fanatec ...). The wheel feeds the
+; same virtual pad: steering = left stick X, gas / brake pedals = right / left trigger.
+enabled=1
+device=                  ; empty = first driving controller; else part of its name
+steer_axis=x             ; axes: x y z rx ry rz s0 s1 (none = unused)
+gas_axis=y
+brake_axis=rz
+clutch_axis=s0
+pedals=auto              ; auto | inverted (released = axis max) | normal
+rotation=900             ; the wheel's rotation in degrees, with steer_lock
+steer_lock=0             ; >0: degrees of rim travel for full lock (e.g. 540); 0 = whole wheel
+invert_steering=0
+ffb=100                  ; force feedback strength in percent (0 = off, up to 200)
+spring=100               ; centring force (stronger with speed)
+damper=100               ; weight at low speed
+road_feel=100            ; impacts, kerbs and gravel (the game's rumble)
+; buttons: button_<n> = pad.* name (a b x y lb rb back start ls rs dpup dpdown dpleft dpright)
+button_0=a
+button_1=x
+button_2=b
+button_3=y
+button_4=rb              ; right paddle
+button_5=lb              ; left paddle
+button_8=back
+button_9=start
+button_10=rs
+button_11=ls
 )INI";
 
 void parse_ini(std::istream& in) {
@@ -228,12 +269,21 @@ void config_load(const std::string& path) {
     g_cfg.arcade_extra = getf("game.arcade_extra_courses", 1) != 0;
     g_cfg.ai_difficulty = std::clamp((int)getf("game.ai_difficulty", 1), 0, 2);
     g_cfg.auto_repair = getf("game.auto_repair", 0) != 0;
+    g_cfg.smart_ai = getf("game.smart_ai", 1) != 0;
     g_cfg.autosave = getf("game.autosave", 1) != 0;
     g_cfg.speed_kph = get("game.speed_units", "kph") != "mph";
     g_cfg.full_detail_cars = getf("video.full_detail_cars", 1) != 0;
     g_cfg.hd_sky = getf("video.hd_sky", 1) != 0;
+    g_cfg.hd_hills = getf("video.hd_hills", 1) != 0;
+    g_cfg.interior_view = getf("game.interior_view", 1) != 0;
+    g_cfg.interior_x = getf("game.interior_x", -0.36f);
+    g_cfg.interior_y = getf("game.interior_y", 1.05f);
+    g_cfg.interior_z = getf("game.interior_z", -0.35f);
     g_cfg.vibration = std::clamp((int)getf("input.vibration", 100), 0, 100);
     g_cfg.trigger_effects = getf("input.trigger_effects", 1) != 0;
+    g_cfg.analog_triggers = getf("input.analog_triggers", 1) != 0;
+    extern bool g_pause_restart;
+    g_pause_restart = getf("game.restart_option", 1) != 0;
     std::string pr = get("input.prompts", "auto");
     g_cfg.prompts = pr == "xbox" ? 1 : pr == "playstation" ? 2 : 0;
 }
@@ -303,10 +353,11 @@ bool config_set(const std::string& path, const std::string& section, const std::
     return true;
 }
 
-void input_set_focus(bool f) { focused = f; }
+void input_set_focus(bool f) { focused = f; wheel_set_focus(f); }
 
 namespace {
 HidPadState hid;
+WheelState wheel;
 int xi_index = -1;           // XInput pad in use
 int active_type = 0;         // 1 XInput, 2 PlayStation
 // Buttons / keys that closed the settings menu: each is hidden from the game
@@ -361,7 +412,32 @@ void input_poll() {
         g.bLeftTrigger = std::max(g.bLeftTrigger, h.bLeftTrigger);
         g.bRightTrigger = std::max(g.bRightTrigger, h.bRightTrigger);
     }
-    xs_ok = have_x || hid.connected;
+    wheel_poll(wheel);
+    if (wheel.connected) {
+        static const std::map<std::string, WORD> names = {
+            {"a", XINPUT_GAMEPAD_A}, {"b", XINPUT_GAMEPAD_B}, {"x", XINPUT_GAMEPAD_X}, {"y", XINPUT_GAMEPAD_Y},
+            {"lb", XINPUT_GAMEPAD_LEFT_SHOULDER}, {"rb", XINPUT_GAMEPAD_RIGHT_SHOULDER},
+            {"back", XINPUT_GAMEPAD_BACK}, {"start", XINPUT_GAMEPAD_START},
+            {"ls", XINPUT_GAMEPAD_LEFT_THUMB}, {"rs", XINPUT_GAMEPAD_RIGHT_THUMB},
+            {"dpup", XINPUT_GAMEPAD_DPAD_UP}, {"dpdown", XINPUT_GAMEPAD_DPAD_DOWN},
+            {"dpleft", XINPUT_GAMEPAD_DPAD_LEFT}, {"dpright", XINPUT_GAMEPAD_DPAD_RIGHT}};
+        for (int i = 0; i < 64; i++) {
+            if (!(wheel.buttons >> i & 1)) continue;
+            auto it = names.find(get("wheel.button_" + std::to_string(i)));
+            if (it != names.end()) g.wButtons |= it->second;
+        }
+        if (wheel.pov >= 0) {
+            int a = wheel.pov;
+            if (a >= 315 || a <= 45) g.wButtons |= XINPUT_GAMEPAD_DPAD_UP;
+            if (a >= 45 && a <= 135) g.wButtons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+            if (a >= 135 && a <= 225) g.wButtons |= XINPUT_GAMEPAD_DPAD_DOWN;
+            if (a >= 225 && a <= 315) g.wButtons |= XINPUT_GAMEPAD_DPAD_LEFT;
+        }
+        g.bRightTrigger = std::max(g.bRightTrigger, (BYTE)std::lround(wheel.gas * 255));
+        g.bLeftTrigger = std::max(g.bLeftTrigger, (BYTE)std::lround(wheel.brake * 255));
+        if (wheel.buttons || wheel.gas > 0.2f || wheel.brake > 0.2f || std::fabs(wheel.steer) > 0.2f) active_type = 1;
+    }
+    xs_ok = have_x || hid.connected || wheel.connected;
     xs.Gamepad = g;
     held_mask &= g.wButtons;
     held_keys.erase(std::remove_if(held_keys.begin(), held_keys.end(),
@@ -455,6 +531,7 @@ void input_shutdown() {
         XInputSetState((DWORD)xi_index, &v);
     }
     hidpad_shutdown();
+    wheel_shutdown();
 }
 
 void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
@@ -480,6 +557,11 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     out[2] = (uint8_t)btn;
     out[3] = (uint8_t)(btn >> 8);
     *len = 4;
+    float tdz = getf("input.trigger_deadzone", 0.02f);
+    auto trig = [&](float v) { v = std::fabs(v); return v <= tdz ? 0.0f : (v - tdz) / (1.0f - tdz); };
+    extern float g_trig_gas, g_trig_brake;   // gt_controls.cpp: gas / brake on their own
+    g_trig_gas = g_cfg.analog_triggers ? trig(binding("gas")) : 0.0f;
+    g_trig_brake = g_cfg.analog_triggers ? trig(binding("brake")) : 0.0f;
     if (!analog) {
         // digital: the left stick works as the d-pad
         float x = binding("steer"), y = binding("steer_y");
@@ -496,11 +578,14 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
         m = std::pow(m, std::max(0.1f, getf("input.steer_curve", 1.0f)));
         return v < 0 ? -m : m;
     };
-    float tdz = getf("input.trigger_deadzone", 0.02f);
-    auto trig = [&](float v) { v = std::fabs(v); return v <= tdz ? 0.0f : (v - tdz) / (1.0f - tdz); };
     auto stick = [](float v) { return (uint8_t)std::clamp((int)std::lround(128.0f + v * 127.5f), 0, 255); };
     float lx = shape(binding("steer")), ly = shape(binding("steer_y"));
-    float ry = trig(binding("brake")) - trig(binding("gas"));   // PS1: up = 0x00
+    // a wheel steers directly: no dead zone or curve
+    if (wheel.connected && !ingame_menu_open() && std::fabs(wheel.steer) > std::fabs(lx)) lx = wheel.steer;
+    // With analog_triggers the right stick goes to the game as it is (for a
+    // controller layout that uses it); gas and brake reach the car on their own.
+    float ry = g_cfg.analog_triggers ? -binding("right_y")
+                                     : trig(binding("brake")) - trig(binding("gas"));   // PS1: up = 0x00
     out[4] = stick(binding("right_x"));
     out[5] = stick(std::clamp(ry, -1.0f, 1.0f));
     out[6] = stick(lx);

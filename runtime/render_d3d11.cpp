@@ -15,6 +15,7 @@
 #include "hd_assets.h"
 #include "hud_hd.h"
 #include "gt_sky.h"
+#include "gt_controls.h"
 #include "gt_hud.h"
 #include "pgxp.h"
 #include "render.h"
@@ -398,7 +399,7 @@ public:
         }
         if (ok && config_int("video.menu_art", 0)) hd.init(dev, ctx, hd_dir);
         // HD race skies: only images named sky_*.png are used from this instance
-        if (ok && g_cfg.hd_sky) skies_ok = skies.init(dev, ctx, hd_dir);
+        if (ok && (g_cfg.hd_sky || g_cfg.hd_hills)) skies_ok = skies.init(dev, ctx, hd_dir);
     }
 
     uint16_t* vram() override { return soft->vram(); }
@@ -1210,13 +1211,38 @@ public:
     HdAssets skies;              // only the named sky_*.png images (no upload matching)
     bool skies_ok = false;
     uint32_t sky_list = ~0u;
-    bool sky_prim(const RState& s) {
-        GtSkyView sv;
-        if (!skies_ok || !g_cfg.hd_sky || !g_dma_ot_entry || !gt_sky_view(g_dma_ot_entry, &sv)) return false;
-        ID3D11ShaderResourceView* srv = skies.named(sv.name);
+    //
+    // HD hills (hd/hill_<course>_<key>.png, tools/hd_hills.py): each textured
+    // panel of the ring is looked up by its texture page, CLUT and uv box (the
+    // key GT_HILLLOG captures them under, gpu.cpp) and drawn from the 8x
+    // replacement in its place, with the game's colour modulation.
+    bool hill_prim(HwVtx* v, const RState& s, const GtSkyView& sv) {
+        if (!g_cfg.hd_hills || s.tex_depth != 0) return false;
+        char key[128];
+        snprintf(key, sizeof key, "hill_%s_p%d_%d_c%d_%d_d%d_%d_%d_%d_%d", sv.name + 4, s.tpx, s.tpy, s.clut_x, s.clut_y,
+                 s.tex_depth, s.uv_u0, s.uv_v0, s.uv_u1, s.uv_v1);
+        ID3D11ShaderResourceView* srv = skies.named(key);
         if (!srv) return false;
         all_prims++;
-        if (sky_list != g_dma_list_no) {
+        float w = (float)(s.uv_u1 - s.uv_u0 + 1), h = (float)(s.uv_v1 - s.uv_v0 + 1);
+        uint32_t tex = pack_tex(s, F_HD | (s.raw ? F_RAW : 0));
+        uint32_t mode = s.semi ? 1 + s.semi_mode : 0;
+        for (int i = 0; i < 3; i++) {
+            v[i].u = (v[i].u - (float)s.uv_u0) / w;
+            v[i].v = (v[i].v - (float)s.uv_v0) / h;
+            v[i].tex = tex;
+            v[i].win = mode;
+        }
+        push(v, 3, mode <= 1 ? BLEND_PREMUL : mode == 3 ? 3 : 2, scissor_for(s), srv);
+        return true;
+    }
+
+    bool sky_prim(HwVtx* v, const RState& s) {
+        GtSkyView sv;
+        if (!skies_ok || !g_dma_ot_entry || !gt_sky_view(g_dma_ot_entry, &sv)) return false;
+        // the panorama first (on the list's first sky primitive), then the ring over it
+        ID3D11ShaderResourceView* srv = g_cfg.hd_sky ? skies.named(sv.name) : nullptr;
+        if (srv && sky_list != g_dma_list_no) {
             sky_list = g_dma_list_no;
             const float* M = sv.m;
             float ws = (float)pgxp_ws_scale();
@@ -1235,7 +1261,10 @@ public:
             HwVtx q[6] = {mk(x0, y0), mk(x1, y0), mk(x0, y1), mk(x1, y0), mk(x1, y1), mk(x0, y1)};
             push(q, 6, BLEND_PREMUL, scissor_for(s), srv);
         }
-        return !s.textured;   // the ring of mountains still draws
+        if (s.textured) return hill_prim(v, s, sv);   // else the ring panel draws as usual
+        if (!srv) return false;
+        all_prims++;
+        return true;   // fills and dome: replaced by the panorama
     }
 
     // Race position markers ("1ST" / "2ND" / "3RD" over the three leading
@@ -1348,7 +1377,7 @@ public:
             float mx = std::max({v[0].w, v[1].w, v[2].w});
             for (auto& x : v) x.w /= mx;
         }
-        if (sky_prim(s)) return;
+        if (sky_prim(v, s)) return;
         if (s.world3d && s.textured && g_dma_packet && (text_glyph_2d(v, 3, s, s, true) || word_3d(v, s))) return;
         if (s.world3d && pad_picture(v, 3, s, in)) return;
         if (s.world3d) {
@@ -1394,6 +1423,10 @@ public:
     void line(const RVtx& a, const RVtx& b, const RState& s) override {
         soft->line(a, b, s);
         if (!ok) return;
+        // Interior view: the rear-view mirror's black frame (lines inside its
+        // 110x32 draw area) is left out; the 2D widescreen squeeze pulled its
+        // sides into the mirror picture, and the cockpit draws a housing.
+        if (s.clip_x1 - s.clip_x0 < 140 && s.clip_y1 - s.clip_y0 < 50 && gt_interior_active(nullptr)) return;
         float ax = a.x + 0.5f, ay = a.y + 0.5f, bx = b.x + 0.5f, by = b.y + 0.5f;
         float dx = bx - ax, dy = by - ay, len = std::sqrt(dx * dx + dy * dy);
         if (len < 0.001f) { dx = 1; dy = 0; len = 1; }
@@ -1528,6 +1561,24 @@ public:
 
     void compose(const DisplayInfo& d, bool again = false) {
         if (!ok) return;
+        // A course's HD sky and hill panels are decoded in the background as
+        // soon as GTMAIN names the course (during its loading screen) and
+        // become textures here a few per frame, before the race needs them.
+        if (skies_ok) {
+            // (the name must hold for 30 frames: GTMAIN starts with the last course's index)
+            static std::string prefetched, seen;
+            static int steady = 0;
+            const char* stem = gt_sky_course_stem();
+            std::string now = stem ? stem : "";
+            steady = now == seen ? steady + 1 : 0;
+            seen = now;
+            if (stem && steady >= 30 && prefetched != stem) {
+                prefetched = stem;
+                if (g_cfg.hd_sky) skies.prefetch(stem);
+                if (g_cfg.hd_hills) skies.prefetch("hill_" + std::string(stem + 4) + "_");
+            }
+            skies.pump();
+        }
         // GT_HDDUMP: front-end and results artwork only, not track textures
         // (g_in_race stays set on the results screens until the next race loads)
         hd.set_dump_window(!g_in_race || gameplay_front_end());
@@ -1571,6 +1622,16 @@ public:
             ID3D11ShaderResourceView* none[2] = {nullptr, nullptr};
             ctx->PSSetShaderResources(0, 2, none);
             if (!d.depth24) draw_sides(vp, wide ? img_ws : 1.0f, d);
+            // Interior view (gt_controls.cpp): the car's interior around the
+            // picture, under the HUD.
+            float steer = 0;
+            if (!d.depth24 && frame3d && gt_interior_active(&steer)) {
+                cockpit_items.clear();
+                build_cockpit(cockpit_items, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, steer, gt_car_telemetry());
+                D3D11_RECT full2{0, 0, out_w, out_h};
+                ctx->RSSetScissorRects(1, &full2);
+                overlay.draw_ui(ctx, cockpit_items, out_w, out_h);
+            }
             // The HUD of the last display list (30 fps games present each
             // frame twice); dropped once the game stops drawing it.
             // HD race HUD (gt_hud.cpp): the game's HUD elements captured in the last game frame.
@@ -1597,6 +1658,317 @@ public:
             }
         }
         swap->Present(0, 0);
+    }
+
+    // ---- cockpit for the interior view -------------------------------------
+    //
+    // A dark car interior seen from the driver's seat (left-hand drive), in
+    // viewport units (u across, v down, 0..1 of the picture): the headliner
+    // with a folded sun visor over a windshield that is only about a third
+    // of the picture tall; a thick A-pillar close on the left with the side
+    // window, belt line and door mirror beyond it; the glass running to the
+    // right edge (the far pillar is out of view); the cowl and dashboard
+    // with a defroster slot and an instrument binnacle whose rev counter and
+    // speedometer follow the car; and the top of the steering wheel rim,
+    // turned with the steering (its spokes come into view on full lock).
+    std::vector<UiItem> cockpit_items;
+    static uint32_t grey(int v, int a = 255) { return (uint32_t)v | ((uint32_t)v << 8) | ((uint32_t)v << 16) | ((uint32_t)a << 24); }
+    static uint32_t rgb(int r, int g, int b, int a = 255) { return (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24); }
+    static void quad(std::vector<UiItem>& out, float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
+                     uint32_t c0, uint32_t c1, float feather) {
+        UiItem it;
+        it.kind = UiItem::QUAD;
+        it.pts = {ax, ay, bx, by, cx, cy, dx, dy};
+        it.c0 = c0; it.c1 = c1; it.outline = feather;
+        out.push_back(it);
+    }
+    // anti-aliased polyline (output px)
+    static void line(std::vector<UiItem>& out, const std::vector<float>& pts, float width, uint32_t c, float feather, bool closed = false) {
+        UiItem it;
+        it.kind = UiItem::STROKE;
+        it.pts = pts;
+        it.align = closed ? 1 : -1;
+        it.r = width; it.c0 = c; it.c1 = c & 0x00FFFFFFu; it.outline = feather;
+        out.push_back(it);
+    }
+    void build_cockpit(std::vector<UiItem>& out, float X, float Y, float W, float H, float steer, const CarTelemetry& tel) {
+        auto px = [&](float u) { return X + u * W; };
+        auto py = [&](float v) { return Y + v * H; };
+        float f = std::max(1.0f, H / 1080.0f);   // one 1080p pixel
+        auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+        // A region between two curves of u, as vertical strips (top colour
+        // c0, bottom c1), with its top edge anti-aliased.
+        auto band = [&](float u0, float u1, const std::function<float(float)>& top, const std::function<float(float)>& bot,
+                        uint32_t c0, uint32_t c1, int n, bool aa_top = true) {
+            std::vector<float> edge;
+            for (int i = 0; i < n; i++) {
+                float a = lerp(u0, u1, (float)i / n), b = lerp(u0, u1, (float)(i + 1) / n);
+                quad(out, px(a), py(top(a)), px(b), py(top(b)), px(b), py(bot(b)), px(a), py(bot(a)), c0, c1, 0);
+            }
+            if (!aa_top) return;
+            for (int i = 0; i <= n; i++) {
+                float a = lerp(u0, u1, (float)i / n);
+                edge.push_back(px(a));
+                edge.push_back(py(top(a)));
+            }
+            line(out, edge, 0.8f * f, c0, 1.2f * f);
+        };
+        auto curve = [&](float u0, float u1, const std::function<float(float)>& v, int n) {
+            std::vector<float> p;
+            for (int i = 0; i <= n; i++) {
+                float u = lerp(u0, u1, (float)i / n);
+                p.push_back(px(u));
+                p.push_back(py(v(u)));
+            }
+            return p;
+        };
+
+        // ---- the outline of the glass
+        // windshield header: bows down a little in the middle
+        auto header = [](float u) { float t = (u - 0.58f) / 0.36f; return 0.305f - 0.028f * t * t; };
+        // cowl (the windshield's base): falls away a little to the sides
+        auto cowl = [](float u) { float t = (u - 0.6f) / 0.4f; return 0.655f + 0.016f * t * t; };
+        // left A-pillar (near): outer and inner edges, top (v at the header) to bottom (at the cowl)
+        const float LP_OT = 0.085f, LP_IT = 0.178f, LP_OB = 0.195f, LP_IB = 0.262f;
+        // (the far pillar is off the right edge: the glass runs to the picture's edge)
+        float lp_top = header(LP_IT);
+        float lp_bot = cowl(LP_IB) + 0.008f;
+        // side windows: roof line above, belt line (top of the door) below
+        auto roof_l = [&](float u) { return lerp(0.115f, lp_top - 0.012f, u / LP_OT); };
+        auto belt_l = [&](float u) { return lerp(0.745f, lp_bot + 0.01f, u / LP_OB); };
+
+        // ---- headliner, down to the roof lines and the header
+        auto liner_bot = [&](float u) {
+            if (u <= LP_OT) return roof_l(u);
+            if (u <= LP_IT) return lerp(roof_l(LP_OT), header(LP_IT), (u - LP_OT) / (LP_IT - LP_OT));
+            return header(u);
+        };
+        // The game's rear-view mirror (a picture at native x 105..214,
+        // y 14..45 in the 320x240 display, at either aspect; its black frame
+        // lines are dropped in line()) hangs from the headliner: it is left
+        // uncovered, in a housing.
+        const float MU0 = 105.0f / 320, MU1 = 215.0f / 320, MV0 = 14.0f / 240, MV1 = 46.0f / 240;
+        {
+            std::vector<float> us;
+            for (int i = 0; i <= 64; i++) us.push_back((float)i / 64);
+            us.push_back(MU0); us.push_back(MU1);
+            std::sort(us.begin(), us.end());
+            auto shade = [&](float v, float vb) { return grey((int)std::lround(lerp(9.0f, 24.0f, std::clamp(v / vb, 0.0f, 1.0f)))); };
+            for (size_t i = 0; i + 1 < us.size(); i++) {
+                float a = us[i], b = us[i + 1];
+                if (b - a < 1e-6f) continue;
+                float va = liner_bot(a), vb = liner_bot(b);
+                if (a >= MU0 && b <= MU1) {   // above and below the mirror
+                    quad(out, px(a), py(0), px(b), py(0), px(b), py(MV0), px(a), py(MV0), grey(9), shade(MV0, va), 0);
+                    quad(out, px(a), py(MV1), px(b), py(MV1), px(b), py(vb), px(a), py(va), shade(MV1, va), grey(24), 0);
+                } else {
+                    quad(out, px(a), py(0), px(b), py(0), px(b), py(vb), px(a), py(va), grey(9), grey(24), 0);
+                }
+            }
+            line(out, curve(0, 1, liner_bot, 96), 0.8f * f, grey(24), 1.2f * f);
+            // mirror housing: a rounded dark frame round the picture, on a short stalk
+            float hx0 = px(MU0) - 0.003f * H, hx1 = px(MU1) + 0.003f * H, hy0 = py(MV0) - 0.003f * H, hy1 = py(MV1) + 0.003f * H;
+            float sx = px((MU0 + MU1) * 0.5f);
+            quad(out, sx - 0.012f * H, py(0), sx + 0.012f * H, py(0), sx + 0.009f * H, hy0, sx - 0.009f * H, hy0, grey(20), grey(14), f);
+            float hr = 0.008f * H;
+            std::vector<float> fr = {hx0 + hr, hy0, hx1 - hr, hy0, hx1, hy0 + hr, hx1, hy1 - hr, hx1 - hr, hy1, hx0 + hr, hy1, hx0, hy1 - hr, hx0, hy0 + hr};
+            line(out, fr, 0.011f * H, grey(13), 1.2f * f, true);
+            line(out, {hx0 + hr, hy1 + 0.003f * H, hx1 - hr, hy1 + 0.003f * H}, 1.2f * f, grey(48, 120), 1.4f * f);
+        }
+        // rubber seal and a faint highlight on the header trim
+        line(out, curve(LP_IT - 0.01f, 1.0f, [&](float u) { return header(u) - 0.004f; }, 64), 0.008f * H, grey(5), 1.5f * f);
+        line(out, curve(LP_IT + 0.02f, 0.98f, [&](float u) { return header(u) - 0.017f; }, 64), 1.6f * f, grey(52, 120), 2.0f * f);
+        // sun visor, folded up on the driver's side
+        {
+            float u0 = 0.31f, u1 = 0.535f;
+            auto vt = [&](float u) { return header(u) - 0.085f + 0.012f * std::pow(std::abs((u - 0.42f) / 0.12f), 3.0f) * 0.3f; };
+            auto vb = [&](float u) { return header(u) - 0.024f; };
+            band(u0, u1, vt, vb, grey(30), grey(17), 24);
+            // rounded ends
+            for (float e : {u0, u1}) {
+                UiItem d;
+                d.kind = UiItem::DOT;
+                d.x0 = px(e); d.y0 = py((vt(e) + vb(e)) * 0.5f);
+                d.r = (vb(e) - vt(e)) * 0.5f * H; d.c0 = grey(23); d.c1 = grey(23, 0); d.outline = 1.2f * f;
+                out.push_back(d);
+            }
+            line(out, curve(u0 + 0.01f, u1 - 0.01f, [&](float u) { return vt(u) + 0.006f; }, 24), 1.4f * f, grey(60, 110), 1.5f * f);
+            // hinge clip
+            quad(out, px(u1 - 0.004f), py(vb(u1) - 0.002f), px(u1 + 0.014f), py(vb(u1) - 0.002f), px(u1 + 0.014f), py(vb(u1) + 0.014f),
+                 px(u1 - 0.004f), py(vb(u1) + 0.014f), grey(34), grey(20), f);
+        }
+
+        // ---- dashboard: top surface up to the cowl, then the darker face
+        auto lip = [](float u) { float t = (u - 0.55f) / 0.45f; return 0.752f + 0.03f * t * t; };
+        band(0, 1, cowl, lip, grey(34), grey(21), 64);
+        band(0, 1, lip, [](float) { return 1.0f; }, grey(13), grey(4), 64);
+        line(out, curve(0, 1, lip, 64), 1.5f * f, grey(48, 150), 2.0f * f);
+        // defroster slot just behind the glass, and the glass's bottom seal
+        line(out, curve(0.36f, 0.86f, [&](float u) { return cowl(u) + 0.016f; }, 48), 0.0065f * H, grey(5), 1.5f * f);
+        line(out, curve(0.36f, 0.86f, [&](float u) { return cowl(u) + 0.0215f; }, 48), 1.2f * f, grey(52, 120), 1.5f * f);
+        line(out, curve(LP_IB - 0.01f, 1.0f, [&](float u) { return cowl(u) + 0.002f; }, 64), 0.006f * H, grey(6), 1.5f * f);
+
+        // ---- instrument binnacle in front of the driver, gauges inside
+        const float BU = 0.5f;                     // centred on the driver's line of sight
+        float hw = 0.135f;                          // hood half width (u)
+        auto hood = [&](float u) {
+            float t = std::abs(u - BU) / hw;
+            return 0.642f + 0.115f * (1.0f - std::sqrt(std::max(0.0f, 1.0f - t * t))) * 1.0f;
+        };
+        float gy = 0.737f;                          // gauge centres
+        {
+            // the hood's visible top, then the dark recess under it
+            band(BU - hw, BU + hw, hood, [&](float u) { return std::max(hood(u) + 0.018f, lip(u)); }, grey(30), grey(24), 48);
+            auto recess_top = [&](float u) { return hood(u) + 0.018f; };
+            float rw = hw - 0.012f;
+            band(BU - rw, BU + rw, recess_top, [&](float u) { return std::max(recess_top(u) + 0.001f, gy + 0.072f - 0.03f * std::pow(std::abs(u - BU) / rw, 4.0f)); },
+                 grey(3), grey(8), 48, false);
+            line(out, curve(BU - rw, BU + rw, [&](float u) { return recess_top(u) - 0.002f; }, 48), 1.4f * f, grey(56, 150), 1.6f * f);
+            // two dials: rev counter (left) and speedometer (right)
+            float R = 0.05f * H;
+            float full = tel.full > 0 ? tel.full : 8000.0f, red = tel.redline > 0 ? tel.redline : full * 0.85f;
+            for (int g = 0; g < 2; g++) {
+                float cx = px(BU) + (g ? 1.0f : -1.0f) * 0.062f * H * 1.45f, cy = py(gy);
+                UiItem face;
+                face.kind = UiItem::DISC;
+                face.x0 = cx; face.y0 = cy; face.r = R; face.c0 = grey(16); face.c1 = grey(7);
+                out.push_back(face);
+                std::vector<float> ring;
+                for (int i = 0; i < 64; i++) {
+                    float a = (float)i / 64 * 6.2831853f;
+                    ring.push_back(cx + std::cos(a) * R);
+                    ring.push_back(cy + std::sin(a) * R);
+                }
+                line(out, ring, 1.6f * f, grey(80), 1.2f * f, true);
+                // 270-degree scale from lower left (135 degrees) clockwise
+                int ticks = g ? 18 : 16;
+                for (int i = 0; i <= ticks; i++) {
+                    float a = 2.356194f + 4.712389f * i / ticks;
+                    bool major = (i % 2) == 0;
+                    bool redzone = !g && (float)i / ticks * full >= red;
+                    float r0 = R * (major ? 0.74f : 0.82f), r1 = R * 0.9f;
+                    line(out, {cx + std::cos(a) * r0, cy + std::sin(a) * r0, cx + std::cos(a) * r1, cy + std::sin(a) * r1},
+                         (major ? 1.4f : 0.9f) * f, redzone ? rgb(210, 40, 30, 230) : grey(190, 200), 1.0f * f);
+                }
+                float k = g ? std::clamp(tel.speed / 180.0f, 0.0f, 1.0f) : std::clamp(tel.rpm / full, 0.0f, 1.0f);
+                float a = 2.356194f + 4.712389f * k;
+                line(out, {cx - std::cos(a) * R * 0.14f, cy - std::sin(a) * R * 0.14f, cx + std::cos(a) * R * 0.84f, cy + std::sin(a) * R * 0.84f},
+                     1.8f * f, rgb(255, 96, 28), 1.2f * f);
+                UiItem cap;
+                cap.kind = UiItem::DISC;
+                cap.x0 = cx; cap.y0 = cy; cap.r = R * 0.11f; cap.c0 = grey(40); cap.c1 = grey(14);
+                out.push_back(cap);
+            }
+        }
+
+
+        // ---- near (left) side: door below the belt line, the pillar, the mirror
+        // door panel below the belt line, its inner edge slanting down to where it meets the dash
+        {
+            float ue = LP_OB + 0.01f, vb0 = belt_l(LP_OB);
+            auto door_top = [&](float u) { return belt_l(std::min(u, LP_OB)); };
+            auto door_bot = [&](float u) { return u <= 0.07f ? 1.0f : lerp(1.0f, vb0, (u - 0.07f) / (ue - 0.07f)); };
+            band(0, ue, door_top, door_bot, grey(24), grey(9), 32);
+            band(0, LP_OB, belt_l, [&](float u) { return belt_l(u) + 0.045f; }, grey(28), grey(19), 16);
+            // window sill highlight and the door's edge against the dash
+            line(out, curve(0, LP_OB, [&](float u) { return belt_l(u) + 0.004f; }, 16), 1.4f * f, grey(62, 130), 1.6f * f);
+            line(out, {px(ue), py(vb0), px(0.07f), py(1.0f)}, 1.2f * f, grey(40, 120), 1.6f * f);
+        }
+        // the A-pillar itself, with the trim's rounded inner edge catching the light
+        quad(out, px(LP_OT), py(roof_l(LP_OT) - 0.01f), px(LP_IT), py(lp_top - 0.012f), px(LP_IB), py(lp_bot), px(LP_OB), py(lp_bot + 0.01f),
+             grey(26), grey(17), 1.2f * f);
+        line(out, {px(LP_IT) - 2.0f * f, py(lp_top), px(LP_IB) - 2.0f * f, py(lp_bot)}, 2.0f * f, grey(58, 120), 2.2f * f);
+        line(out, {px(LP_IT) + 1.0f * f, py(lp_top), px(LP_IB) + 1.0f * f, py(lp_bot)}, 0.005f * H, grey(5), 1.4f * f);
+        // door mirror outside the side window, at the base of the pillar
+        {
+            float mcx = 0.072f, mcy = 0.676f, mw = 0.064f, mh = 0.054f;
+            auto ring = [&](float sx, float sy, float inset, float n, std::vector<float>& p) {
+                for (int i = 0; i < 48; i++) {
+                    float a = (float)i / 48 * 6.2831853f;
+                    float c = std::cos(a), s = std::sin(a);
+                    float rx = std::pow(std::abs(c), 2.0f / n) * (c < 0 ? -1 : 1), ry = std::pow(std::abs(s), 2.0f / n) * (s < 0 ? -1 : 1);
+                    p.push_back(px(mcx + rx * (mw * sx - inset * H / W)));
+                    p.push_back(py(mcy + ry * (mh * sy - inset)));
+                }
+            };
+            // mounting arm to the pillar base
+            quad(out, px(mcx + mw * 0.7f), py(mcy - mh * 0.15f), px(LP_OB + 0.005f), py(lp_bot - 0.01f), px(LP_OB + 0.008f), py(lp_bot + 0.02f),
+                 px(mcx + mw * 0.7f), py(mcy + mh * 0.35f), grey(20), grey(12), f);
+            std::vector<float> housing, glass;
+            ring(1, 1, 0, 3.2f, housing);
+            ring(1, 1, 0.011f, 3.2f, glass);
+            // fill: fan of thin quads from the centre (degenerate at the centre point)
+            auto fill = [&](const std::vector<float>& p, uint32_t ctop, uint32_t cbot) {
+                float cx = px(mcx), cy = py(mcy);
+                size_t n = p.size() / 2;
+                for (size_t i = 0; i < n; i++) {
+                    size_t j = (i + 1) % n;
+                    float y0 = p[2 * i + 1], y1 = p[2 * j + 1];
+                    float t = std::clamp(((y0 + y1) * 0.5f - (cy - mh * H)) / (2 * mh * H), 0.0f, 1.0f);
+                    auto mix = [&](uint32_t a, uint32_t b) {
+                        uint32_t r = 0;
+                        for (int s = 0; s < 32; s += 8)
+                            r |= (uint32_t)std::lround(lerp((float)((a >> s) & 255), (float)((b >> s) & 255), t)) << s;
+                        return r;
+                    };
+                    uint32_t c = mix(ctop, cbot);
+                    quad(out, cx, cy, cx, cy, p[2 * i], p[2 * i + 1], p[2 * j], p[2 * j + 1], c, c, 0);
+                }
+            };
+            fill(housing, grey(24), grey(10));
+            line(out, housing, 1.0f * f, grey(24), 1.2f * f, true);
+            // the glass: a dim reflection of the sky over the road behind
+            fill(glass, rgb(74, 84, 98), rgb(40, 41, 44));
+            line(out, glass, 1.2f * f, grey(6), 1.2f * f, true);
+        }
+
+        // ---- steering wheel: centre below the picture, only the top of the rim shows
+        float cx = px(0.5f), cy = py(1.10f), R = 0.33f * H, rim = 0.046f * H;
+        static float shown = 0;   // eased, so a digital pad's steering does not snap the wheel round
+        shown += (steer - shown) * 0.2f;
+        float ang = shown * 1.5708f;   // up to 90 degrees each way
+        // spokes (3 and 9 o'clock, a wide one at 6) and the hub
+        for (float base : {3.14159265f, 0.0f}) {
+            float a = base + ang;
+            float ex = cx + std::cos(a) * R * 0.96f, ey = cy + std::sin(a) * R * 0.96f;
+            float nx = -std::sin(a), ny = std::cos(a);
+            float w0 = 0.07f * H, w1 = 0.035f * H;
+            quad(out, cx + nx * w0, cy + ny * w0, ex + nx * w1, ey + ny * w1, ex - nx * w1, ey - ny * w1, cx - nx * w0, cy - ny * w0,
+                 grey(22), grey(14), f);
+        }
+        UiItem hub;
+        hub.kind = UiItem::DISC;
+        hub.x0 = cx; hub.y0 = cy; hub.r = 0.11f * H; hub.c0 = grey(26); hub.c1 = grey(10);
+        out.push_back(hub);
+        std::vector<float> rp;
+        for (int i = 0; i < 128; i++) {
+            float a = (float)i / 128 * 6.2831853f;
+            rp.push_back(cx + std::cos(a) * R);
+            rp.push_back(cy + std::sin(a) * R);
+        }
+        line(out, rp, rim, grey(12), f, true);
+        // shading across the rim: lit along its top, darker inside
+        std::vector<float> top, inner;
+        for (int i = 0; i <= 64; i++) {
+            float a = 3.5f + (float)i / 64 * 2.42f;
+            top.push_back(cx + std::cos(a) * (R - rim * 0.16f));
+            top.push_back(cy + std::sin(a) * (R - rim * 0.16f));
+            inner.push_back(cx + std::cos(a) * (R + rim * 0.3f));
+            inner.push_back(cy + std::sin(a) * (R + rim * 0.3f));
+        }
+        line(out, inner, rim * 0.25f, grey(6, 160), rim * 0.15f);
+        line(out, top, rim * 0.2f, grey(46, 150), rim * 0.18f);
+        // stitched centre marker at 12 o'clock, turning with the wheel
+        {
+            float a = -1.5707963f + ang, da = 0.022f;
+            std::vector<float> m;
+            for (int i = 0; i <= 6; i++) {
+                float b = a - da + 2 * da * i / 6;
+                m.push_back(cx + std::cos(b) * R);
+                m.push_back(cy + std::sin(b) * R);
+            }
+            line(out, m, rim * 0.55f, grey(78, 200), f * 1.2f);
+        }
     }
 
     void capture(const std::string& path) {

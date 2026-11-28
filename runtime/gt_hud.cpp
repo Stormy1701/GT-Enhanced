@@ -350,7 +350,12 @@ extern "C" void hook_hud_title(CPU* c, RecompFunc orig) { element(c, orig, R_TIT
 extern "C" void hook_hud_count(CPU* c, RecompFunc orig) { element(c, orig, R_COUNT); }
 extern "C" void hook_hud_lap_popup(CPU* c, RecompFunc orig) { element(c, orig, R_LAPPOP); }
 extern "C" void hook_hud_split(CPU* c, RecompFunc orig) { element(c, orig, R_SPLIT); }
-extern "C" void hook_pause_menu(CPU* c, RecompFunc orig) { element(c, orig, R_PAUSE); }
+void pause_draw_names(bool on);   // gt_restart.cpp
+extern "C" void hook_pause_menu(CPU* c, RecompFunc orig) {
+    pause_draw_names(true);
+    element(c, orig, R_PAUSE);
+    pause_draw_names(false);
+}
 
 extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
     c->r[5] += (uint32_t)edge_shift((int)c->r[5]);

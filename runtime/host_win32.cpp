@@ -11,6 +11,8 @@
 #include "render.h"
 #include "rt.h"
 #include "ui.h"
+#include "gt_controls.h"
+#include "wheel.h"
 
 void headless_frame();
 void headless_pad_read(int port, uint8_t* out, int maxlen, int* len);
@@ -26,6 +28,7 @@ void input_suppress_until_release();
 void input_set_rumble(float strong, float weak, const TriggerFx& l2, const TriggerFx& r2, uint32_t rgb);
 void input_shutdown();
 int config_int(const char* key, int def);
+bool config_set(const std::string& path, const std::string& section, const std::string& key, const std::string& value);
 extern bool g_capture_next;
 extern std::string g_capture_path;
 int g_screenshot_frame = 0;
@@ -41,31 +44,45 @@ uint64_t frames;
 bool fast_forward;
 int shot_no;
 
+// Borderless fullscreen: a popup window covering the monitor the window is on
+// (the desktop compositor presents it like exclusive fullscreen, without a
+// mode switch). The choice is remembered in gtrecomp.ini.
+void set_fullscreen(HWND h, bool on, bool remember) {
+    if (on == fullscreen) return;
+    fullscreen = on;
+    if (on) {
+        GetWindowRect(h, &windowed_rect);
+        MONITORINFO mi{sizeof mi};
+        GetMonitorInfo(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+        SetWindowLongPtr(h, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
+    } else {
+        SetWindowLongPtr(h, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        SetWindowPos(h, nullptr, windowed_rect.left, windowed_rect.top, windowed_rect.right - windowed_rect.left,
+                     windowed_rect.bottom - windowed_rect.top, SWP_FRAMECHANGED | SWP_NOZORDER);
+    }
+    if (remember) config_set("gtrecomp.ini", "video", "fullscreen", on ? "1" : "0");
+}
+
 LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_SETCURSOR:
+        // no mouse pointer over the picture in fullscreen
+        if (fullscreen && LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+        break;
     case WM_CLOSE: quit = true; return 0;
+    case WM_DEVICECHANGE:   // a pad or wheel was plugged in or removed
+        hidpad_devices_changed();
+        wheel_devices_changed();
+        break;
     case WM_SIZE: if (wp != SIZE_MINIMIZED) d3d11_resize(LOWORD(lp), HIWORD(lp)); return 0;
     case WM_ACTIVATE: input_set_focus(LOWORD(wp) != WA_INACTIVE); return 0;
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN) { PostMessage(h, WM_KEYDOWN, VK_F11, 0); return 0; }
         break;
     case WM_KEYDOWN:
-        if (wp == VK_F11) {
-            fullscreen = !fullscreen;
-            if (fullscreen) {
-                GetWindowRect(h, &windowed_rect);
-                MONITORINFO mi{sizeof mi};
-                GetMonitorInfo(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
-                SetWindowLongPtr(h, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-                SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                             mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
-            } else {
-                SetWindowLongPtr(h, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
-                SetWindowPos(h, nullptr, windowed_rect.left, windowed_rect.top, windowed_rect.right - windowed_rect.left,
-                             windowed_rect.bottom - windowed_rect.top, SWP_FRAMECHANGED | SWP_NOZORDER);
-            }
-            return 0;
-        }
+        if (wp == VK_F11) { set_fullscreen(h, !fullscreen, true); return 0; }
         if (wp == VK_F12) {
             CreateDirectoryA("screenshots", nullptr);
             char name[64];
@@ -121,7 +138,8 @@ void host_init(int) {
     RECT cr;
     GetClientRect(hwnd, &cr);
     g_renderer = make_d3d11_renderer(hwnd, cr.right - cr.left, cr.bottom - cr.top);
-    if (config_int("video.fullscreen", 0)) PostMessage(hwnd, WM_KEYDOWN, VK_F11, 0);
+    if (config_int("video.fullscreen", 0)) set_fullscreen(hwnd, true, false);
+    wheel_init(hwnd);
 }
 
 bool host_quit_requested() { return quit; }
@@ -134,13 +152,50 @@ extern float g_motor_strong, g_motor_weak;   // input.cpp
 namespace {
 // Rumble from the DualShock motors as the game drives them (sio_pad.cpp ->
 // input_pad_motors); the DualSense light bar stays blue.
+//
+// DualSense adaptive triggers while a race is driven (gt_controls.cpp):
+//   L2 brake: a firm wall from early in the travel that hardens with speed,
+//     like a servo-assisted brake pedal under load.
+//   R2 throttle: light spring resistance; it buzzes against the rev limiter
+//     and goes slack in reverse.
+// Racing wheels get force feedback from the same telemetry (wheel.cpp).
 void controller_feedback() {
-    input_set_rumble(g_motor_strong, g_motor_weak, TriggerFx{}, TriggerFx{}, 0xC00000u);
+    CarTelemetry t = gt_car_telemetry();
+    TriggerFx l2, r2;
+    float speed = std::clamp(t.speed / 160.0f, 0.0f, 1.0f);
+    if (t.driving && !ingame_menu_open()) {
+        l2.mode = TriggerFx::FEEDBACK;
+        l2.start = 2;
+        l2.strength = std::clamp(3 + (int)std::lround(speed * 5.0f), 1, 8);
+        if (t.gear == 0) {
+            r2.mode = TriggerFx::FEEDBACK;
+            r2.start = 2;
+            r2.strength = 1;
+        } else if (t.redline > 0 && t.rpm >= t.redline && t.gas > 0.5f) {
+            r2.mode = TriggerFx::VIBRATION;
+            r2.start = 3;
+            r2.strength = 4;
+            r2.frequency = 30;
+        } else {
+            r2.mode = TriggerFx::FEEDBACK;
+            r2.start = 1;
+            r2.strength = 2;
+        }
+    }
+    input_set_rumble(g_motor_strong, g_motor_weak, l2, r2, 0xC00000u);
+    WheelFfb f;
+    f.driving = t.driving && !ingame_menu_open();
+    f.speed = speed;
+    f.load = std::clamp(0.4f + 0.6f * std::max(t.brake, t.gas), 0.0f, 1.0f);
+    f.rumble = g_motor_strong * g_cfg.vibration / 100.0f;
+    f.buzz = g_motor_weak * g_cfg.vibration / 100.0f;
+    wheel_ffb(f);
 }
 
 void run_menu() {
     TriggerFx off;
     input_set_rumble(0, 0, off, off, 0x0060FF);
+    wheel_ffb(WheelFfb{});
     while (ingame_menu_open() && !quit) {
         MSG msg;
         while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -211,6 +266,22 @@ void host_frame(bool) {
             g_capture_path = name;
             g_capture_next = true;
         }
+    // Debug: GT_HOSTLOG=1 logs host work per vblank (emulation + rendering
+    // since the last pacing wait): spikes over 12 ms, and a summary each 300.
+    static const bool hostlog = getenv("GT_HOSTLOG") != nullptr;
+    static LARGE_INTEGER work_start;
+    if (hostlog && work_start.QuadPart) {
+        LARGE_INTEGER t0;
+        QueryPerformanceCounter(&t0);
+        double ms = (double)(t0.QuadPart - work_start.QuadPart) * 1000.0 / (double)qpf.QuadPart;
+        static double sum, mx;
+        sum += ms; mx = std::max(mx, ms);
+        if (ms > 12.0) rt_log(0, "hostlog spike frame=%llu %.2f ms", (unsigned long long)frames, ms);
+        if (frames % 300 == 0) {
+            rt_log(0, "hostlog frame=%llu avg %.2f ms max %.2f ms", (unsigned long long)frames, sum / 300.0, mx);
+            sum = mx = 0;
+        }
+    }
     // Pace to the PS1's NTSC field rate (~59.83 Hz) unless fast-forwarding.
     if (!fast_forward && !g_cfg.unthrottled) {
         double period = (double)CYCLES_PER_FRAME / (double)CPU_HZ;
@@ -226,6 +297,7 @@ void host_frame(bool) {
             ahead = next_frame.QuadPart - now_t.QuadPart;
         }
     }
+    QueryPerformanceCounter(&work_start);
     static LARGE_INTEGER last_title;
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);

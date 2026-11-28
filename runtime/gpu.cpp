@@ -1,6 +1,9 @@
 // GPU front-end: GP0/GP1 command processing, GPUSTAT, display timing state.
 #include "gt_hud.h"
 #include "rt.h"
+#include "gt_sky.h"
+#include <set>
+#include <string>
 #include "render.h"
 #include "pgxp.h"
 
@@ -218,6 +221,61 @@ bool complete_depth(RVtx* v, int n) {
     return true;
 }
 
+// Debug: GT_HILLLOG=1 writes every distinct textured tile of the race sky's
+// ring of distant hills (gt_sky.cpp) once: hill_<course>_<key>.ppm/.pgm
+// (decoded colours / alpha) and a line in hills_<course>.txt.
+void hill_capture(const RState& s, const RVtx* v, int n) {
+    static const bool on = getenv("GT_HILLLOG") != nullptr;
+    if (!on || !g_dma_ot_entry) return;
+    GtSkyView sv;
+    if (!gt_sky_view(g_dma_ot_entry, &sv)) return;
+    static std::set<std::string> seen;
+    uint8_t u0 = 255, v0 = 255, u1 = 0, v1 = 0;
+    for (int i = 0; i < n; i++) {
+        u0 = std::min(u0, v[i].u); u1 = std::max(u1, v[i].u);
+        v0 = std::min(v0, v[i].v); v1 = std::max(v1, v[i].v);
+    }
+    char key[96];
+    snprintf(key, sizeof key, "%s_p%d_%d_c%d_%d_d%d_%d_%d_%d_%d", sv.name + 4, s.tpx, s.tpy, s.clut_x, s.clut_y, s.tex_depth, u0, v0, u1, v1);
+    if (!seen.insert(key).second) return;
+    const uint16_t* vr = g_renderer->vram();
+    int w = u1 - u0 + 1, h = v1 - v0 + 1;
+    std::string rgb, a;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int tu = u0 + x, tv = v0 + y;
+            uint16_t c;
+            if (s.tex_depth == 0) {
+                uint16_t wv = vr[(s.tpy + tv) * 1024 + s.tpx + tu / 4];
+                c = vr[s.clut_y * 1024 + s.clut_x + ((wv >> ((tu & 3) * 4)) & 15)];
+            } else if (s.tex_depth == 1) {
+                uint16_t wv = vr[(s.tpy + tv) * 1024 + s.tpx + tu / 2];
+                c = vr[s.clut_y * 1024 + s.clut_x + ((wv >> ((tu & 1) * 8)) & 255)];
+            } else {
+                c = vr[(s.tpy + tv) * 1024 + s.tpx + tu];
+            }
+            rgb += (char)((c & 31) * 255 / 31);
+            rgb += (char)(((c >> 5) & 31) * 255 / 31);
+            rgb += (char)(((c >> 10) & 31) * 255 / 31);
+            a += (char)(c ? (c & 0x8000 ? 128 : 255) : 0);
+        }
+    std::string course = sv.name + 4;
+    if (FILE* f = fopen(("hill_" + std::string(key) + ".ppm").c_str(), "wb")) {
+        fprintf(f, "P6\n%d %d\n255\n", w, h);
+        fwrite(rgb.data(), 1, rgb.size(), f);
+        fclose(f);
+    }
+    if (FILE* f = fopen(("hill_" + std::string(key) + ".pgm").c_str(), "wb")) {
+        fprintf(f, "P5\n%d %d\n255\n", w, h);
+        fwrite(a.data(), 1, a.size(), f);
+        fclose(f);
+    }
+    if (FILE* f = fopen(("hills_" + course + ".txt").c_str(), "a")) {
+        fprintf(f, "%s semi=%d mode=%d raw=%d col=%02x%02x%02x\n", key, s.semi, s.semi_mode, s.raw, v[0].r, v[0].g, v[0].b);
+        fclose(f);
+    }
+}
+
 void draw_polygon() {
     uint32_t op = fifo[0] >> 24;
     bool quad = op & 8, shaded = op & 0x10, tex = op & 4;
@@ -272,6 +330,7 @@ void draw_polygon() {
             s.uv_v0 = std::min(s.uv_v0, v[i].v); s.uv_v1 = std::max(s.uv_v1, v[i].v);
         }
     }
+    if (tex) hill_capture(s, v, verts);
     if (tex && (op & 1)) for (auto& x : v) x.r = x.g = x.b = 0x80;
     auto too_big = [](const RVtx& a, const RVtx& b) {
         return std::abs(a.x - b.x) >= 1024 || std::abs(a.y - b.y) >= 512;

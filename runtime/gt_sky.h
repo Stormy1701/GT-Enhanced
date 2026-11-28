@@ -12,3 +12,6 @@ struct GtSkyView {
 // entries a recent race sky was linked into.
 bool gt_sky_view(uint32_t ot_entry, GtSkyView* out);
 void gt_sky_exec();
+// "sky_<course>" (the HD sky stem; hills are hill_<course>_*) for the course
+// GTMAIN is loading or racing, or null outside GTMAIN.
+const char* gt_sky_course_stem();

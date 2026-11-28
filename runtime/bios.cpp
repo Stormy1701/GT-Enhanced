@@ -345,6 +345,14 @@ static void a0(CPU* c, uint32_t fn) {
     case 0x18: { std::string x = read_cstr(a0, a2), y = read_cstr(a1, a2); int r = strncmp(x.c_str(), y.c_str(), a2); v0 = (uint32_t)(r < 0 ? -1 : r > 0 ? 1 : 0); break; }
     case 0x19: { uint32_t d = a0, s = a1; uint8_t ch; do { ch = rd8(s++); wr8(d++, ch); } while (ch); v0 = a0; break; }
     case 0x1B: { uint32_t n = 0; while (rd8(a0 + n)) n++; v0 = n; break; }
+    case 0x1A: { uint32_t i = 0; for (; i < a2 && rd8(a1 + i); i++) wr8(a0 + i, rd8(a1 + i)); for (; i < a2; i++) wr8(a0 + i, 0); v0 = a0; break; }   // strncpy
+    case 0x1E: { v0 = 0; for (uint32_t p = a0;; p++) { uint8_t ch = rd8(p); if (ch == (a1 & 0xFF)) { v0 = p; break; } if (!ch) break; } break; }   // strchr
+    case 0x24: {   // strstr
+        std::string h = read_cstr(a0), n = read_cstr(a1);
+        size_t at = h.find(n);
+        v0 = at == std::string::npos ? 0 : a0 + (uint32_t)at;
+        break;
+    }
     case 0x25: v0 = (uint32_t)toupper((int)(a0 & 0xFF)); break;
     case 0x26: v0 = (uint32_t)tolower((int)(a0 & 0xFF)); break;
     case 0x28: for (uint32_t i = 0; i < a1; i++) wr8(a0 + i, 0); v0 = a0; break;          // bzero
