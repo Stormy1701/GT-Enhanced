@@ -30,10 +30,13 @@ struct FeOp {
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME };
+                FE_GT_HOME, FE_HOLD };
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();
+// The emblem key (ui_logo_<key>) for a maker name as the screens spell it
+// ("NISSAN", "HONDA / ACURA", "ASTON MARTIN" ...), nullptr if none.
+const char* fe_maker_logo(const char* name);
 // The frame's layers, for an output of out_w x out_h. False: draw the game as usual.
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h);
 // A front-end string the game printed (GTOS string printer, gt_hud.cpp): font, native x, y.
@@ -87,6 +90,8 @@ struct FeCanvas {
     void arrows(float cx, float cy, float half_w, float size, bool on);
     // a label / value row in a stats panel
     void stat(float x0, float x1, float y, const std::string& label, const std::string& value, float cap);
+    // a car maker's emblem (hd/ui_logo_<key>.png, square, tools/hd_logos.py) centred on (cx, cy)
+    void logo(const char* key, float cx, float cy, float size, uint32_t tint = 0xFFFFFFFF);
 };
 
 namespace fe {

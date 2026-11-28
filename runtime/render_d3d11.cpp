@@ -1979,7 +1979,10 @@ public:
         float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &bb_rtv, nullptr);
         ctx->ClearRenderTargetView(bb_rtv, clear);
-        if (d.enabled && d.w && d.h && (!d.depth24 || fe_screen() == FE_TITLE) && fe_compose(d)) {
+        // (the hold screen between the title and GT mode also covers a frozen
+        // 24-bit frame and the blanked display between the two programs)
+        if (((d.enabled && d.w && d.h && (!d.depth24 || fe_screen() == FE_TITLE)) || fe_screen() == FE_HOLD) &&
+            fe_compose(d)) {
             // a redrawn front-end screen (front_end.h)
         } else if (d.enabled && d.w && d.h) {
             // Fit the display into the window at the configured aspect.

@@ -17,6 +17,7 @@
 // same table and turns (maker, car) into its own car id (kCars below, found by racing each).
 #include "rt.h"
 #include "front_end.h"
+#include "render.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +32,7 @@ bool custom_race_active();
 const char* custom_race_title();
 std::string custom_race_subtitle();
 uint64_t gt_track_last_vblank();
+extern DisplayInfo g_last_display;
 std::string arcade_course_file(int index);   // arcade_courses.cpp
 
 // The renderer saw one of the title screen's item uploads (336 x 40).
@@ -153,7 +155,7 @@ bool loading_now() {
     return custom_race_active() && gt_track_last_vblank() == ~0ull && now - g_exec_vblank < 60 * 60;
 }
 
-int detect() {
+int detect_base() {
 #ifdef GT_HEADLESS_ONLY
     static const bool on = false;
 #else
@@ -187,6 +189,58 @@ int detect() {
     case SCR_COURSE: return FE_COURSE;
     }
     return FE_NONE;
+}
+
+// Between the title and GT mode the game leaves its own screen up while the
+// next part loads: the title movie's last frame (with the old items) after
+// Simulation Mode is chosen, the old town map after EXIT. A loading screen
+// holds over it until the next redrawn screen shows (or the game shows one
+// of its own: a memory card message in GTOS, anything GTMENU draws first).
+int g_hold = 0;                      // 1 into GT mode, 2 out to the title
+uint64_t g_hold_from = 0;
+int g_last_base = FE_NONE, g_last_cursor = -1;
+
+int detect() {
+    int s = detect_base();
+    uint64_t now = vblank();
+    {
+        static const bool hlog = getenv("GT_HOLDLOG") != nullptr;
+        static int last = -1;
+        if (hlog && s != last) rt_log(0, "fe base %d -> %d at %llu mod '%s'", last, s, (unsigned long long)now, module());
+        last = s;
+    }
+    if (s != FE_NONE) {
+        g_hold = 0;
+        g_last_base = s;
+        g_last_cursor = s == FE_TITLE ? (mem_r8(0x8004DACC) & 3) : s == FE_GT_HOME ? (int)mem_r32(GT_LOC_CUR) : -1;
+        return s;
+    }
+    if (!g_hold && g_last_base != FE_NONE) {
+        if (g_last_base == FE_TITLE && g_last_cursor == 2) g_hold = 1;
+        else if (g_last_base == FE_GT_HOME && g_last_cursor == 1) g_hold = 2;
+        if (g_hold) g_hold_from = now;
+    }
+    g_last_base = FE_NONE;
+    if (!g_hold) return FE_NONE;
+    const char* m = module();
+    static std::string mod;
+    static uint64_t mod_since = 0;   // the program running now started (detect's own count)
+    if (mod != m) { mod = m; mod_since = now; }
+    uint64_t in_mod = now - mod_since;
+    bool keep = now - g_hold_from < 60 * 20;
+    if (g_hold == 1) {
+        if (!strcmp(m, "gtos")) keep = keep && (g_last_display.depth24 || now - g_hold_from < 30);
+        else if (!strcmp(m, "gtmenu")) keep = keep && in_mod < 400;
+        else keep = false;
+    } else {
+        if (!strcmp(m, "gtos")) keep = keep && in_mod < 300;
+        else keep = keep && !strcmp(m, "gtmenu");
+    }
+    static const bool hlog = getenv("GT_HOLDLOG") != nullptr;
+    if (hlog) rt_log(0, "hold %d mod '%s' d24 %d en %d since %llu exec %llu keep %d", g_hold, m, g_last_display.depth24,
+                     g_last_display.enabled, (unsigned long long)(now - g_hold_from), (unsigned long long)in_mod, keep);
+    if (!keep) { g_hold = 0; return FE_NONE; }
+    return FE_HOLD;
 }
 
 // All ten Arcade makers (the bonus ones too) with everything unlocked
@@ -265,6 +319,18 @@ void fe_frame_done() {
         for (const Str& s : g_str_pending) rt_log(0, "fe text f%d (%d,%d) '%s'", s.font, s.x, s.y, s.s.c_str());
     if (!g_str_pending.empty() || fe_screen() == FE_NONE) g_str_shown.swap(g_str_pending);
     g_str_pending.clear();
+}
+
+const char* fe_maker_logo(const char* name) {
+    if (!name) return nullptr;
+    static const struct { const char* name; const char* key; } kLogos[] = {
+        {"NISSAN", "nissan"}, {"HONDA", "honda"}, {"ACURA", "acura"}, {"MAZDA", "mazda"}, {"MITSUBISHI", "mitsubishi"},
+        {"ASTON", "aston"}, {"CHEVROLET", "chevrolet"}, {"TOYOTA", "toyota"}, {"SUBARU", "subaru"}, {"DODGE", "dodge"},
+        {"TVR", "tvr"},
+    };
+    for (const auto& l : kLogos)
+        if (strncmp(name, l.name, strlen(l.name)) == 0) return l.key;
+    return nullptr;
 }
 
 #ifdef GT_HEADLESS_ONLY
@@ -492,6 +558,12 @@ void FeCanvas::arrows(float cx, float cy, float half_w, float size, bool on) {
     quad(rx + size, cy, rx, cy + size, rx, cy - size, rx + size, cy, c, c, 1.2f * u);
 }
 
+void FeCanvas::logo(const char* key, float cx, float cy, float size, uint32_t tint) {
+    if (!key) return;
+    float h = size * 0.5f;
+    image(std::string("logo_") + key, cx - h, cy - h, cx + h, cy + h, tint);
+}
+
 void FeCanvas::stat(float x0, float x1, float y, const std::string& label, const std::string& value, float cap) {
     text(label, x0, y, cap * 0.78f, DIM, DIM, -1, 1);
     text(value, x1, y, cap, WHITE, SOFT, 1, 1);
@@ -679,7 +751,11 @@ void maker_screen(FeCanvas& c) {
         float shift = sel ? 26 * u : 0;
         c.card(x0 + shift, y, x1 + shift, y + rh, sel, false, sel ? ACCENT : rgba(255, 255, 255, 60));
         uint32_t tc = sel ? rgba(16, 18, 24) : WHITE;
-        c.text(kMakers[i].name, x0 + shift + 60 * u, y + rh * 0.5f, rh * 0.42f, tc, tc, -1, 0);
+        // the emblem on a dark disc (it is made for dark panels), then the name
+        float lx = x0 + shift + 80 * u + rh * 0.11f, ly = y + rh * 0.5f;
+        c.disc(lx, ly, rh * 0.46f, rgba(16, 18, 24, 235), rgba(8, 9, 12, 235));
+        c.logo(fe_maker_logo(kMakers[i].name), lx, ly, rh * 0.78f);
+        c.text(kMakers[i].name, lx + rh * 0.62f, ly, rh * 0.42f, tc, tc, -1, 0);
         y += rh + gap;
     }
     // the maker's line-up
@@ -689,8 +765,9 @@ void maker_screen(FeCanvas& c) {
         float ph = 150 * u + cars * 104 * u;
         c.slant(px0, py0, px1, py0 + ph, 0, PANEL, PANEL_D, 1.5f * u);
         c.rect(px0, py0, px1, py0 + 6 * u, ACCENT, ACCENT_D);
-        c.text(kMakers[cur].name, px0 + 40 * u, py0 + 62 * u, 40 * u, WHITE, SOFT, -1, 0);
-        c.text(kMakers[cur].country, px1 - 40 * u, py0 + 64 * u, 22 * u, DIM, DIM, 1, 1);
+        c.logo(fe_maker_logo(kMakers[cur].name), px0 + 92 * u, py0 + 72 * u, 104 * u);
+        c.text(kMakers[cur].name, px0 + 166 * u, py0 + 56 * u, 40 * u, WHITE, SOFT, -1, 0);
+        c.text(kMakers[cur].country, px0 + 168 * u, py0 + 98 * u, 20 * u, DIM, DIM, -1, 1);
         float ry = py0 + 140 * u;
         for (int k = 0; k < cars; k++) {
             ArcRec r = arc_rec(cur, k);
@@ -724,8 +801,9 @@ void car_screen(FeCanvas& c) {
     c.game(20, 104, 20 + sw, 104 + sh, cx - dw * 0.5f, dy0, cx + dw * 0.5f, dy0 + dh);
     // name over the car
     c.layer();
-    c.text(badge(maker, car), c.X0 + 96 * u, 226 * u, 24 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-    c.text(ac.name, c.X0 + 92 * u, 286 * u, 64 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 4 * u);
+    c.logo(fe_maker_logo(badge(maker, car)), c.X0 + 160 * u, 262 * u, 128 * u);
+    c.text(badge(maker, car), c.X0 + 246 * u, 226 * u, 24 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    c.text(ac.name, c.X0 + 242 * u, 286 * u, 64 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 4 * u);
     char b[64];
     int col = mem_r8(CAR_COLOUR), cols = std::max(1, (int)mem_r8(CAR_COLOURS));
     if (step == 1) {
@@ -1009,6 +1087,11 @@ void game_loading(FeCanvas& c) {
     }
     fe_loading_screen(c, "GRAN TURISMO", "Get ready", "");
 }
+// Between the title and GT mode (detect: g_hold).
+void hold_screen(FeCanvas& c) {
+    if (g_hold == 1) fe_loading_screen(c, "GRAN TURISMO", "Simulation Mode", "Opening the garage doors");
+    else fe_loading_screen(c, "SIMULATION MODE", "Main Menu", "");
+}
 }  // namespace
 
 // ---- title screen --------------------------------------------------------------------
@@ -1184,6 +1267,62 @@ void place_icon(FeCanvas& c, PlaceKind k, float x, float y, float r, int a) {
     }
 }
 
+// A place's badge: a dealer shows its maker's emblem on a dark disc in the
+// dealer colour, the rest their icon.
+void place_badge(FeCanvas& c, const Place& p, float x, float y, float r) {
+    const char* key = p.kind == P_DEALER ? fe_maker_logo(p.name) : nullptr;
+    if (!key) { place_icon(c, p.kind, x, y, r, 255); return; }
+    c.disc(x, y + r * 0.12f, r * 1.12f, rgba(0, 0, 0, 120), rgba(0, 0, 0, 0));
+    c.disc(x, y, r, place_colour(P_DEALER), rgba(214, 120, 0));
+    c.disc(x, y, r * 0.86f, rgba(22, 24, 32), rgba(10, 11, 15));
+    c.logo(key, x, y, r * 1.42f);
+}
+
+// GT mode's current car: GTMENU keeps the garage at 0x8009BA9C (96-byte
+// entries, u16 & 0xFFF = car id), the car in use s16 0x8009B908 (-1 none),
+// the number of cars u16 0x8009B90A. Car data is GTMENU resource 13
+// (0x80012A04: *(0x800805F8) + its offset at +16 + 12 * 13): 424-byte records
+// from +24 {+0 code (first letter the maker), +90 u16 kg, +392 / +396 name /
+// grade as {group << 16 | index} into the strings at *(res + 16)}; a group
+// is 2 bytes then {len, chars, 0} strings (0x80031FD4 walks them).
+struct GtCar { bool ok = false; std::string name, grade; const char* logo = nullptr; int count = 0; };
+GtCar gt_current_car() {
+    GtCar r;
+    int n = mem_r16(0x8009B90A), cur = (int16_t)mem_r16(0x8009B908);
+    r.count = n >= 0 && n <= 100 ? n : 0;
+    if (cur < 0 || cur >= 100 || r.count == 0) return r;
+    int id = mem_r16(0x8009BA9Cu + 96u * (uint32_t)cur) & 0xFFF;
+    uint32_t base = mem_r32(0x800805F8);
+    if (id >= 178 || !ram_ptr(base)) return r;
+    uint32_t res = base + mem_r32(base + 12 * 13 + 16), rec = res + 24 + 424u * (uint32_t)id, tab = mem_r32(res + 16);
+    if (!ram_ptr(res) || !ram_ptr(rec + 424) || !ram_ptr(tab)) return r;
+    auto str = [&](uint32_t v) {
+        uint32_t p = mem_r32(tab + (v >> 16) * 4 + 4);
+        if (!ram_ptr(p)) return std::string();
+        p += 2;
+        for (uint32_t k = 0; k < (v & 0xFFFF) && k < 4096; k++) p += mem_r8(p) + 2u;
+        std::string o;
+        for (int k = 0, len = mem_r8(p); k < len && k < 48; k++) o += (char)mem_r8(p + 1 + (uint32_t)k);
+        return o;
+    };
+    r.name = str(mem_r32(rec + 392));
+    r.grade = str(mem_r32(rec + 396));
+    switch (mem_r8(rec)) {
+    case 't': r.logo = "toyota"; break;
+    case 'n': r.logo = "nissan"; break;
+    case 'm': r.logo = "mitsubishi"; break;
+    case 'h': r.logo = "honda"; break;
+    case 'a': r.logo = "mazda"; break;
+    case 's': r.logo = "subaru"; break;
+    case 'l': r.logo = "aston"; break;
+    case 'd': r.logo = "dodge"; break;
+    case 'c': r.logo = "chevrolet"; break;
+    case 'v': r.logo = "tvr"; break;
+    }
+    r.ok = !r.name.empty();
+    return r;
+}
+
 std::string credits_text(uint32_t cr) {
     std::string d = std::to_string(cr), o;
     for (size_t i = 0; i < d.size(); i++) {
@@ -1229,7 +1368,7 @@ void gt_home(FeCanvas& c) {
             } else {
                 c.disc(x, y, r + 2.5f * u, rgba(10, 11, 15, 220), rgba(10, 11, 15, 220));
             }
-            place_icon(c, p.kind, x, y, r, 255);
+            place_badge(c, p, x, y, r);
             float ly = y + r + 18 * u, cap = sel ? 19 * u : 15 * u;
             if (sel) {
                 float w = c.text_w(p.name, cap, 1) + 28 * u;
@@ -1259,6 +1398,35 @@ void gt_home(FeCanvas& c) {
     c.text(credits_text(mem_r32(GT_CREDITS)), px0 + 40 * u, my0 + 88 * u, 44 * u, WHITE, SOFT, -1, 0, 0, 3 * u);
     c.text("DAY", px1 - 40 * u, my0 + 40 * u, 18 * u, DIM, DIM, 1, 1);
     c.text(std::to_string(mem_r32(GT_DAYS)), px1 - 40 * u, my0 + 88 * u, 44 * u, WHITE, SOFT, 1, 0, 0, 3 * u);
+    {   // the car in use, under the credits
+        float cy0 = my0 + 150 * u, cy1 = cy0 + 200 * u;
+        GtCar car = gt_current_car();
+        c.slant(px0, cy0, px1, cy1, 0, PANEL, PANEL_D, 1.5f * u);
+        c.rect(px0, cy0, px0 + 8 * u, cy1, ACCENT, ACCENT_D);
+        c.text("YOUR CAR", px0 + 40 * u, cy0 + 40 * u, 18 * u, DIM, DIM, -1, 1);
+        if (car.count > 0) {
+            char b[32];
+            snprintf(b, sizeof b, car.count == 1 ? "%d CAR IN GARAGE" : "%d CARS IN GARAGE", car.count);
+            c.text(b, px1 - 40 * u, cy0 + 40 * u, 18 * u, DIM, DIM, 1, 1);
+        }
+        float tx = px0 + 40 * u;
+        if (car.ok && car.logo) {
+            float lc = px0 + 40 * u + 56 * u, ly = cy0 + 122 * u;
+            c.disc(lc, ly, 58 * u, rgba(22, 24, 32), rgba(10, 11, 15));
+            c.logo(car.logo, lc, ly, 92 * u);
+            tx = lc + 82 * u;
+        }
+        if (car.ok) {
+            float cap = 40 * u, room = px1 - 40 * u - tx;
+            float w = c.text_w(car.name, cap, 0);
+            if (w > room) cap *= room / w;
+            c.text(car.name, tx, cy0 + 108 * u, cap, WHITE, rgba(210, 218, 234), -1, 0, 0, 3 * u);
+            c.text(car.grade, tx + 2 * u, cy0 + 156 * u, 22 * u, SOFT, SOFT, -1, 1);
+        } else {
+            c.text("No car yet", tx, cy0 + 108 * u, 40 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 3 * u);
+            c.text("Buy one at a dealer to enter the races.", tx + 2 * u, cy0 + 156 * u, 22 * u, SOFT, SOFT, -1, 1);
+        }
+    }
     if (cur >= 0 && cur < 16) {
         const Place& p = kPlaces[cur];
         static const char* kKind[] = {"YOUR GARAGE", "GRAN TURISMO", "RACES", "SERVICE", "DEALER", "TEST TRACK", "LICENSE CENTRE"};
@@ -1271,11 +1439,11 @@ void gt_home(FeCanvas& c) {
             "Take the car you drive to the test course and measure it: acceleration, top speed and more.",
             "Pass the tests for the B, A and International C, B and A licences: each opens more of the races.",
         };
-        float py0 = my0 + 160 * u, py1 = my1;
+        float py0 = my0 + 370 * u, py1 = my1;
         uint32_t col = place_colour(p.kind);
         c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
         c.rect(px0, py0, px1, py0 + 6 * u, col == place_colour(P_RACE) ? ACCENT : col, col == place_colour(P_RACE) ? ACCENT_D : col);
-        place_icon(c, p.kind, px1 - 80 * u, py0 + 84 * u, 40 * u, 255);
+        place_badge(c, p, px1 - 80 * u, py0 + 84 * u, 40 * u);
         std::string kick = kKind[p.kind];
         if (p.country) kick += std::string("  /  ") + upper(p.country);
         c.text(kick, px0 + 40 * u, py0 + 50 * u, 20 * u, ACCENT, rgba(255, 150, 80), -1, 1);
@@ -1307,6 +1475,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_LOADING: game_loading(c); break;
     case FE_TITLE: title_screen(c); break;
     case FE_GT_HOME: gt_home(c); break;
+    case FE_HOLD: hold_screen(c); break;
     default: return false;
     }
     return true;

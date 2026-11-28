@@ -1425,7 +1425,10 @@ void car_panel(FeCanvas& c, int id, float x0, float y0, float x1) {
     }
     const CarInfo& ci = g_cars[(size_t)id];
     int m = maker_of(id);
-    c.text(m >= 0 ? kMakerIds[m].name : "", x0 + 40 * u, y0 + 44 * u, 20 * u, ACCENT, ACCENT, -1, 1);
+    if (m >= 0) {
+        c.logo(fe_maker_logo(kMakerIds[m].name), x0 + 62 * u, y0 + 44 * u, 50 * u);
+        c.text(kMakerIds[m].name, x0 + 98 * u, y0 + 44 * u, 20 * u, ACCENT, ACCENT, -1, 1);
+    }
     if (ci.race) c.text("RACE CAR", x1 - 40 * u, y0 + 44 * u, 20 * u, rgba(255, 186, 0), rgba(255, 186, 0), 1, 1);
     c.text(ci.name, x0 + 38 * u, y0 + 90 * u, 36 * u, WHITE, SOFT, -1, 0);
     char b[64];
@@ -1484,9 +1487,10 @@ void list_screen(FeCanvas& c) {
     float x = c.X0 + 96 * u, ty = 214 * u;
     for (int m = 0; m < N_MAKERS; m++) {
         bool s = m == g_list_maker;
-        float w = c.text_w(kMakerIds[m].name, 18 * u, 1) + 36 * u;
+        float lw = 30 * u, w = c.text_w(kMakerIds[m].name, 18 * u, 1) + 26 * u + lw;
         if (s) c.slant(x, ty - 22 * u, x + w, ty + 22 * u, 8 * u, ACCENT, ACCENT_D);
-        c.text(kMakerIds[m].name, x + w * 0.5f + 4 * u, ty, 18 * u, s ? WHITE : DIM, s ? WHITE : DIM, 0, 1);
+        c.logo(fe_maker_logo(kMakerIds[m].name), x + 14 * u + lw * 0.5f, ty, lw, s ? 0xFFFFFFFF : 0xB4FFFFFF);
+        c.text(kMakerIds[m].name, x + lw + w * 0.5f - lw * 0.5f + 4 * u, ty, 18 * u, s ? WHITE : DIM, s ? WHITE : DIM, 0, 1);
         x += w + 8 * u;
     }
     std::vector<int> v = maker_cars(g_list_maker);
