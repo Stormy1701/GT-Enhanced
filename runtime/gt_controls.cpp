@@ -139,11 +139,16 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
         // bits steer, so a wheel sent as the left stick was ignored. Its
         // steering goes into the pad object at the game's own scale (+-64)
         // instead; a pad or d-pad turned further still wins.
+        // The player steering 0x80065488 squares an analogue steer (s*s/4096,
+        // control flag 0x08 clear), so a quarter turn of the rim gave 6% lock
+        // and the centre felt dead. The wheel is sent as the square root, so
+        // the rim's angle comes out as the same fraction of the car's lock.
         if (g_wheel_active) {
             uint8_t flags = mem_r8(pad + 82);
             uint16_t btn = mem_r16(pad + 80);
             int cur = (flags & 0x01) ? (int8_t)mem_r8(pad + 83) : (btn & 0x01) ? -64 : (btn & 0x02) ? 64 : 0;
-            int w = std::clamp((int)std::lround(g_wheel_steer * 64.0f), -64, 64);
+            float ws = std::copysign(std::sqrt(std::min(1.0f, std::fabs(g_wheel_steer))), g_wheel_steer);
+            int w = std::clamp((int)std::lround(ws * 64.0f), -64, 64);
             mem_w8(pad + 83, (uint8_t)(int8_t)(std::abs(w) >= std::abs(cur) ? w : cur));
             mem_w8(pad + 82, (uint8_t)(flags | 0x01));
             mem_w16(pad + 80, btn & ~0x0003u);
