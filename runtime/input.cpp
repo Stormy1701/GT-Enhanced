@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <xinput.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -72,8 +73,11 @@ analog_triggers=1        ; gas and brake each on their own analogue trigger / pe
 ;   pad.a pad.b pad.x pad.y pad.lb pad.rb pad.lt pad.rt pad.back pad.start
 ;   pad.ls pad.rs pad.dpup pad.dpdown pad.dpleft pad.dpright
 ;   pad.lx pad.ly pad.rx pad.ry (full axes) or pad.lx- pad.lx+ (half axes)
-;   key.<name>: A-Z 0-9 UP DOWN LEFT RIGHT SPACE ENTER SHIFT CTRL TAB BACKSPACE
-; Combine alternatives with |
+;   key.<name>: A-Z 0-9 UP DOWN LEFT RIGHT SPACE ENTER SHIFT CTRL ALT TAB BACKSPACE
+;               INSERT DELETE HOME END PGUP PGDN F1-F12 NUM0-NUM9 COMMA PERIOD ...
+;   wheel.b<n> (wheel button n, from 0), wheel.hat_up / _down / _left / _right,
+;   wheel.<axis> or wheel.<axis>+ / - (x y z rx ry rz s0 s1)
+; Combine alternatives with |. The launcher's Controls page sets these for you.
 ;
 ; --- analog sticks (dualshock mode) ---
 steer=pad.lx             ; left stick X
@@ -87,26 +91,26 @@ steer_curve=1.0          ; >1 = finer control near centre
 trigger_deadzone=0.02
 ;
 ; --- buttons ---
-d_cross=pad.a|key.Z
-d_circle=pad.b|key.X
-d_square=pad.x|key.A
-d_triangle=pad.y|key.S
-d_l1=pad.lb|key.Q
-d_r1=pad.rb|key.W
+d_cross=pad.a|key.Z|wheel.b0
+d_circle=pad.b|key.X|wheel.b2
+d_square=pad.x|key.A|wheel.b1
+d_triangle=pad.y|key.S|wheel.b3
+d_l1=pad.lb|key.Q|wheel.b5
+d_r1=pad.rb|key.W|wheel.b4
 d_l2=key.E               ; triggers drive gas / brake above
 d_r2=key.R
-d_l3=pad.ls
-d_r3=pad.rs
-d_select=pad.back|key.BACKSPACE
-d_start=pad.start|key.ENTER
-d_up=pad.dpup|key.UP
-d_down=pad.dpdown|key.DOWN
-d_left=pad.dpleft|key.LEFT
-d_right=pad.dpright|key.RIGHT
+d_l3=pad.ls|wheel.b11
+d_r3=pad.rs|wheel.b10
+d_select=pad.back|key.BACKSPACE|wheel.b8
+d_start=pad.start|key.ENTER|wheel.b9
+d_up=pad.dpup|key.UP|wheel.hat_up
+d_down=pad.dpdown|key.DOWN|wheel.hat_down
+d_left=pad.dpleft|key.LEFT|wheel.hat_left
+d_right=pad.dpright|key.RIGHT|wheel.hat_right
 
 [wheel]
-; Racing wheels (DirectInput: Logitech, Thrustmaster, Fanatec ...). The wheel feeds the
-; same virtual pad: steering = left stick X, gas / brake pedals = right / left trigger.
+; Racing wheels (DirectInput: Logitech, Thrustmaster, Fanatec ...). Steering and pedals
+; drive the car directly; its buttons are bound in [input] (wheel.b<n>).
 enabled=1
 device=                  ; empty = first driving controller; else part of its name
 steer_axis=x             ; axes: x y z rx ry rz s0 s1 (none = unused)
@@ -117,21 +121,18 @@ pedals=auto              ; auto | inverted (released = axis max) | normal
 rotation=900             ; the wheel's rotation in degrees, with steer_lock
 steer_lock=0             ; >0: degrees of rim travel for full lock (e.g. 540); 0 = whole wheel
 invert_steering=0
-ffb=100                  ; force feedback strength in percent (0 = off, up to 200)
-spring=100               ; centring force (stronger with speed)
-damper=100               ; weight at low speed
-road_feel=100            ; impacts, kerbs and gravel (the game's rumble)
-; buttons: button_<n> = pad.* name (a b x y lb rb back start ls rs dpup dpdown dpleft dpright)
-button_0=a
-button_1=x
-button_2=b
-button_3=y
-button_4=rb              ; right paddle
-button_5=lb              ; left paddle
-button_8=back
-button_9=start
-button_10=rs
-button_11=ls
+soft_lock=1              ; with steer_lock: the wheel stops where the car's steering runs out
+; force feedback, each in percent (0 = off, up to 200)
+ffb=100                  ; overall strength
+self_align=100           ; the tyres' pull: cornering weight, lightens as the front slides, counter-steers
+collisions=100           ; jolts from hits
+road_feel=100            ; kerbs, gravel, bumps and scrapes (vibration)
+spring=100               ; castor centring (light; the tyres do most of it)
+damper=100               ; weight while the rim turns, most at low speed
+friction=100             ; tyre scrub when parked and slow
+min_force=0              ; 0-50: lift small forces past a geared wheel's dead zone (Logitech G29 / G920: ~8)
+ffb_invert=0             ; 1 if the forces push the wrong way
+; (older files: button_<n> = pad.* name still works)
 )INI";
 
 void parse_ini(std::istream& in) {
@@ -165,15 +166,54 @@ float getf(const std::string& k, float def) {
 XINPUT_STATE xs;
 bool xs_ok;
 bool focused = true;
+WheelState wheel;
+
+// Key names for key.<name> bindings (letters and digits are themselves).
+const struct KeyName { const char* name; int vk; } kKeys[] = {
+    {"UP", VK_UP}, {"DOWN", VK_DOWN}, {"LEFT", VK_LEFT}, {"RIGHT", VK_RIGHT}, {"SPACE", VK_SPACE},
+    {"ENTER", VK_RETURN}, {"SHIFT", VK_SHIFT}, {"CTRL", VK_CONTROL}, {"ALT", VK_MENU}, {"TAB", VK_TAB},
+    {"BACKSPACE", VK_BACK}, {"ESC", VK_ESCAPE}, {"INSERT", VK_INSERT}, {"DELETE", VK_DELETE}, {"HOME", VK_HOME},
+    {"END", VK_END}, {"PGUP", VK_PRIOR}, {"PGDN", VK_NEXT}, {"CAPSLOCK", VK_CAPITAL},
+    {"F1", VK_F1}, {"F2", VK_F2}, {"F3", VK_F3}, {"F4", VK_F4}, {"F5", VK_F5}, {"F6", VK_F6}, {"F7", VK_F7},
+    {"F8", VK_F8}, {"F9", VK_F9}, {"F10", VK_F10}, {"F11", VK_F11}, {"F12", VK_F12},
+    {"NUM0", VK_NUMPAD0}, {"NUM1", VK_NUMPAD1}, {"NUM2", VK_NUMPAD2}, {"NUM3", VK_NUMPAD3}, {"NUM4", VK_NUMPAD4},
+    {"NUM5", VK_NUMPAD5}, {"NUM6", VK_NUMPAD6}, {"NUM7", VK_NUMPAD7}, {"NUM8", VK_NUMPAD8}, {"NUM9", VK_NUMPAD9},
+    {"NUMPLUS", VK_ADD}, {"NUMMINUS", VK_SUBTRACT}, {"NUMMULT", VK_MULTIPLY}, {"NUMDIV", VK_DIVIDE},
+    {"NUMDOT", VK_DECIMAL}, {"COMMA", VK_OEM_COMMA}, {"PERIOD", VK_OEM_PERIOD}, {"MINUS", VK_OEM_MINUS},
+    {"EQUALS", VK_OEM_PLUS}, {"SEMICOLON", VK_OEM_1}, {"SLASH", VK_OEM_2}, {"GRAVE", VK_OEM_3},
+    {"LBRACKET", VK_OEM_4}, {"BACKSLASH", VK_OEM_5}, {"RBRACKET", VK_OEM_6}, {"QUOTE", VK_OEM_7}};
+
+// wheel.b<n>, wheel.hat_<dir>, wheel.<axis>[+-]
+float wheel_source(const std::string& n) {
+    if (!wheel.connected) return 0.0f;
+    if (n.size() > 1 && n[0] == 'b' && isdigit((unsigned char)n[1])) {
+        int b = atoi(n.c_str() + 1);
+        return b >= 0 && b < 64 && (wheel.buttons >> b & 1) ? 1.0f : 0.0f;
+    }
+    if (n.rfind("hat_", 0) == 0) {
+        int a = wheel.pov;
+        if (a < 0) return 0.0f;
+        std::string d = n.substr(4);
+        bool on = d == "up" ? (a >= 315 || a <= 45) : d == "right" ? (a >= 45 && a <= 135)
+                : d == "down" ? (a >= 135 && a <= 225) : d == "left" ? (a >= 225 && a <= 315) : false;
+        return on ? 1.0f : 0.0f;
+    }
+    std::string ax = n;
+    int sign = 0;
+    if (!ax.empty() && (ax.back() == '+' || ax.back() == '-')) { sign = ax.back() == '+' ? 1 : -1; ax.pop_back(); }
+    for (int i = 0; i < 8; i++)
+        if (ax == kWheelAxisNames[i]) {
+            float v = wheel.axes[i];
+            return sign > 0 ? std::max(0.0f, v) : sign < 0 ? std::max(0.0f, -v) : v;
+        }
+    return 0.0f;
+}
 
 int vk_from_name(const std::string& n) {
     if (n.size() == 1 && ((n[0] >= 'A' && n[0] <= 'Z') || (n[0] >= '0' && n[0] <= '9'))) return n[0];
-    static const std::map<std::string, int> m = {
-        {"UP", VK_UP}, {"DOWN", VK_DOWN}, {"LEFT", VK_LEFT}, {"RIGHT", VK_RIGHT}, {"SPACE", VK_SPACE},
-        {"ENTER", VK_RETURN}, {"SHIFT", VK_SHIFT}, {"CTRL", VK_CONTROL}, {"TAB", VK_TAB},
-        {"BACKSPACE", VK_BACK}, {"ESC", VK_ESCAPE}};
-    auto it = m.find(n);
-    return it == m.end() ? 0 : it->second;
+    for (const KeyName& k : kKeys)
+        if (n == k.name) return k.vk;
+    return 0;
 }
 
 float axis(SHORT v) { return std::max(-1.0f, (float)v / 32767.0f); }
@@ -186,6 +226,7 @@ float source(const std::string& s) {
         int vk = vk_from_name(s.substr(4));
         return (focused && vk && (GetAsyncKeyState(vk) & 0x8000) && !key_held_over(vk)) ? 1.0f : 0.0f;
     }
+    if (s.rfind("wheel.", 0) == 0) return wheel_source(s.substr(6));
     if (s.rfind("pad.", 0) != 0 || !xs_ok) return 0.0f;
     std::string n = s.substr(4);
     const XINPUT_GAMEPAD& g = xs.Gamepad;
@@ -254,6 +295,23 @@ void config_load(const std::string& path) {
         std::ofstream out(path);
         if (out) out << kDefaultIni;
     }
+    // A file from before wheel bindings ([input] without wheel.*, no [wheel]
+    // button_<n>) keeps the wheel's buttons on their old pad layout.
+    bool input_wheel = false, legacy_buttons = false;
+    for (auto& kv : cfg) {
+        if (kv.first.rfind("input.", 0) == 0 && kv.second.find("wheel.") != std::string::npos) input_wheel = true;
+        if (kv.first.rfind("wheel.button_", 0) == 0 && !kv.second.empty()) legacy_buttons = true;
+    }
+    if (!input_wheel) {
+        static const char* const legacy[][2] = {{"0", "a"}, {"1", "x"}, {"2", "b"}, {"3", "y"}, {"4", "rb"}, {"5", "lb"},
+                                                {"8", "back"}, {"9", "start"}, {"10", "rs"}, {"11", "ls"}};
+        if (!legacy_buttons)
+            for (auto& l : legacy) cfg[std::string("wheel.button_") + l[0]] = l[1];
+        for (const char* d : {"up", "down", "left", "right"}) {   // the hat moved the d-pad
+            std::string& b = cfg[std::string("input.d_") + d];
+            if (b.find("wheel.") == std::string::npos) b += std::string(b.empty() ? "" : "|") + "wheel.hat_" + d;
+        }
+    }
     g_cfg.disc_path = get("game.disc");
     if (g_cfg.disc_path.size() >= 2 && g_cfg.disc_path.front() == '"' && g_cfg.disc_path.back() == '"')
         g_cfg.disc_path = g_cfg.disc_path.substr(1, g_cfg.disc_path.size() - 2);
@@ -297,6 +355,32 @@ void config_save_features(const std::string& path) {
 }
 
 int config_int(const char* key, int def) { return (int)getf(key, (float)def); }
+
+// A setting's value in the built-in defaults ("section.key").
+std::string config_default(const std::string& key) {
+    static std::map<std::string, std::string> defs;
+    if (defs.empty()) {
+        std::map<std::string, std::string> saved;
+        saved.swap(cfg);
+        std::istringstream def(kDefaultIni);
+        parse_ini(def);
+        defs.swap(cfg);
+        cfg.swap(saved);
+    }
+    auto it = defs.find(key);
+    return it == defs.end() ? std::string() : it->second;
+}
+
+// Change a setting for this run only (the launcher's live wheel preview).
+void config_set_mem(const std::string& key, const std::string& value) { cfg[key] = value; }
+
+// key.<name> for a virtual-key code ("" if it has no name).
+std::string input_key_name(int vk) {
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, (char)vk);
+    for (const KeyName& k : kKeys)
+        if (k.vk == vk) return k.name;
+    return "";
+}
 std::string config_str(const char* key, const char* def) { return get(key, def); }
 
 // Change one value in the ini file, keeping its layout and comments; adds
@@ -357,7 +441,7 @@ void input_set_focus(bool f) { focused = f; wheel_set_focus(f); }
 
 namespace {
 HidPadState hid;
-WheelState wheel;
+WORD wheel_menu = 0;         // menu buttons held on the wheel (its bindings, as XInput bits)
 int xi_index = -1;           // XInput pad in use
 int active_type = 0;         // 1 XInput, 2 PlayStation
 // Buttons / keys that closed the settings menu: each is hidden from the game
@@ -421,24 +505,38 @@ void input_poll() {
             {"ls", XINPUT_GAMEPAD_LEFT_THUMB}, {"rs", XINPUT_GAMEPAD_RIGHT_THUMB},
             {"dpup", XINPUT_GAMEPAD_DPAD_UP}, {"dpdown", XINPUT_GAMEPAD_DPAD_DOWN},
             {"dpleft", XINPUT_GAMEPAD_DPAD_LEFT}, {"dpright", XINPUT_GAMEPAD_DPAD_RIGHT}};
+        // older ini files: button_<n> = pad.* name
         for (int i = 0; i < 64; i++) {
             if (!(wheel.buttons >> i & 1)) continue;
             auto it = names.find(get("wheel.button_" + std::to_string(i)));
             if (it != names.end()) g.wButtons |= it->second;
         }
-        if (wheel.pov >= 0) {
-            int a = wheel.pov;
-            if (a >= 315 || a <= 45) g.wButtons |= XINPUT_GAMEPAD_DPAD_UP;
-            if (a >= 45 && a <= 135) g.wButtons |= XINPUT_GAMEPAD_DPAD_RIGHT;
-            if (a >= 135 && a <= 225) g.wButtons |= XINPUT_GAMEPAD_DPAD_DOWN;
-            if (a >= 225 && a <= 315) g.wButtons |= XINPUT_GAMEPAD_DPAD_LEFT;
-        }
-        g.bRightTrigger = std::max(g.bRightTrigger, (BYTE)std::lround(wheel.gas * 255));
-        g.bLeftTrigger = std::max(g.bLeftTrigger, (BYTE)std::lround(wheel.brake * 255));
         if (wheel.buttons || wheel.gas > 0.2f || wheel.brake > 0.2f || std::fabs(wheel.steer) > 0.2f) active_type = 1;
     }
     xs_ok = have_x || hid.connected || wheel.connected;
     xs.Gamepad = g;
+    // the wheel's own bindings also drive the settings menu
+    wheel_menu = 0;
+    if (wheel.connected) {
+        auto wheel_pressed = [](const std::string& key) {
+            std::string spec = get("input." + key);
+            size_t p = 0;
+            while (p <= spec.size()) {
+                size_t e = spec.find('|', p);
+                std::string s = spec.substr(p, e == std::string::npos ? std::string::npos : e - p);
+                if (s.rfind("wheel.", 0) == 0 && std::fabs(wheel_source(s.substr(6))) >= 0.5f) return true;
+                if (e == std::string::npos) break;
+                p = e + 1;
+            }
+            return false;
+        };
+        static const struct { const char* key; WORD bit; } menu_keys[] = {
+            {"d_cross", XINPUT_GAMEPAD_A}, {"d_circle", XINPUT_GAMEPAD_B}, {"d_select", XINPUT_GAMEPAD_BACK},
+            {"d_start", XINPUT_GAMEPAD_START}, {"d_up", XINPUT_GAMEPAD_DPAD_UP}, {"d_down", XINPUT_GAMEPAD_DPAD_DOWN},
+            {"d_left", XINPUT_GAMEPAD_DPAD_LEFT}, {"d_right", XINPUT_GAMEPAD_DPAD_RIGHT}};
+        for (auto& m : menu_keys)
+            if (wheel_pressed(m.key)) wheel_menu |= m.bit;
+    }
     held_mask &= g.wButtons;
     held_keys.erase(std::remove_if(held_keys.begin(), held_keys.end(),
                                    [](int vk) { return !(GetAsyncKeyState(vk) & 0x8000); }),
@@ -451,7 +549,8 @@ void input_keyboard_toggle() { kb_toggle = true; }
 
 // Edge-triggered menu navigation from the pad and the keyboard.
 void input_menu_state(MenuInput& m) {
-    const XINPUT_GAMEPAD& g = xs.Gamepad;
+    XINPUT_GAMEPAD g = xs.Gamepad;
+    g.wButtons |= wheel_menu;
     static XINPUT_GAMEPAD last{};
     static bool kb_last[8];
     static int repeat[4];
@@ -560,8 +659,12 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     float tdz = getf("input.trigger_deadzone", 0.02f);
     auto trig = [&](float v) { v = std::fabs(v); return v <= tdz ? 0.0f : (v - tdz) / (1.0f - tdz); };
     extern float g_trig_gas, g_trig_brake;   // gt_controls.cpp: gas / brake on their own
-    g_trig_gas = g_cfg.analog_triggers ? trig(binding("gas")) : 0.0f;
-    g_trig_brake = g_cfg.analog_triggers ? trig(binding("brake")) : 0.0f;
+    // the wheel's pedals drive gas and brake whatever the pad bindings are
+    bool pedals = wheel.connected && !ingame_menu_open();
+    float gas = std::max(trig(binding("gas")), pedals ? wheel.gas : 0.0f);
+    float brake = std::max(trig(binding("brake")), pedals ? wheel.brake : 0.0f);
+    g_trig_gas = g_cfg.analog_triggers ? gas : 0.0f;
+    g_trig_brake = g_cfg.analog_triggers ? brake : 0.0f;
     if (!analog) {
         // digital: the left stick works as the d-pad
         float x = binding("steer"), y = binding("steer_y");
@@ -585,7 +688,7 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     // With analog_triggers the right stick goes to the game as it is (for a
     // controller layout that uses it); gas and brake reach the car on their own.
     float ry = g_cfg.analog_triggers ? -binding("right_y")
-                                     : trig(binding("brake")) - trig(binding("gas"));   // PS1: up = 0x00
+                                     : brake - gas;   // PS1: up = 0x00
     out[4] = stick(binding("right_x"));
     out[5] = stick(std::clamp(ry, -1.0f, 1.0f));
     out[6] = stick(lx);

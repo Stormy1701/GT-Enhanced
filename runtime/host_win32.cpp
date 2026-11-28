@@ -185,10 +185,18 @@ void controller_feedback() {
     input_set_rumble(g_motor_strong, g_motor_weak, l2, r2, 0xC00000u);
     WheelFfb f;
     f.driving = t.driving && !ingame_menu_open();
-    f.speed = speed;
-    f.load = std::clamp(0.4f + 0.6f * std::max(t.brake, t.gas), 0.0f, 1.0f);
-    f.rumble = g_motor_strong * g_cfg.vibration / 100.0f;
-    f.buzz = g_motor_weak * g_cfg.vibration / 100.0f;
+    f.v_long = t.v_long;
+    f.v_lat = t.v_lat;
+    f.yaw_rate = t.yaw_rate;
+    f.a_long = t.a_long;
+    f.a_lat = t.a_lat;
+    f.a_vert = t.a_vert;
+    f.steer_cmd = t.steer_cmd;
+    f.impact_seq = t.impact_seq;
+    f.impact = t.impact;
+    f.impact_side = t.impact_side;
+    f.rumble = g_motor_strong;   // the wheel has its own strength settings
+    f.buzz = g_motor_weak;
     wheel_ffb(f);
 }
 

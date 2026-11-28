@@ -19,15 +19,22 @@
 #include <xinput.h>
 #include <algorithm>
 #include <cmath>
+#include <cwctype>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include "rt.h"
 #include "gtversion.h"
+#include "pad_hid.h"
+#include "wheel.h"
 
 std::string config_str(const char* key, const char* def);
 int config_int(const char* key, int def);
 bool config_set(const std::string& path, const std::string& section, const std::string& key, const std::string& value);
+std::string config_default(const std::string& key);
+void config_set_mem(const std::string& key, const std::string& value);
+std::string input_key_name(int vk);
 std::string find_disc();
 
 namespace {
@@ -46,14 +53,19 @@ constexpr float W = 800, H = 820;
 constexpr float HEADER_H = 108, TABS_Y = 116, TABS_H = 38, PAGE_Y = 168;
 constexpr float CARD_X = 24, CARD_R = W - 24, LABEL_X = 48, CTRL_X = 404, CTRL_R = W - 48, ROW_H = 41;
 constexpr float BAR_Y = H - 120, PILL_T = H - 102, PILL_B = H - 68, PLAY_T = H - 58, PLAY_B = H - 12;
+constexpr float BIND_ROW = 22.5f;   // Controls page: action rows and their three cells
+constexpr float BIND_X[3] = {196, 388, 572}, BIND_W[3] = {184, 176, 180};
 
 enum Id {
-    ID_NONE, ID_TAB0, ID_TAB1, ID_TAB2, ID_BROWSE, ID_FIND, ID_CONTROLLER, ID_SHOW, ID_EDIT_CONTROLS,
+    ID_NONE, ID_TAB0, ID_TAB1, ID_TAB2, ID_TAB3, ID_TAB4, ID_BROWSE, ID_FIND, ID_CONTROLLER, ID_SHOW, ID_EDIT_CONTROLS,
     ID_RES, ID_DISPLAY, ID_WIDESCREEN, ID_HUD, ID_DRAW, ID_PGXP, ID_FILTER, ID_HUD_STYLE, ID_CAR_DETAIL,
     ID_UNLOCK_TRACKS, ID_EXTRA_COURSES, ID_SMART_AI, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
+    ID_RESET_BINDS, ID_STEER_LOCK, ID_PEDALS, ID_PUSH_L, ID_PUSH_R, ID_FFB_DIR,
+    ID_SLIDER = 500,   // + slider index
+    ID_BIND = 1000,    // + action * 3 + column
 };
-enum Page { PG_GAME, PG_VIDEO, PG_SYSTEM, PG_COUNT, PG_ALL = -1 };
-enum Kind { K_TAB, K_BUTTON, K_PLAY, K_TOGGLE, K_CHOICE, K_LINK };
+enum Page { PG_GAME, PG_VIDEO, PG_CONTROLS, PG_WHEEL, PG_SYSTEM, PG_COUNT, PG_ALL = -1 };
+enum Kind { K_TAB, K_BUTTON, K_PLAY, K_TOGGLE, K_CHOICE, K_LINK, K_BIND, K_SLIDER };
 
 struct Widget {
     Kind kind;
@@ -64,6 +76,7 @@ struct Widget {
     std::vector<std::wstring> opts;
     int val = 0;
     bool enabled = true;
+    int vmax = 100;   // K_SLIDER: 0..vmax in steps of 5
 };
 struct Card { int page; D2D1_RECT_F r; std::wstring title; };
 struct Row { int page; float y; std::wstring label, hint; int id; };
@@ -91,6 +104,8 @@ std::string disc;
 enum DiscState { DISC_OK, DISC_NONE, DISC_BAD } disc_state;
 std::wstring disc_msg, disc_detail;
 D2D1_RECT_F disc_box;
+D2D1_RECT_F wheel_box;   // the Wheel page's live status
+int slider_drag = -1;    // widget index being dragged
 
 std::wstring flash;     // one-off status message
 UINT32 flash_tone;
@@ -99,7 +114,7 @@ UINT32 flash_tone;
 ID2D1Factory* d2f;
 IDWriteFactory* dwf;
 IWICImagingFactory* wic;
-ID2D1HwndRenderTarget* rt;
+ID2D1RenderTarget* rt;   // the window's, or a bitmap's for GT_LAUNCHER_SHOT
 ID2D1SolidColorBrush* br;
 ID2D1Bitmap* icon_bmp;
 IDWriteTextFormat *f_title, *f_sub, *f_state, *f_ver, *f_tab, *f_card, *f_body, *f_bodyb, *f_hint, *f_btn, *f_play,
@@ -218,9 +233,10 @@ bool make_target() {
     GetClientRect(wnd, &rc);
     D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties();
     p.dpiX = p.dpiY = 96.0f * scale;
-    if (FAILED(d2f->CreateHwndRenderTarget(p, D2D1::HwndRenderTargetProperties(wnd, D2D1::SizeU(rc.right, rc.bottom)),
-                                           &rt)))
+    ID2D1HwndRenderTarget* h = nullptr;
+    if (FAILED(d2f->CreateHwndRenderTarget(p, D2D1::HwndRenderTargetProperties(wnd, D2D1::SizeU(rc.right, rc.bottom)), &h)))
         return false;
+    rt = h;
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     rt->CreateSolidColorBrush(col(C::TEXT), &br);
     make_icon_bitmap();
@@ -317,9 +333,248 @@ void browse() {
     if (GetOpenFileNameA(&o)) set_disc(path);
 }
 
+// ------------------------------------------------------------------ controls model
+//
+// Each action keeps its [input] binding ("pad.a|key.Z|wheel.b0"); the
+// Controls page shows its alternatives in three columns by source and a
+// capture replaces one column's. The analogue actions' wheel column is the
+// [wheel] axis instead (steering and pedals are read with their own
+// calibration).
+enum ActKind { ACT_BUTTON, ACT_STEER, ACT_GAS, ACT_BRAKE };
+struct Act { const char* key; const wchar_t* label; ActKind kind; };
+const Act kActs[] = {
+    {"steer", L"Steering", ACT_STEER},     {"gas", L"Gas", ACT_GAS},             {"brake", L"Brake", ACT_BRAKE},
+    {"d_cross", L"Cross", ACT_BUTTON},     {"d_square", L"Square", ACT_BUTTON},  {"d_circle", L"Circle", ACT_BUTTON},
+    {"d_triangle", L"Triangle", ACT_BUTTON}, {"d_l1", L"L1", ACT_BUTTON},        {"d_r1", L"R1", ACT_BUTTON},
+    {"d_l2", L"L2", ACT_BUTTON},           {"d_r2", L"R2", ACT_BUTTON},          {"d_l3", L"L3", ACT_BUTTON},
+    {"d_r3", L"R3", ACT_BUTTON},           {"d_up", L"Up", ACT_BUTTON},          {"d_down", L"Down", ACT_BUTTON},
+    {"d_left", L"Left", ACT_BUTTON},       {"d_right", L"Right", ACT_BUTTON},    {"d_start", L"Start", ACT_BUTTON},
+    {"d_select", L"Select", ACT_BUTTON},
+};
+constexpr int NACT = (int)(sizeof kActs / sizeof kActs[0]);
+const char* const kAxisKey[4] = {nullptr, "wheel.steer_axis", "wheel.gas_axis", "wheel.brake_axis"};
+std::string bind_spec[NACT];
+std::string wheel_axis[4];
+bool binds_dirty;
+
+struct FfbSlider { const char* key; const wchar_t* label; int def, max; };
+const FfbSlider kSliders[] = {
+    {"wheel.ffb", L"Overall", 100, 200},           {"wheel.self_align", L"Tyre pull", 100, 200},
+    {"wheel.collisions", L"Collisions", 100, 200}, {"wheel.road_feel", L"Road feel", 100, 200},
+    {"wheel.spring", L"Centring", 100, 200},       {"wheel.damper", L"Damping", 100, 200},
+    {"wheel.friction", L"Friction", 100, 200},     {"wheel.min_force", L"Minimum force", 0, 50},
+};
+constexpr int NSLIDER = 8;
+const int kLocks[] = {0, 180, 270, 360, 450, 540, 720};
+
+WheelState wstate;   // live, polled on the timer
+
+std::vector<std::string> split_alts(const std::string& s) {
+    std::vector<std::string> o;
+    size_t p = 0;
+    while (p <= s.size()) {
+        size_t e = s.find('|', p);
+        std::string a = s.substr(p, e == std::string::npos ? std::string::npos : e - p);
+        size_t l = a.find_first_not_of(" \t"), r = a.find_last_not_of(" \t");
+        if (l != std::string::npos) o.push_back(a.substr(l, r - l + 1));
+        if (e == std::string::npos) break;
+        p = e + 1;
+    }
+    return o;
+}
+std::string join_alts(const std::vector<std::string>& v) {
+    std::string s;
+    for (auto& a : v) s += (s.empty() ? "" : "|") + a;
+    return s;
+}
+int alt_column(const std::string& a) {
+    return a.rfind("pad.", 0) == 0 ? 0 : a.rfind("key.", 0) == 0 ? 1 : a.rfind("wheel.", 0) == 0 ? 2 : -1;
+}
+
+std::wstring source_label(const std::string& a) {
+    static const struct { const char* n; const wchar_t* l; } pad[] = {
+        {"a", L"A"}, {"b", L"B"}, {"x", L"X"}, {"y", L"Y"}, {"lb", L"LB"}, {"rb", L"RB"}, {"lt", L"LT"}, {"rt", L"RT"},
+        {"back", L"View"}, {"start", L"Menu"}, {"ls", L"L-stick click"}, {"rs", L"R-stick click"},
+        {"dpup", L"D-pad ↑"}, {"dpdown", L"D-pad ↓"}, {"dpleft", L"D-pad ←"}, {"dpright", L"D-pad →"},
+        {"lx", L"L stick ↔"}, {"ly", L"L stick ↕"}, {"rx", L"R stick ↔"}, {"ry", L"R stick ↕"},
+        {"lx-", L"L stick ←"}, {"lx+", L"L stick →"}, {"ly+", L"L stick ↑"}, {"ly-", L"L stick ↓"},
+        {"rx-", L"R stick ←"}, {"rx+", L"R stick →"}, {"ry+", L"R stick ↑"}, {"ry-", L"R stick ↓"}};
+    if (a.rfind("pad.", 0) == 0) {
+        for (auto& p : pad)
+            if (a.compare(4, std::string::npos, p.n) == 0) return p.l;
+        return widen(a.substr(4));
+    }
+    if (a.rfind("key.", 0) == 0) {
+        std::string k = a.substr(4);
+        if (k == "UP") return L"↑";
+        if (k == "DOWN") return L"↓";
+        if (k == "LEFT") return L"←";
+        if (k == "RIGHT") return L"→";
+        if (k.rfind("NUM", 0) == 0 && k.size() > 3) return L"Num " + widen(k.substr(3));
+        std::wstring w = widen(k);
+        for (size_t i = 1; i < w.size(); i++) w[i] = (wchar_t)towlower(w[i]);
+        return w;
+    }
+    if (a.rfind("wheel.", 0) == 0) {
+        std::string n = a.substr(6);
+        if (n.size() > 1 && n[0] == 'b' && isdigit((unsigned char)n[1])) return L"Button " + std::to_wstring(atoi(n.c_str() + 1) + 1);
+        if (n == "hat_up") return L"Hat ↑";
+        if (n == "hat_down") return L"Hat ↓";
+        if (n == "hat_left") return L"Hat ←";
+        if (n == "hat_right") return L"Hat →";
+        std::wstring s = widen(n);
+        wchar_t sign = 0;
+        if (!s.empty() && (s.back() == L'+' || s.back() == L'-')) sign = s.back(), s.pop_back();
+        if (s == L"s0" || s == L"s1") s = L"Slider " + std::wstring(1, s[1] + 1);
+        else { for (auto& ch : s) ch = (wchar_t)towupper(ch); s += L" axis"; }
+        if (sign) s += L" " + std::wstring(1, sign);
+        return s;
+    }
+    return widen(a);
+}
+
+std::wstring wheel_axis_label(const std::string& ax) {
+    if (ax.empty() || ax == "none") return L"";
+    return source_label("wheel." + ax);
+}
+
+// The text of one cell ("" = not set).
+std::wstring bind_text(int act, int col) {
+    if (col == 2 && kActs[act].kind != ACT_BUTTON) return wheel_axis_label(wheel_axis[kActs[act].kind]);
+    std::wstring s;
+    for (const std::string& a : split_alts(bind_spec[act]))
+        if (alt_column(a) == col) s += (s.empty() ? L"" : L" / ") + source_label(a);
+    return s;
+}
+
+bool bind_cell_used(int act, int col) { return !(col == 1 && kActs[act].kind == ACT_STEER); }
+
+void load_binds() {
+    for (int i = 0; i < NACT; i++) bind_spec[i] = config_str((std::string("input.") + kActs[i].key).c_str(), "");
+    wheel_axis[ACT_STEER] = config_str("wheel.steer_axis", "x");
+    wheel_axis[ACT_GAS] = config_str("wheel.gas_axis", "y");
+    wheel_axis[ACT_BRAKE] = config_str("wheel.brake_axis", "rz");
+    // Older files bound wheel buttons to pad buttons ([wheel] button_<n> = a):
+    // they become wheel.b<n> on whatever uses that pad button.
+    binds_dirty = false;
+    for (int n = 0; n < 64; n++) {
+        std::string v = config_str(("wheel.button_" + std::to_string(n)).c_str(), "");
+        if (v.empty()) continue;
+        binds_dirty = true;
+        std::string w = "wheel.b" + std::to_string(n);
+        for (int i = 0; i < NACT; i++) {
+            if (kActs[i].kind != ACT_BUTTON) continue;
+            auto alts = split_alts(bind_spec[i]);
+            if (std::find(alts.begin(), alts.end(), "pad." + v) != alts.end() &&
+                std::find(alts.begin(), alts.end(), w) == alts.end()) {
+                alts.push_back(w);
+                bind_spec[i] = join_alts(alts);
+            }
+        }
+    }
+    // the hat moved the d-pad before it had bindings of its own
+    if (binds_dirty)
+        for (const char* d : {"up", "down", "left", "right"})
+            for (int i = 0; i < NACT; i++)
+                if (bind_spec[i].find(std::string("pad.dp") + d) != std::string::npos &&
+                    bind_spec[i].find(std::string("wheel.hat_") + d) == std::string::npos)
+                    bind_spec[i] += std::string("|wheel.hat_") + d;
+}
+
+void save_binds() {
+    if (!binds_dirty) return;
+    for (int i = 0; i < NACT; i++) config_set(g_ini, "input", kActs[i].key, bind_spec[i]);
+    config_set(g_ini, "wheel", "steer_axis", wheel_axis[ACT_STEER]);
+    config_set(g_ini, "wheel", "gas_axis", wheel_axis[ACT_GAS]);
+    config_set(g_ini, "wheel", "brake_axis", wheel_axis[ACT_BRAKE]);
+    for (int n = 0; n < 64; n++)
+        if (!config_str(("wheel.button_" + std::to_string(n)).c_str(), "").empty())
+            config_set(g_ini, "wheel", "button_" + std::to_string(n), "");
+    binds_dirty = false;
+}
+
+void reset_binds() {
+    for (int i = 0; i < NACT; i++) bind_spec[i] = config_default(std::string("input.") + kActs[i].key);
+    for (int k = 1; k < 4; k++) wheel_axis[k] = config_default(kAxisKey[k]);
+    for (int n = 0; n < 64; n++)   // legacy wheel buttons are cleared on save
+        if (!config_str(("wheel.button_" + std::to_string(n)).c_str(), "").empty())
+            config_set_mem("wheel.button_" + std::to_string(n), "");
+    binds_dirty = true;
+}
+
+void clear_bind(int act, int col) {
+    if (col == 2 && kActs[act].kind != ACT_BUTTON) {
+        wheel_axis[kActs[act].kind] = "none";
+    } else {
+        auto alts = split_alts(bind_spec[act]);
+        alts.erase(std::remove_if(alts.begin(), alts.end(), [&](const std::string& a) { return alt_column(a) == col; }),
+                   alts.end());
+        bind_spec[act] = join_alts(alts);
+    }
+    binds_dirty = true;
+}
+
+// A new source for one cell. Buttons move: the source leaves any other
+// button action that had it. Returns the label of the action it left.
+std::wstring set_bind(int act, int col, const std::string& src) {
+    std::wstring moved;
+    if (col == 2 && kActs[act].kind != ACT_BUTTON) {
+        wheel_axis[kActs[act].kind] = src.substr(6);   // "wheel.<axis>"
+        if (kActs[act].kind != ACT_STEER) {   // the pedal's rest end is found again
+            config_set_mem(kActs[act].kind == ACT_GAS ? "wheel.gas_pedal" : "wheel.brake_pedal", "");
+        }
+    } else {
+        auto alts = split_alts(bind_spec[act]);
+        alts.erase(std::remove_if(alts.begin(), alts.end(), [&](const std::string& a) { return alt_column(a) == col; }),
+                   alts.end());
+        alts.push_back(src);
+        bind_spec[act] = join_alts(alts);
+        if (kActs[act].kind == ACT_BUTTON)
+            for (int i = 0; i < NACT; i++) {
+                if (i == act || kActs[i].kind != ACT_BUTTON) continue;
+                auto o = split_alts(bind_spec[i]);
+                auto it = std::find(o.begin(), o.end(), src);
+                if (it == o.end()) continue;
+                o.erase(it);
+                bind_spec[i] = join_alts(o);
+                moved = kActs[i].label;
+            }
+    }
+    binds_dirty = true;
+    return moved;
+}
+
+// ------------------------------------------------------------------ capture
+struct Capture {
+    int act = -1, col = 0;
+    DWORD t0 = 0;
+    WORD xprev[4] = {};
+    BYTE ltprev[4] = {}, rtprev[4] = {};
+    bool xok[4] = {};
+    uint32_t hprev = 0;
+    float hlt = 0, hrt = 0;
+    uint64_t wprev = 0;
+    int povprev = -1;
+    float wbase[8] = {};
+} cap;
+constexpr DWORD CAPTURE_MS = 6000;
+
+void start_capture(int act, int col);
+void finish_capture(const std::string& src);
+void poll_capture();
+
 void save() {
     auto set = [](const char* sec, const char* key, const std::string& v) { config_set(g_ini, sec, key, v); };
     auto b = [](int v) { return std::string(v ? "1" : "0"); };
+    save_binds();
+    for (int i = 0; i < NSLIDER; i++)
+        if (Widget* w = find(ID_SLIDER + i)) {
+            std::string k = kSliders[i].key;
+            set("wheel", k.substr(6).c_str(), std::to_string(w->val));
+        }
+    if (Widget* w = find(ID_STEER_LOCK)) set("wheel", "steer_lock", std::to_string(kLocks[std::clamp(w->val, 0, 6)]));
+    if (Widget* w = find(ID_PEDALS)) set("wheel", "pedals", w->val == 1 ? "inverted" : w->val == 2 ? "normal" : "auto");
+    if (Widget* w = find(ID_FFB_DIR)) set("wheel", "ffb_invert", b(w->val));
     set("game", "disc", disc);
     const Res& r = kRes[std::clamp(val(ID_RES), 0, 5)];
     set("video", "render_width", std::to_string(r.w));
@@ -382,9 +637,9 @@ void build() {
         if (kRes[i].w == rw && kRes[i].h == rh) res = i;
 
     // tabs
-    const wchar_t* tabs[] = {L"GAME", L"VIDEO", L"SYSTEM"};
+    const wchar_t* tabs[] = {L"GAME", L"VIDEO", L"CONTROLS", L"WHEEL", L"SYSTEM"};
     float tx = CARD_X;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < PG_COUNT; i++) {
         float tw = text_width(tabs[i], f_tab) + 36;
         add(K_TAB, ID_TAB0 + i, PG_ALL, Rf(tx, TABS_Y, tx + tw, TABS_Y + TABS_H), tabs[i]);
         tx += tw + 4;
@@ -405,9 +660,50 @@ void build() {
                    L"SSR11, Autumn Ring Mini and Sunset Coast Road", config_int("game.arcade_extra_courses", 1) != 0);
     y = row_toggle(PG_GAME, y, ID_SMART_AI, L"Smarter opponents",
                    L"Varied lines, safer braking, they race you", config_int("game.smart_ai", 1) != 0);
-    y = row_button(PG_GAME, y, ID_EDIT_CONTROLS, L"Controls", L"Bindings are in gtrecomp.ini, [input]",
-                   L"Edit controls...");
+    y = row_button(PG_GAME, y, ID_EDIT_CONTROLS, L"Controls", L"Controller, keyboard and racing wheel",
+                   L"Map controls...");
     card_end(y);
+
+    // ---- Controls: one row per action, a cell per kind of input
+    load_binds();
+    y = card(PG_CONTROLS, PAGE_Y, L"BUTTON MAPPING") - 2;
+    for (int i = 0; i < NACT; i++, y += BIND_ROW)
+        for (int c = 0; c < 3; c++) {
+            Widget& w = add(K_BIND, ID_BIND + i * 3 + c, PG_CONTROLS,
+                            Rf(BIND_X[c], y + 2, BIND_X[c] + BIND_W[c], y + BIND_ROW - 2), L"");
+            w.enabled = bind_cell_used(i, c);
+        }
+    add(K_BUTTON, ID_RESET_BINDS, PG_CONTROLS, Rf(CTRL_R - 160, y + 6, CTRL_R, y + 36), L"Reset to defaults");
+    card_end(y + 38);
+
+    // ---- Wheel
+    y = card(PG_WHEEL, PAGE_Y, L"RACING WHEEL");
+    wheel_box = Rf(LABEL_X, y, CTRL_R, y + 62);
+    y += 68;
+    int lock = config_int("wheel.steer_lock", 0), lock_i = 0;
+    for (int i = 0; i < 7; i++)
+        if (kLocks[i] == lock) lock_i = i;
+    y = row_choice(PG_WHEEL, y, ID_STEER_LOCK, L"Steering lock", L"Rim turn for full lock; the wheel stops there",
+                   {L"Whole wheel", L"180°", L"270°", L"360°", L"450°", L"540°", L"720°"}, lock_i);
+    std::string pm = config_str("wheel.pedals", "auto");
+    y = row_choice(PG_WHEEL, y, ID_PEDALS, L"Pedals", L"Auto finds each pedal's rest end",
+                   {L"Auto", L"Inverted (released = axis max)", L"Normal"}, pm == "inverted" ? 1 : pm == "normal" ? 2 : 0);
+    y = card_end(y);
+    y = card(PG_WHEEL, y, L"FORCE FEEDBACK");
+    for (int i = 0; i < NSLIDER; i++) {
+        float cx = i % 2 ? (CARD_X + CARD_R) / 2 + 12 : LABEL_X, cy = y + (i / 2) * 40;
+        Widget& w = add(K_SLIDER, ID_SLIDER + i, PG_WHEEL, Rf(cx, cy + 4, cx + 336, cy + 36), kSliders[i].label,
+                        std::clamp(config_int(kSliders[i].key, kSliders[i].def), 0, kSliders[i].max));
+        w.vmax = kSliders[i].max;
+    }
+    y += 4 * 40 + 4;
+    rows.push_back({PG_WHEEL, y, L"Test", L"Each push should turn the rim that way", ID_PUSH_L});
+    add(K_BUTTON, ID_PUSH_L, PG_WHEEL, Rf(CTRL_X - 30, y + 5, CTRL_X + 66, y + ROW_H - 5), L"◀  Left");
+    add(K_BUTTON, ID_PUSH_R, PG_WHEEL, Rf(CTRL_X + 74, y + 5, CTRL_X + 170, y + ROW_H - 5), L"Right  ▶");
+    Widget& dir = add(K_CHOICE, ID_FFB_DIR, PG_WHEEL, Rf(CTRL_X + 178, y + 5, CTRL_R, y + ROW_H - 5), L"",
+                      config_int("wheel.ffb_invert", 0) ? 1 : 0);
+    dir.opts = {L"Forces: normal", L"Forces: inverted"};
+    card_end(y + ROW_H);
 
     // ---- Video
     y = card(PG_VIDEO, PAGE_Y, L"DISPLAY");
@@ -544,11 +840,130 @@ void paint_disc_box() {
     text(disc_detail, f_hint, Rf(tx, b.top + 58, tr, b.top + 78), C::DIM);
 }
 
+// Controls page: column heads, action names, zebra rows, help line.
+void paint_controls() {
+    const Card* c = nullptr;
+    for (const Card& k : cards)
+        if (k.page == PG_CONTROLS) c = &k;
+    if (!c) return;
+    const wchar_t* heads[3] = {L"CONTROLLER", L"KEYBOARD", L"WHEEL"};
+    for (int k = 0; k < 3; k++)
+        text(heads[k], f_hint, Rf(BIND_X[k] + 2, c->r.top + 16, BIND_X[k] + BIND_W[k], c->r.top + 36), C::DIM);
+    const Widget* first = find(ID_BIND);
+    float y0 = first->r.top - 2;
+    for (int i = 0; i < NACT; i++) {
+        float y = y0 + i * BIND_ROW;
+        if (i % 2) rt->FillRectangle(Rf(LABEL_X - 10, y, CTRL_R + 4, y + BIND_ROW), B(C::LIT, 0.025f));
+        if (i == 3) rt->FillRectangle(Rf(LABEL_X - 10, y, CTRL_R + 4, y + 1), B(C::RULE));   // analogue | buttons
+        text(kActs[i].label, f_body, Rf(LABEL_X, y, BIND_X[0] - 8, y + BIND_ROW), C::TEXT);
+    }
+    float hy = y0 + NACT * BIND_ROW + 4;
+    text(L"Click a box, then press the button, key or pedal. Right-click or Delete clears it.", f_hint,
+         Rf(LABEL_X, hy, CTRL_R - 172, hy + 17), C::DIM);
+    text(L"PlayStation pads: A = Cross, B = Circle, X = Square, Y = Triangle.", f_hint,
+         Rf(LABEL_X, hy + 17, CTRL_R - 172, hy + 34), C::DIM);
+}
+
+// Wheel page: the device, its steering and pedals live.
+void paint_wheel_status() {
+    const D2D1_RECT_F& b = wheel_box;
+    bool on = wstate.connected;
+    round_rect(b, 6, on ? C::GOOD_WASH : C::PANEL, on ? C::GOOD_EDGE : C::CTRL_EDGE);
+    if (!on) {
+        text(L"No racing wheel found.", f_bodyb, Rf(b.left + 16, b.top + 8, b.right - 16, b.top + 30), C::LIT);
+        text(L"Plug one in: it is picked up at once. Settings here are kept for when you do.", f_hint,
+             Rf(b.left + 16, b.top + 32, b.right - 16, b.top + 52), C::DIM);
+        return;
+    }
+    std::wstring held;
+    for (int i = 0; i < 64; i++)
+        if (wstate.buttons >> i & 1) held += (held.empty() ? L"" : L" ") + std::to_wstring(i + 1);
+    if (wstate.pov >= 0) held += (held.empty() ? L"Hat " : L"  Hat ") + std::to_wstring(wstate.pov) + L"°";
+    float nw = std::min(text_width(widen(wstate.name, CP_UTF8), f_bodyb) + 4, 330.0f);
+    text(widen(wstate.name, CP_UTF8), f_bodyb, Rf(b.left + 16, b.top + 6, b.left + 16 + nw, b.top + 28), C::LIT);
+    if (!held.empty())
+        text(L"Button " + held, f_hint, Rf(b.left + 32 + nw, b.top + 6, b.right - 140, b.top + 28), C::ACCENT);
+    text(wstate.ffb ? L"Force feedback" : L"No force feedback", f_hint, Rf(b.right - 140, b.top + 6, b.right - 16, b.top + 28),
+         wstate.ffb ? C::GOOD : C::WARN, RIGHT);
+    // steering: a centred bar
+    float y = b.top + 38, h = 10;
+    float sx = b.left + 16, sw = 250;
+    text(L"Steering", f_hint, Rf(sx, y - 6, sx + 60, y + h + 6), C::DIM);
+    D2D1_RECT_F sb = Rf(sx + 62, y, sx + sw, y + h);
+    round_rect(sb, 3, C::CTRL, C::CTRL_EDGE);
+    float mid = (sb.left + sb.right) / 2, half = (sb.right - sb.left) / 2;
+    float st = std::clamp(wstate.steer, -1.0f, 1.0f);
+    rt->FillRectangle(Rf(std::min(mid, mid + st * half), y + 2, std::max(mid, mid + st * half), y + h - 2), B(C::ACCENT));
+    rt->FillRectangle(Rf(mid - 0.5f, y - 2, mid + 0.5f, y + h + 2), B(C::TEXT, 0.6f));
+    // pedals
+    struct { const wchar_t* n; float v; } ped[3] = {{L"Gas", wstate.gas}, {L"Brake", wstate.brake}, {L"Clutch", wstate.clutch}};
+    float px = sx + sw + 24;
+    for (auto& p : ped) {
+        text(p.n, f_hint, Rf(px, y - 6, px + 44, y + h + 6), C::DIM);
+        D2D1_RECT_F pb = Rf(px + 44, y, px + 120, y + h);
+        round_rect(pb, 3, C::CTRL, C::CTRL_EDGE);
+        rt->FillRectangle(Rf(pb.left + 1, y + 2, pb.left + 1 + (pb.right - pb.left - 2) * std::clamp(p.v, 0.0f, 1.0f), y + h - 2),
+                          B(C::PRIME_HI));
+        px += 132;
+    }
+}
+
+void paint_capture() {
+    if (cap.act < 0) return;
+    rt->FillRectangle(Rf(0, 0, W, H), B(0x05070a, 0.62f));
+    D2D1_RECT_F b = Rf(W / 2 - 250, H / 2 - 92, W / 2 + 250, H / 2 + 92);
+    round_rect(b, 10, 0x1a2130, C::EDGE, 1.5f);
+    const wchar_t* cols[3] = {L"controller", L"keyboard", L"wheel"};
+    text(std::wstring(kActs[cap.act].label) + L"  ·  " + cols[cap.col], f_card, Rf(b.left + 24, b.top + 16, b.right - 24, b.top + 44),
+         C::LIT);
+    ActKind k = kActs[cap.act].kind;
+    std::wstring what;
+    if (cap.col == 1) what = L"Press a key.";
+    else if (cap.col == 0)
+        what = k == ACT_STEER ? L"Move a stick left or right." : k == ACT_BUTTON ? L"Press a button, a trigger, or push a stick."
+                                                                              : L"Press a trigger or button, or push a stick.";
+    else
+        what = k == ACT_STEER ? L"Turn the wheel."
+             : k == ACT_GAS   ? L"Press the gas pedal all the way."
+             : k == ACT_BRAKE ? L"Press the brake pedal all the way."
+                              : L"Press a wheel button, the hat, or a pedal / lever.";
+    if (cap.col == 2 && !wstate.connected) what = L"No racing wheel is connected.";
+    text(what, f_body, Rf(b.left + 24, b.top + 54, b.right - 24, b.top + 80), C::TEXT);
+    text(L"Esc or a click cancels.", f_hint, Rf(b.left + 24, b.top + 84, b.right - 24, b.top + 104), C::DIM);
+    float left = 1.0f - std::clamp((GetTickCount() - cap.t0) / (float)CAPTURE_MS, 0.0f, 1.0f);
+    D2D1_RECT_F bar = Rf(b.left + 24, b.bottom - 34, b.right - 24, b.bottom - 26);
+    round_rect(bar, 4, C::CTRL);
+    rt->FillRoundedRectangle({Rf(bar.left, bar.top, bar.left + (bar.right - bar.left) * left, bar.bottom), 4, 4}, B(C::ACCENT));
+}
+
 void paint_widget(int i) {
     const Widget& w = ws[i];
     bool hv = i == hover && w.enabled, pr = i == pressed && hv, en = w.enabled;
     switch (w.kind) {
     case K_TAB: break;
+    case K_BIND: {
+        if (!en) break;
+        int act = (w.id - ID_BIND) / 3, col = (w.id - ID_BIND) % 3;
+        bool capturing = cap.act == act && cap.col == col;
+        std::wstring t = bind_text(act, col);
+        round_rect(w.r, 4, capturing ? C::CTRL_PRESS : hv ? C::CTRL_HOVER : C::CTRL,
+                   capturing ? C::ACCENT : hv ? C::EDGE : C::CTRL_EDGE);
+        text(t.empty() ? L"—" : t, f_hint, Rf(w.r.left + 9, w.r.top, w.r.right - 6, w.r.bottom),
+             t.empty() ? C::OFF : C::TEXT);
+        break;
+    }
+    case K_SLIDER: {
+        text(w.text, f_body, Rf(w.r.left, w.r.top, w.r.left + 112, w.r.bottom), en ? C::TEXT : C::OFF);
+        float l = w.r.left + 118, r = w.r.right - 54, cy = (w.r.top + w.r.bottom) / 2;
+        round_rect(Rf(l, cy - 3, r, cy + 3), 3, C::CTRL, hv ? C::EDGE : C::CTRL_EDGE);
+        float f = (float)w.val / (float)std::max(1, w.vmax);
+        rt->FillRoundedRectangle({Rf(l, cy - 3, l + (r - l) * f, cy + 3), 3, 3}, B(w.val ? C::ACCENT : C::CTRL));
+        if (w.vmax == 200) rt->FillRectangle(Rf((l + r) / 2 - 0.5f, cy - 7, (l + r) / 2 + 0.5f, cy + 7), B(C::DIM, 0.7f));
+        rt->FillEllipse(D2D1::Ellipse({l + (r - l) * f, cy}, 8, 8), B(hv || i == slider_drag ? C::LIT : C::TEXT));
+        text(w.val == 0 ? std::wstring(L"Off") : std::to_wstring(w.val) + L"%", f_body,
+             Rf(r + 8, w.r.top, w.r.right, w.r.bottom), w.val ? C::LIT : C::DIM, RIGHT);
+        break;
+    }
     case K_BUTTON:
         round_rect(w.r, 6, !en ? C::PANEL : pr ? C::CTRL_PRESS : hv ? C::CTRL_HOVER : C::CTRL,
                    !en ? C::RULE : hv ? C::EDGE : C::CTRL_EDGE);
@@ -657,12 +1072,15 @@ void paint() {
     for (const Card& c : cards)
         if (c.page == page) paint_card(c);
     if (page == PG_GAME) paint_disc_box();
+    if (page == PG_CONTROLS) paint_controls();
+    if (page == PG_WHEEL) paint_wheel_status();
     paint_rows();
     for (int i = 0; i < (int)ws.size(); i++)
         if (visible(ws[i])) paint_widget(i);
     paint_footer();
     paint_focus();
     paint_dropdown();
+    paint_capture();
     if (rt->EndDraw() == D2DERR_RECREATE_TARGET) drop_target();
 }
 
@@ -707,10 +1125,195 @@ void launch_play() {
     DestroyWindow(wnd);
 }
 
+// ------------------------------------------------------------------ capture
+void start_capture(int act, int col) {
+    cap = Capture{};
+    cap.act = act;
+    cap.col = col;
+    cap.t0 = GetTickCount();
+    for (DWORD i = 0; i < 4; i++) {
+        XINPUT_STATE s{};
+        cap.xok[i] = XInputGetState(i, &s) == ERROR_SUCCESS;
+        cap.xprev[i] = s.Gamepad.wButtons;
+        cap.ltprev[i] = s.Gamepad.bLeftTrigger;
+        cap.rtprev[i] = s.Gamepad.bRightTrigger;
+    }
+    HidPadState h;
+    hidpad_poll(h);
+    cap.hprev = h.buttons, cap.hlt = h.lt, cap.hrt = h.rt;
+    cap.wprev = wstate.buttons;
+    cap.povprev = wstate.pov;
+    for (int i = 0; i < 8; i++) cap.wbase[i] = wstate.axes[i];
+    flash.clear();
+    redraw();
+}
+
+void cancel_capture(const wchar_t* why) {
+    cap.act = -1;
+    if (why) flash = why, flash_tone = 0;
+    redraw();
+}
+
+void finish_capture(const std::string& src) {
+    int act = cap.act;
+    std::wstring moved = set_bind(act, cap.col, src);
+    cap.act = -1;
+    flash = std::wstring(kActs[act].label) + L": " + source_label(src);
+    if (!moved.empty()) flash += L"  (no longer on " + moved + L")";
+    flash_tone = C::GOOD_WASH;
+    redraw();
+}
+
+std::string hat_name(int deg) {
+    if (deg >= 315 || deg < 45) return "wheel.hat_up";
+    if (deg < 135) return "wheel.hat_right";
+    if (deg < 225) return "wheel.hat_down";
+    return "wheel.hat_left";
+}
+
+// Controller column: the first new button, trigger or stick push.
+std::string capture_pad() {
+    ActKind k = kActs[cap.act].kind;
+    static const struct { WORD bit; const char* n; } xb[] = {
+        {XINPUT_GAMEPAD_A, "a"}, {XINPUT_GAMEPAD_B, "b"}, {XINPUT_GAMEPAD_X, "x"}, {XINPUT_GAMEPAD_Y, "y"},
+        {XINPUT_GAMEPAD_LEFT_SHOULDER, "lb"}, {XINPUT_GAMEPAD_RIGHT_SHOULDER, "rb"}, {XINPUT_GAMEPAD_BACK, "back"},
+        {XINPUT_GAMEPAD_START, "start"}, {XINPUT_GAMEPAD_LEFT_THUMB, "ls"}, {XINPUT_GAMEPAD_RIGHT_THUMB, "rs"},
+        {XINPUT_GAMEPAD_DPAD_UP, "dpup"}, {XINPUT_GAMEPAD_DPAD_DOWN, "dpdown"}, {XINPUT_GAMEPAD_DPAD_LEFT, "dpleft"},
+        {XINPUT_GAMEPAD_DPAD_RIGHT, "dpright"}};
+    static const struct { uint32_t bit; const char* n; } hb[] = {
+        {HidPadState::CROSS, "a"}, {HidPadState::CIRCLE, "b"}, {HidPadState::SQUARE, "x"}, {HidPadState::TRIANGLE, "y"},
+        {HidPadState::L1, "lb"}, {HidPadState::R1, "rb"}, {HidPadState::SHARE, "back"}, {HidPadState::TOUCHPAD, "back"},
+        {HidPadState::OPTIONS, "start"}, {HidPadState::L3, "ls"}, {HidPadState::R3, "rs"}, {HidPadState::UP, "dpup"},
+        {HidPadState::DOWN, "dpdown"}, {HidPadState::LEFT, "dpleft"}, {HidPadState::RIGHT, "dpright"}};
+    // sticks: a full axis for steering, a half axis for anything else
+    auto stick = [&](const char* n, float v) -> std::string {
+        if (std::fabs(v) < 0.75f) return "";
+        if (k == ACT_STEER) return std::string("pad.") + n;
+        return std::string("pad.") + n + (v > 0 ? "+" : "-");
+    };
+    std::string got;
+    for (DWORD i = 0; i < 4 && got.empty(); i++) {
+        XINPUT_STATE s{};
+        if (XInputGetState(i, &s) != ERROR_SUCCESS) continue;
+        const XINPUT_GAMEPAD& g = s.Gamepad;
+        WORD down = g.wButtons & ~cap.xprev[i];
+        if (k != ACT_STEER)
+            for (auto& b : xb)
+                if (down & b.bit) { got = std::string("pad.") + b.n; break; }
+        if (got.empty() && k != ACT_STEER) {
+            if (g.bLeftTrigger > 180 && cap.ltprev[i] < 120) got = "pad.lt";
+            else if (g.bRightTrigger > 180 && cap.rtprev[i] < 120) got = "pad.rt";
+        }
+        if (got.empty()) {
+            const char* names[4] = {"lx", "ly", "rx", "ry"};
+            SHORT v[4] = {g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY};
+            for (int a = 0; a < 4 && got.empty(); a++) {
+                if (k == ACT_STEER && (a == 1 || a == 3)) continue;
+                got = stick(names[a], v[a] / 32767.0f);
+            }
+        }
+        cap.xprev[i] = g.wButtons, cap.ltprev[i] = g.bLeftTrigger, cap.rtprev[i] = g.bRightTrigger;
+    }
+    if (got.empty()) {
+        HidPadState h;
+        hidpad_poll(h);
+        if (h.connected) {
+            uint32_t down = h.buttons & ~cap.hprev;
+            if (k != ACT_STEER)
+                for (auto& b : hb)
+                    if (down & b.bit) { got = std::string("pad.") + b.n; break; }
+            if (got.empty() && k != ACT_STEER) {
+                if (h.lt > 0.7f && cap.hlt < 0.45f) got = "pad.lt";
+                else if (h.rt > 0.7f && cap.hrt < 0.45f) got = "pad.rt";
+            }
+            const char* names[4] = {"lx", "ly", "rx", "ry"};
+            float v[4] = {h.lx, h.ly, h.rx, h.ry};
+            for (int a = 0; a < 4 && got.empty(); a++) {
+                if (k == ACT_STEER && (a == 1 || a == 3)) continue;
+                got = stick(names[a], v[a]);
+            }
+            cap.hprev = h.buttons, cap.hlt = h.lt, cap.hrt = h.rt;
+        }
+    }
+    return got;
+}
+
+// Wheel column: an axis for steering and pedals, else a button, the hat or a moved axis.
+std::string capture_wheel() {
+    if (!wstate.connected) return "";
+    ActKind k = kActs[cap.act].kind;
+    int best = -1;
+    float bd = 0;
+    for (int i = 0; i < 8; i++) {
+        float d = wstate.axes[i] - cap.wbase[i];
+        if (std::fabs(d) > std::fabs(bd)) bd = d, best = i;
+    }
+    if (k != ACT_BUTTON) {
+        if (best >= 0 && std::fabs(bd) > (k == ACT_STEER ? 0.25f : 0.5f)) return std::string("wheel.") + kWheelAxisNames[best];
+        return "";
+    }
+    uint64_t down = wstate.buttons & ~cap.wprev;
+    cap.wprev = wstate.buttons;
+    for (int i = 0; i < 64; i++)
+        if (down >> i & 1) return "wheel.b" + std::to_string(i);
+    if (wstate.pov >= 0 && cap.povprev < 0) return hat_name(wstate.pov);
+    cap.povprev = wstate.pov;
+    if (best >= 0 && std::fabs(bd) > 0.6f) {
+        // a pedal or lever: the half of the axis it moved into
+        float v = wstate.axes[best];
+        return std::string("wheel.") + kWheelAxisNames[best] + (v > cap.wbase[best] ? "+" : "-");
+    }
+    return "";
+}
+
+void poll_capture() {
+    if (cap.act < 0) return;
+    if (GetTickCount() - cap.t0 > CAPTURE_MS) { cancel_capture(L"Nothing was pressed: unchanged."); return; }
+    std::string got = cap.col == 0 ? capture_pad() : cap.col == 2 ? capture_wheel() : "";
+    if (!got.empty()) finish_capture(got);
+}
+
+// The Wheel page's settings apply to this run at once (the live preview and test pushes).
+void sync_wheel_mem() {
+    for (int i = 0; i < NSLIDER; i++)
+        if (Widget* w = find(ID_SLIDER + i)) config_set_mem(kSliders[i].key, std::to_string(w->val));
+    config_set_mem("wheel.steer_lock", std::to_string(kLocks[std::clamp(val(ID_STEER_LOCK), 0, 6)]));
+    config_set_mem("wheel.ffb_invert", val(ID_FFB_DIR) ? "1" : "0");
+    config_set_mem("wheel.steer_axis", wheel_axis[ACT_STEER]);
+    config_set_mem("wheel.gas_axis", wheel_axis[ACT_GAS]);
+    config_set_mem("wheel.brake_axis", wheel_axis[ACT_BRAKE]);
+}
+
+void tick_wheel() {
+    sync_wheel_mem();
+    wheel_poll(wstate);
+    wheel_ffb(WheelFfb{});   // a light centring spring, and the test pushes
+    poll_capture();
+    if (page == PG_WHEEL || cap.act >= 0) redraw();
+}
+
+void set_slider(int i, float mx) {
+    Widget& w = ws[i];
+    float l = w.r.left + 118, r = w.r.right - 54;
+    float f = std::clamp((mx - l) / (r - l), 0.0f, 1.0f);
+    int v = (int)std::lround(f * w.vmax / 5.0f) * 5;
+    if (v != w.val) w.val = v, redraw();
+}
+
 void command(int id) {
     flash.clear();
     switch (id) {
-    case ID_TAB0: case ID_TAB1: case ID_TAB2: set_page(id - ID_TAB0); break;
+    case ID_TAB0: case ID_TAB1: case ID_TAB2: case ID_TAB3: case ID_TAB4: set_page(id - ID_TAB0); break;
+    case ID_RESET_BINDS:
+        reset_binds();
+        flash = L"Controls reset to the defaults.", flash_tone = C::GOOD_WASH;
+        break;
+    case ID_PUSH_L:
+    case ID_PUSH_R:
+        if (!wstate.connected) flash = L"No racing wheel is connected.", flash_tone = C::WARN_WASH;
+        else if (!wstate.ffb) flash = L"This wheel has no force feedback.", flash_tone = C::WARN_WASH;
+        else wheel_test_pulse(id == ID_PUSH_L ? -1 : 1);
+        break;
     case ID_BROWSE: browse(); break;
     case ID_FIND: {
         std::string d = find_disc();
@@ -718,7 +1321,7 @@ void command(int id) {
         else set_disc(d), flash = L"Found " + widen(d.substr(d.find_last_of("\\/") + 1)), flash_tone = C::GOOD_WASH;
         break;
     }
-    case ID_EDIT_CONTROLS:
+    case ID_EDIT_CONTROLS: set_page(PG_CONTROLS); break;
     case ID_OPEN_INI:
         save();
         ShellExecuteA(wnd, "open", g_ini.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -749,6 +1352,11 @@ void activate(int i) {
         open_dropdown(i);
         return;
     }
+    if (w.kind == K_BIND) {
+        start_capture((w.id - ID_BIND) / 3, (w.id - ID_BIND) % 3);
+        return;
+    }
+    if (w.kind == K_SLIDER) return;
     command(w.id);
 }
 
@@ -788,6 +1396,33 @@ void key(int k, bool shift = false) {
         return;
     }
     Widget* f = focus >= 0 && focus < (int)ws.size() ? &ws[focus] : nullptr;
+    // the mapping grid: arrows move by row and column, Delete clears
+    if (f && f->kind == K_BIND && f->enabled) {
+        int act = (f->id - ID_BIND) / 3, col = (f->id - ID_BIND) % 3;
+        auto go = [&](int a, int c) {
+            for (; a >= 0 && a < NACT && c >= 0 && c < 3;) {
+                Widget* t = find(ID_BIND + a * 3 + c);
+                if (t && t->enabled) { focus = (int)(t - ws.data()); return true; }
+                if (k == VK_UP) a--; else if (k == VK_DOWN) a++; else break;
+            }
+            return false;
+        };
+        bool done = true;
+        switch (k) {
+        case VK_UP: if (!go(act - 1, col)) move_focus(-1); break;
+        case VK_DOWN: if (!go(act + 1, col)) move_focus(1); break;
+        case VK_LEFT: if (!go(act, col - 1)) move_focus(-1); break;
+        case VK_RIGHT: if (!go(act, col + 1)) move_focus(1); break;
+        case VK_DELETE: case VK_BACK: clear_bind(act, col); flash.clear(); break;
+        default: done = false;
+        }
+        if (done) { redraw(); return; }
+    }
+    if (f && f->kind == K_SLIDER && (k == VK_LEFT || k == VK_RIGHT)) {
+        f->val = std::clamp(f->val + (k == VK_LEFT ? -5 : 5), 0, f->vmax);
+        redraw();
+        return;
+    }
     switch (k) {
     case VK_TAB: move_focus(shift ? -1 : 1); break;
     case VK_UP: move_focus(-1); break;
@@ -829,7 +1464,7 @@ void poll_pad() {
         if (s.Gamepad.sThumbLX > dz) b |= XINPUT_GAMEPAD_DPAD_RIGHT;
         if (b) break;
     }
-    if (GetForegroundWindow() != wnd) { prev = b; return; }
+    if (GetForegroundWindow() != wnd || cap.act >= 0) { prev = b; return; }   // a capture takes the pad
     WORD down = b & ~prev;
     DWORD now = GetTickCount();
     const WORD dirs = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT;
@@ -842,6 +1477,7 @@ void poll_pad() {
     if (down & XINPUT_GAMEPAD_DPAD_RIGHT) key(VK_RIGHT);
     if (down & XINPUT_GAMEPAD_A) key(VK_RETURN);
     if (down & XINPUT_GAMEPAD_B) key(KEY_BACK);
+    if (down & XINPUT_GAMEPAD_X) key(VK_DELETE);
     if (down & XINPUT_GAMEPAD_LEFT_SHOULDER) key(KEY_TAB_PREV);
     if (down & XINPUT_GAMEPAD_RIGHT_SHOULDER) key(KEY_TAB_NEXT);
     if (IsWindow(wnd) && (down & XINPUT_GAMEPAD_START)) key(KEY_START);
@@ -869,6 +1505,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (k >= 0 && k < (int)ws[dd.w].opts.size() && k != dd.hl) dd.hl = k, redraw();
             return 0;
         }
+        if (slider_drag >= 0) { set_slider(slider_drag, mx); return 0; }
         int nh = hit(mx, my);
         if (nh != hover) hover = nh, redraw();
         return 0;
@@ -884,7 +1521,28 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
         kb_nav = false;
+        if (cap.act >= 0) { cancel_capture(nullptr); return 0; }
+        if (msg == WM_RBUTTONDOWN) {   // right-click clears a mapping
+            int i = hit(mx, my);
+            if (i >= 0 && ws[i].kind == K_BIND && ws[i].enabled) {
+                clear_bind((ws[i].id - ID_BIND) / 3, (ws[i].id - ID_BIND) % 3);
+                flash.clear();
+                redraw();
+            }
+            return 0;
+        }
+        if (dd.w < 0) {
+            int i = hit(mx, my);
+            if (i >= 0 && ws[i].kind == K_SLIDER) {
+                slider_drag = focus = i;
+                set_slider(i, mx);
+                SetCapture(h);
+                redraw();
+                return 0;
+            }
+        }
         if (dd.w >= 0) {
             if (inside(dd.r, mx, my)) {
                 int k = (int)((my - dd.r.top - 4) / 32);
@@ -900,6 +1558,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONUP: {
         ReleaseCapture();
+        if (slider_drag >= 0) { slider_drag = -1; redraw(); return 0; }
         int p = pressed;
         pressed = -1;
         if (p >= 0 && p == hit(mx, my)) activate(p);
@@ -911,9 +1570,25 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             Widget& w = ws[hover];
             w.val = std::clamp(w.val + (GET_WHEEL_DELTA_WPARAM(wp) < 0 ? 1 : -1), 0, (int)w.opts.size() - 1);
             redraw();
+        } else if (dd.w < 0 && hover >= 0 && ws[hover].kind == K_SLIDER) {
+            Widget& w = ws[hover];
+            w.val = std::clamp(w.val + (GET_WHEEL_DELTA_WPARAM(wp) < 0 ? -5 : 5), 0, w.vmax);
+            redraw();
         }
         return 0;
+    case WM_SYSKEYDOWN:
     case WM_KEYDOWN: {
+        if (cap.act >= 0) {   // a capture takes the keyboard
+            if (lp & (1 << 30)) return 0;   // auto-repeat of the key that started it
+            if (wp == VK_ESCAPE) cancel_capture(L"Unchanged.");
+            else if (cap.col == 1) {
+                std::string n = input_key_name((int)wp);
+                if (n.empty()) flash = L"That key cannot be bound; try another.", flash_tone = C::WARN_WASH, redraw();
+                else finish_capture("key." + n);
+            }
+            return 0;
+        }
+        if (msg == WM_SYSKEYDOWN) break;
         bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
         if (ctrl && wp == VK_TAB) key(shift ? KEY_TAB_PREV : KEY_TAB_NEXT);
         else if (ctrl && (wp == VK_NEXT || wp == VK_PRIOR)) key(wp == VK_PRIOR ? KEY_TAB_PREV : KEY_TAB_NEXT);
@@ -932,7 +1607,15 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         redraw();
         return 0;
     }
-    case WM_TIMER: poll_pad(); return 0;
+    case WM_TIMER:
+        tick_wheel();
+        poll_pad();
+        return 0;
+    case WM_DEVICECHANGE:
+        wheel_devices_changed();
+        hidpad_devices_changed();
+        break;
+    case WM_ACTIVATE: wheel_set_focus(LOWORD(wp) != WA_INACTIVE); break;
     case WM_CLOSE: DestroyWindow(h); return 0;
     case WM_DESTROY:
         KillTimer(h, 1);
@@ -940,6 +1623,45 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
+}
+
+void shot_pages(const char* prefix) {
+    if (!wic) return;
+    drop_target();
+    const UINT pw = (UINT)W, ph = (UINT)H;
+    IWICBitmap* bmp = nullptr;
+    wic->CreateBitmap(pw, ph, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bmp);
+    D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties();
+    p.dpiX = p.dpiY = 96.0f;
+    if (!bmp || FAILED(d2f->CreateWicBitmapRenderTarget(bmp, p, &rt))) { release(bmp); return; }
+    rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    rt->CreateSolidColorBrush(col(C::TEXT), &br);
+    wstate.connected = wstate.ffb = true;   // a stand-in wheel for the Wheel page
+    wstate.name = "Racing Wheel (sample)";
+    wstate.steer = 0.3f, wstate.gas = 0.7f, wstate.brake = 0.2f, wstate.buttons = 1ull << 4;
+    for (int n = 0; n <= PG_COUNT; n++) {
+        page = n < PG_COUNT ? n : PG_CONTROLS;
+        if (n == PG_COUNT) start_capture(3, 2);   // the prompt over the Controls page
+        paint();
+        cap.act = -1;
+        std::wstring path = widen(prefix) + L"_" + std::to_wstring(n) + L".png";
+        IWICStream* st = nullptr;
+        IWICBitmapEncoder* enc = nullptr;
+        IWICBitmapFrameEncode* fr = nullptr;
+        if (SUCCEEDED(wic->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+            SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
+            SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) &&
+            SUCCEEDED(fr->Initialize(nullptr))) {
+            fr->WriteSource(bmp, nullptr);
+            fr->Commit();
+            enc->Commit();
+        }
+        release(fr);
+        release(enc);
+        release(st);
+    }
+    drop_target();
+    release(bmp);
 }
 
 }  // namespace
@@ -1004,12 +1726,21 @@ bool run_launcher(const std::string& ini_path) {
                         wh, nullptr, nullptr, wc.hInstance, nullptr);
     BOOL dark = TRUE;
     DwmSetWindowAttribute(wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    COLORREF cap = RGB(0x1e, 0x26, 0x35);
-    DwmSetWindowAttribute(wnd, 35 /* DWMWA_CAPTION_COLOR */, &cap, sizeof cap);
+    COLORREF caption = RGB(0x1e, 0x26, 0x35);
+    DwmSetWindowAttribute(wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
     DragAcceptFiles(wnd, TRUE);
 
     build();
+    // Debug: GT_LAUNCHER_SHOT=<prefix> writes every page (and a capture prompt) to <prefix>_<n>.png and quits.
+    if (const char* shot = getenv("GT_LAUNCHER_SHOT")) {
+        shot_pages(shot);
+        DestroyWindow(wnd);
+        wnd = nullptr;
+        drop_target();
+        return false;
+    }
     ShowWindow(wnd, SW_SHOW);
+    wheel_init(wnd);   // live wheel status, mapping and force feedback tests
     SetTimer(wnd, 1, 33, nullptr);
 
     MSG m;
@@ -1017,6 +1748,9 @@ bool run_launcher(const std::string& ini_path) {
         TranslateMessage(&m);
         DispatchMessage(&m);
     }
+    wheel_shutdown();   // the game opens it again on its own window
+    cap = Capture{};
+    slider_drag = -1;
     drop_target();
     for (IDWriteTextFormat** f : {&f_title, &f_sub, &f_state, &f_ver, &f_tab, &f_card, &f_body, &f_bodyb, &f_hint, &f_btn,
                                   &f_play, &f_link})

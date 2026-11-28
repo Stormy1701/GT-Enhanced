@@ -18,7 +18,7 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | HD race HUD | Working (`hud_style=1`): the HUD keeps the original look, but every character (lap, position, timers, records, gear, speed, course name, countdown) is drawn at output resolution in its original colour and outline instead of the 320x240 bitmap font; the tachometer is redrawn from its exact geometry (smooth dial, numerals on their ticks, needle reading against the numerals) and the course name at the start is drawn smaller. With `hud=2` (default) the HUD sits at the sides of the 16:9 picture |
 | Xbox / DualSense / DualShock 4 / keyboard | Presented to the game as a DualShock: left stick steers, rumble from the game's motors. With `analog_triggers=1` (default) gas and brake reach the car each from its own trigger, so both can be held at once (the game's own neGcon-style analogue path, `runtime/gt_controls.cpp`) |
 | DualSense adaptive triggers | `trigger_effects=1`: brake (L2) resistance that hardens with speed, light throttle (R2) resistance that buzzes on the rev limiter; written, not yet felt on a pad |
-| Racing wheels + force feedback | DirectInput wheels (`[wheel]` in the ini): steering without dead zone, pedals as independent gas / brake, buttons mapped to pad names, force feedback (speed-sensitive centring spring, damper, the game's rumble through the rim). Written without a wheel to test on |
+| Racing wheels + force feedback | DirectInput wheels (`[wheel]` in the ini, launcher Wheel tab): steering without dead zone, pedals as independent gas / brake, buttons bound per action like any input. Force feedback from the car's own motion (chassis read every physics tick): tyre self-aligning torque from the front slip angle (cornering weight that lightens past the grip peak, pulls into the counter-steer when the rear slides), braking load, jolts toward the side that was hit, scrapes / kerbs / bumps / the game's rumble as vibration, friction and damping at parking speed, a soft lock at `steer_lock`. Each part has its own strength; `min_force` for geared wheels, `ffb_invert` if it pushes the wrong way. Effects created on a Thrustmaster wheel; the feel is tuned from headless telemetry, not yet on a real rim |
 | Borderless fullscreen | F11 / Alt+Enter or the launcher's Display mode; the choice is remembered and the mouse pointer is hidden |
 | Interior view | `interior_view=1` (`[game]`): the game's in-car camera (R1 cycles the views) moves to the driver's seat (`interior_x/y/z`, metres; default left-hand drive, -0.36 m) and gets a car interior drawn at output resolution: headliner with a folded sun visor, a thick near A-pillar at the left with the side window, belt line and door mirror beyond it, glass running to the right edge, cowl and dashboard with a defroster slot, an instrument binnacle whose rev counter and speedometer follow the car, and the top of the steering wheel turning with your steering; the game's rear-view mirror (without its black frame lines) hangs from the headliner and the HUD stays on top. `interior_view=0` gives back the original bumper-height view |
 | HD distant hills | `hd_hills=1`: every 64x32 panel of a course's ring of distant mountains is drawn from an 8x remake (`tools/hd_hills.py`: smoothed colour, a fractal ridge line instead of 8-pixel steps, gullies / scree / snow streaks and forest speckle, seamless between panels). City skylines and cloud strips stay original |
@@ -42,8 +42,14 @@ ninja -C build/bin
 build/bin/gtrecomp.exe
 ```
 
-At startup a launcher window picks the disc image and the main settings (Game / Video / System);
-`--no-launcher` or `show=0` under `[launcher]` skips it. **System > Testing > Unlock all Arcade courses**
+At startup a launcher window picks the disc image and the main settings (Game / Video / Controls /
+Wheel / System); `--no-launcher` or `show=0` under `[launcher]` skips it. **Controls** maps every
+PlayStation button plus steering, gas and brake to a controller, keyboard and wheel input: click a box
+(or Enter / A) and press the input; right-click, Delete or X clears; the same input moves off any other
+button. It writes the `[input]` bindings (`wheel.b<n>`, `wheel.hat_up`, `wheel.<axis>+/-` are wheel
+sources) and the `[wheel]` axes; older `[wheel] button_<n>` lines are converted. **Wheel** shows the wheel
+live (steering, pedals, buttons), sets the steering lock, pedal direction and each force feedback strength,
+and has test pushes to check the force direction. **System > Testing > Unlock all Arcade courses**
 (`unlock_all_tracks=1` under `[dev]`, or `--unlock-tracks`) makes all eight Arcade courses selectable
 without touching the save: it only changes the answer of the game's course-unlock check (`GTOS 0x80023C0C`).
 

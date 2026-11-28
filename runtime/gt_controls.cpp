@@ -24,6 +24,7 @@
 #include "gt_controls.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 bool gt_ai_autopilot(CPU* c, int& steer, int& gas, int& brake);   // gt_ai.cpp (debug)
@@ -32,8 +33,80 @@ float g_trig_gas = 0, g_trig_brake = 0;   // host gas / brake travel 0..1 (input
 
 namespace {
 constexpr uint32_t PAD_PORT1 = 0x800BC1F0u;
-constexpr uint32_t PLAYER_CAR = 0x800B6880u;
+constexpr uint32_t PLAYER_CAR = 0x800B6880u;   // car list entry 0 (the car object is +40)
 uint64_t ctrl_vblank = ~0ull;   // last vblank the player's controls were read
+
+// ---- chassis telemetry (force feedback)
+//
+// Car object (list entry + 40), found from RAM dumps of a driven race:
+//   +14 s16 steering as applied (+-512, + = left; speed-sensitive)
+//   +60 / +64 / +68 s32 x / z / height (1/4096 m; height is up)
+//   +72 / +80 / +88 orientation rows (3 x s16 4.12 each, 8 bytes apart); the
+//       first row's x / z (+72 / +74) is the car's forward direction on the
+//       ground: atan2(+72, +74) follows the velocity's direction on a straight
+//   +1712 / +1716 s32 velocity x / z (1/4096 m/s)
+// The world is mirrored (the matrix has a negative determinant): with
+// f = (+72, +74) the car's right is (f.z, -f.x), and the heading angle
+// atan2(f.x, f.z) grows while the car turns right.
+constexpr uint32_t CAR_OBJ = PLAYER_CAR + 40;
+struct Dyn {
+    bool valid = false;
+    uint64_t vblank = 0;
+    float heading = 0, vx = 0, vz = 0, h = 0, vh = 0;
+    CarTelemetry t;   // the chassis fields
+} dyn;
+
+float wrap_pi(float a) {
+    while (a > 3.14159265f) a -= 6.2831853f;
+    while (a < -3.14159265f) a += 6.2831853f;
+    return a;
+}
+
+void track_chassis(uint64_t vblank) {
+    auto s16 = [](uint32_t a) { return (float)(int16_t)mem_r16(a); };
+    auto s32 = [](uint32_t a) { return (float)(int32_t)mem_r32(a); };
+    float fx = s16(CAR_OBJ + 72), fz = s16(CAR_OBJ + 74);
+    float fl = std::sqrt(fx * fx + fz * fz);
+    if (fl < 1000.0f) { dyn.valid = false; return; }
+    fx /= fl, fz /= fl;
+    float heading = std::atan2(fx, fz);
+    float vx = s32(CAR_OBJ + 1712) / 4096.0f, vz = s32(CAR_OBJ + 1716) / 4096.0f;
+    float h = s32(CAR_OBJ + 68) / 4096.0f;
+    CarTelemetry& t = dyn.t;
+    t.v_long = vx * fx + vz * fz;
+    t.v_lat = vx * fz - vz * fx;
+    t.steer_cmd = std::clamp(-s16(CAR_OBJ + 14) / 512.0f, -1.0f, 1.0f);   // +14 is + = left
+    uint64_t gap = vblank - dyn.vblank;
+    if (dyn.valid && gap > 0 && gap <= 8) {
+        float dt = gap / 60.0f;
+        float ax = (vx - dyn.vx) / dt, az = (vz - dyn.vz) / dt;
+        t.yaw_rate = wrap_pi(heading - dyn.heading) / dt;
+        t.a_long = ax * fx + az * fz;
+        t.a_lat = ax * fz - az * fx;
+        float vh = (h - dyn.h) / dt;
+        // a landing or a kerb shows as a step in vertical speed; a respawn as a jump in height
+        t.a_vert = std::fabs(h - dyn.h) > 2.0f ? 0.0f : std::clamp((vh - dyn.vh) / dt, -200.0f, 200.0f);
+        dyn.vh = std::fabs(h - dyn.h) > 2.0f ? 0.0f : vh;
+        // A hit: more change in velocity in one tick than grip or brakes give
+        // (~1.3 g at most), and not a respawn (a reset puts the car at rest).
+        float dv = std::sqrt((vx - dyn.vx) * (vx - dyn.vx) + (vz - dyn.vz) * (vz - dyn.vz));
+        float limit = 14.0f * dt + 0.8f;
+        if (dv > limit && dv < 60.0f) {
+            t.impact_seq++;
+            t.impact = dv;
+            // the push is away from the side that was hit
+            float side = -(t.a_lat) / std::max(1.0f, std::sqrt(t.a_lat * t.a_lat + t.a_long * t.a_long));
+            t.impact_side = std::clamp(side, -1.0f, 1.0f);
+        }
+    } else {
+        t.yaw_rate = t.a_long = t.a_lat = t.a_vert = 0;
+        dyn.vh = 0;
+    }
+    dyn.valid = true;
+    dyn.vblank = vblank;
+    dyn.heading = heading;
+    dyn.vx = vx, dyn.vz = vz, dyn.h = h;
+}
 }  // namespace
 
 extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
@@ -49,6 +122,15 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
             mem_w8(pad + 85, (uint8_t)ap_brake);
             mem_w16(pad + 80, mem_r16(pad + 80) & ~0x000Fu);
         }
+        // Debug: GT_FAKE_STEER=F,S holds analogue steering S (-128..127, + = right) from vblank F on.
+        static const char* fs = getenv("GT_FAKE_STEER");
+        unsigned long long f0;
+        int st;
+        if (fs && sscanf(fs, "%llu,%d", &f0, &st) == 2 && ctrl_vblank >= f0) {
+            mem_w8(pad + 82, (uint8_t)(mem_r8(pad + 82) | 0x01));
+            mem_w8(pad + 83, (uint8_t)(int8_t)std::clamp(st, -128, 127));
+            mem_w16(pad + 80, mem_r16(pad + 80) & ~0x0003u);
+        }
         if (g_cfg.analog_triggers) {
             uint8_t flags = mem_r8(pad + 82);
             uint16_t btn = mem_r16(pad + 80);
@@ -63,6 +145,15 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
         }
     }
     orig(c);
+    if (pad == PAD_PORT1 && src == 1) track_chassis(ctrl_vblank);
+    // Debug: GT_FFBLOG=1 logs the chassis telemetry every physics tick.
+    static const bool flog = getenv("GT_FFBLOG") != nullptr;
+    if (flog && pad == PAD_PORT1 && src == 1) {
+        const CarTelemetry& t = dyn.t;
+        rt_log(0, "ffb vb=%llu vl=%.2f vt=%.2f r=%.3f al=%.2f at=%.2f av=%.1f st=%.3f imp=%u/%.1f/%.2f",
+               (unsigned long long)ctrl_vblank, t.v_long, t.v_lat, t.yaw_rate, t.a_long, t.a_lat, t.a_vert,
+               t.steer_cmd, t.impact_seq, t.impact, t.impact_side);
+    }
     // Debug: GT_TELEMETRY=1 logs the player's car and controls twice a second.
     static const bool tlog = getenv("GT_TELEMETRY") != nullptr;
     static unsigned tn;
@@ -78,6 +169,7 @@ CarTelemetry gt_car_telemetry() {
     CarTelemetry t;
     uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
     if (ctrl_vblank == ~0ull || now - ctrl_vblank > 8) return t;
+    if (dyn.valid) t = dyn.t;
     t.driving = true;
     t.speed = (float)(int16_t)mem_r16(PLAYER_CAR + 76);
     t.rpm = (float)(int16_t)mem_r16(PLAYER_CAR + 78);
@@ -133,5 +225,6 @@ bool gt_interior_active(float* steer) {
 
 void gt_controls_exec() {
     ctrl_vblank = ~0ull;
+    dyn = Dyn{};
     interior_vblank = ~0ull;
 }
