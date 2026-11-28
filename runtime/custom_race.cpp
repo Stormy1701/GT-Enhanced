@@ -5,12 +5,14 @@
 // +4 items; items 8 bytes {flags, label}, the labels plain text) gets a
 // seventh item, "Custom Race", from an item array in extension RAM. Its input
 // (0x80022AF0 (menu, pad) -> item, -1 nothing, -2 back) is read by
-// 0x80019BB4, which runs the item's action; picking ours returns -1 and opens
-// the runtime's Custom Race screen (car, course, laps, tyre wear, difficulty,
-// transmission; the game waits meanwhile). Start returns Single Race (0) on
-// the next call, and the runtime presses Cross through the screens that
-// follow (difficulty, manufacturer, car, style, transmission, course) behind
-// a "starting" card; everything they set is replaced in GTMAIN.
+// 0x80019BB4, which runs the item's action; picking ours opens the runtime's
+// Custom Race screen (car, course, laps, tyre wear, difficulty, transmission)
+// and returns Single Race (0), and the runtime presses Cross through
+// difficulty and manufacturer to the game's car screen, where the game runs
+// on (music and all) under our screen, turning the chosen car (any car: see
+// the showroom below). Start presses Cross on (car, style, transmission,
+// course) behind a "starting" card; everything they set is replaced in
+// GTMAIN. Back presses Triangle back to the Arcade menu.
 //
 // Race (GTMAIN). The set-up block 0x800CB824 (part of the save data that
 // comes from GTOS through SPU RAM, read by 0x80069F1C): +1 race mode (0
@@ -31,9 +33,11 @@
 // (checked against the real cars: R33 GT-R 280 PS / 1530 kg, NSX 277 / 1365,
 // GTO twin turbo 281 / 1710, Chaser 280 / 1470, Corvette '67 438 / 1540).
 // Car names: Pascal strings by id at *(0x800C0C4C) (0 = the GT logo; a 0x7F
-// first character marks a race version). Ids run 1..343; the race versions
-// and LM cars have no parts of their own in this database (they all come out
-// as the first car's record) and are not offered. The table is built once, the
+// first character marks a race car). Ids run 1..343. The player's car comes
+// from set 1, which has the race cars (Castrol Supra GT, LM cars ...); the
+// opponents' set 3 has road cars only, so race cars are never rivals. The
+// racing-modified versions of road cars have no parts of their own (they
+// come out as the first car's record) and are not offered. The table is built once, the
 // first time GTMAIN builds opponents (any race or demo), into
 // saves/car_table.txt.
 //
@@ -51,8 +55,11 @@
 
 extern "C" void gtmain_8001e580(CPU* c);
 extern "C" void gtmain_8006bab4(CPU* c);
+extern "C" void gtmain_8006b648(CPU* c);
+extern "C" void gtmain_8006b778(CPU* c);
 void events_freeze(CPU* c);
 void events_thaw(CPU* c);
+bool iso_find(const std::string& name, uint32_t* lba, uint32_t* size);
 
 namespace {
 
@@ -102,8 +109,17 @@ const Course kCourses[] = {
 };
 constexpr int N_COURSES = (int)(sizeof kCourses / sizeof kCourses[0]);
 
-struct CarInfo { std::string name; int ps = 0, kg = 0, redline = 0; bool race = false, offered = false; };
+// offered: drivable in Custom Race; opp: also in the opponents' car set, so
+// it can be a rival.
+struct CarInfo { std::string name; int ps = 0, kg = 0, redline = 0; bool race = false, opp = false, offered = false; };
 std::vector<CarInfo> g_cars;                       // by id; empty until known
+bool g_table_old = false;                          // read from an older car_table.txt: build it again
+constexpr int TABLE_VERSION = 2;
+// The database's car sets (db +16 + 12 * set): the player's car comes from
+// set 1 (2 with the flag at set-up +5), the opponents' from set 3. Set 3
+// holds only the road cars; sets 1 and 2 also have the race cars (Castrol
+// Supra GT, the LM cars, Viper GTS-R ...).
+constexpr uint32_t PLAYER_SET = 1;
 
 struct Settings { int car = 0, course = 0, laps = 3, wear = 1, diff = 1, trans = 0; } g_set;
 
@@ -122,15 +138,28 @@ const char* module() {
     return m ? m : "";
 }
 
-void mark_offered(std::vector<CarInfo>& t) {
-    // the first car's record stands in for cars with no parts of their own
+// Cars the database has no entry for come out as its first car's record: a
+// new table stores them with no power and weight; an old one is checked for
+// the first car's numbers.
+void mark_offered(std::vector<CarInfo>& t, bool old_table) {
     const CarInfo* ref = nullptr;
-    for (size_t id = 1; id < t.size(); id++)
+    for (size_t id = 1; old_table && id < t.size(); id++)
         if (!t[id].name.empty()) { ref = &t[id]; break; }
     for (size_t id = 1; id < t.size(); id++) {
         CarInfo& c = t[id];
         bool stand_in = ref && &c != ref && c.ps == ref->ps && c.kg == ref->kg && c.redline == ref->redline;
-        c.offered = !c.name.empty() && !c.race && !stand_in && c.ps > 0 && c.kg > 0;
+        c.offered = !c.name.empty() && !stand_in && c.ps > 0 && c.kg > 0;
+        c.opp = c.opp && c.offered;
+    }
+    // a second id for the same car (same name and numbers): offer one
+    for (size_t id = 1; id < t.size(); id++) {
+        if (!t[id].offered) continue;
+        for (size_t k = 1; k < id; k++)
+            if (t[k].offered && t[k].name == t[id].name && t[k].ps == t[id].ps && t[k].kg == t[id].kg) {
+                if (t[id].opp && !t[k].opp) std::swap(t[k].opp, t[id].opp);
+                t[id].offered = t[id].opp = false;
+                break;
+            }
     }
 }
 
@@ -140,20 +169,28 @@ bool load_table() {
     if (!f) return false;
     std::vector<CarInfo> t(N_CARS);
     char line[256];
-    int n = 0;
+    int n = 0, version = 1;
     while (fgets(line, sizeof line, f)) {
-        int id, ps, kg, red, race;
-        char name[128] = "";
-        if (sscanf(line, "%d %d %d %d %d %127[^\n]", &id, &ps, &kg, &red, &race, name) < 5) continue;
+        if (sscanf(line, "; version %d", &version) == 1) continue;
+        int id, ps, kg, red, race, opp = 1, used = 0;
+        if (version >= 2) {
+            if (sscanf(line, "%d %d %d %d %d %d %n", &id, &ps, &kg, &red, &race, &opp, &used) < 6 || !used) continue;
+        } else if (sscanf(line, "%d %d %d %d %d %n", &id, &ps, &kg, &red, &race, &used) < 5 || !used) {
+            continue;
+        }
         if (id <= 0 || id >= N_CARS) continue;
-        std::string nm = name;
-        while (!nm.empty() && (nm.back() == ' ' || nm.back() == '\r')) nm.pop_back();
-        t[(size_t)id] = {nm, ps, kg, red, race != 0, false};
+        std::string nm = line + used;
+        while (!nm.empty() && (nm.back() == ' ' || nm.back() == '\r' || nm.back() == '\n')) nm.pop_back();
+        t[(size_t)id] = {nm, ps, kg, red, race != 0, opp != 0, false};
         n++;
     }
+    g_table_old = version < TABLE_VERSION;
+    if (g_table_old)   // the old table has road cars only (all of them rivals) until it is built again
+        for (CarInfo& ci : t)
+            if (ci.race) ci.name.clear();
     fclose(f);
     if (n < 100) return false;
-    mark_offered(t);
+    mark_offered(t, g_table_old);
     g_cars = std::move(t);
     return true;
 }
@@ -183,10 +220,29 @@ void build_table(CPU* c, uint32_t db, uint32_t set) {
     events_freeze(c);
     std::vector<CarInfo> t(N_CARS);
     for (int id = 1; id < N_CARS; id++) {
+        // in the opponents' set under its own code? (0x8006B648 id -> code,
+        // 0x8006B778 (code, db, set) -> entry or -1)
+        c->r[29] = (r[29] - 512) & ~7u;
+        c->r[4] = (uint32_t)id;
+        gtmain_8006b648(c);
+        c->r[4] = c->r[2];
+        c->r[5] = db;
+        c->r[6] = set;
+        gtmain_8006b778(c);
+        bool opp = (int32_t)c->r[2] >= 0;
+        c->r[29] = (r[29] - 512) & ~7u;
+        c->r[4] = (uint32_t)id;
+        gtmain_8006b648(c);
+        c->r[4] = c->r[2];
+        c->r[5] = db;
+        c->r[6] = PLAYER_SET;
+        gtmain_8006b778(c);
+        bool found = (int32_t)c->r[2] >= 0;
+        // the record as the player gets it
         c->r[29] = (r[29] - 512) & ~7u;
         c->r[4] = (uint32_t)id;
         c->r[5] = db;
-        c->r[6] = set;
+        c->r[6] = PLAYER_SET;
         gtmain_8001e580(c);
         uint32_t parts = c->r[2];
         for (uint32_t k = 0; k < 386; k++) mem_w8(EXT_REC + k, 0);
@@ -196,6 +252,7 @@ void build_table(CPU* c, uint32_t db, uint32_t set) {
         c->r[6] = db;
         gtmain_8006bab4(c);
         CarInfo& p = t[(size_t)id];
+        p.opp = opp;
         std::string nm = car_name(id);
         p.race = !nm.empty() && (uint8_t)nm[0] == 0x7F;
         if (p.race) nm.erase(0, 1);
@@ -209,21 +266,25 @@ void build_table(CPU* c, uint32_t db, uint32_t set) {
             best = std::max(best, mem_r16(EXT_REC + 318 + 2 * (uint32_t)i) / 100.0 * rpm / 716.2);
         }
         p.ps = (int)std::lround(best);
+        if (!found) p.ps = p.kg = 0;
     }
     std::copy(r, r + 32, c->r);
     c->hi = hi; c->lo = lo;
     c->cycles = cyc;
     events_thaw(c);
     if (FILE* f = fopen(table_path().c_str(), "w")) {
-        fprintf(f, "; Gran Turismo cars (id ps kg redline race name), read from the game's car data\n");
+        fprintf(f, "; Gran Turismo cars (id ps kg redline race rival name), read from the game's car data\n");
+        fprintf(f, "; version %d\n", TABLE_VERSION);
         for (int id = 1; id < N_CARS; id++) {
             const CarInfo& p = t[(size_t)id];
-            fprintf(f, "%d %d %d %d %d %s\n", id, p.ps, p.kg, p.redline, p.race ? 1 : 0, p.name.c_str());
+            fprintf(f, "%d %d %d %d %d %d %s\n", id, p.ps, p.kg, p.redline, p.race ? 1 : 0, p.opp ? 1 : 0,
+                    p.name.c_str());
         }
         fclose(f);
     }
-    mark_offered(t);
+    mark_offered(t, false);
     g_cars = std::move(t);
+    g_table_old = false;
     int n = 0;
     for (const CarInfo& ci : g_cars) n += ci.offered;
     rt_log(0, "custom race: car table built (%d cars offered)", n);
@@ -290,7 +351,7 @@ std::vector<int> pick_opponents() {
     double target = pw(g_set.car) * kDiff[g_set.diff];
     std::vector<int> cand;
     for (int id = 1; id < (int)g_cars.size(); id++)
-        if (g_cars[(size_t)id].offered && id != g_set.car && g_cars[(size_t)id].name != g_cars[(size_t)g_set.car].name)
+        if (g_cars[(size_t)id].opp && id != g_set.car && g_cars[(size_t)id].name != g_cars[(size_t)g_set.car].name)
             cand.push_back(id);
     std::sort(cand.begin(), cand.end(), [&](int a, int b) {
         return std::fabs(std::log(pw(a) / target)) < std::fabs(std::log(pw(b) / target));
@@ -323,6 +384,171 @@ double grip_of(const Tyres& t) {
 }  // namespace
 
 // ---- GTOS: the Arcade menu item ------------------------------------------------
+//
+// While the Custom Race screen is up the game keeps running (its music plays
+// on) on its own car screen, which turns the car being chosen: the runtime
+// picks Single Race and presses Cross through difficulty and manufacturer,
+// then holds the pad; Back presses Triangle back to the Arcade menu. Start
+// presses Cross on through the car, style, transmission and course screens.
+
+namespace {
+
+constexpr uint32_t OS_CTX_PTR = 0x80078638;   // screen stack (front_end.cpp)
+constexpr uint32_t SCR_ARCADE = 0x8004E3F4, SCR_DIFF = 0x8004E410, SCR_MAKER = 0x8004E42C, SCR_CAR = 0x8004E448;
+constexpr uint32_t CAR_STEP = 0x80079360, CAR_COLOUR = 0x80079320;
+constexpr uint16_t PAD_CROSS = 0x4000, PAD_TRIANGLE = 0x1000;
+
+enum Nav { NAV_NONE, NAV_ENTER, NAV_AT_CAR, NAV_LEAVE };
+Nav g_nav = NAV_NONE;
+bool g_enter_sent = false;     // the Arcade menu has returned Single Race
+int g_saved_colour = -1;       // the car screen's colour before ours (car colour 0 exists for every car)
+uint64_t g_nav_vblank = 0;
+
+uint32_t top_screen() {
+    if (strcmp(module(), "gtos") != 0) return 0;
+    uint32_t ctx = mem_r32(OS_CTX_PTR);
+    if (ctx < 0x80010000u || ctx >= 0x80200000u) return 0;
+    int depth = (int8_t)mem_r8(ctx + 256);
+    if (depth < 1 || depth > 15) return 0;
+    return mem_r32(ctx + 192 + 4 * (uint32_t)depth);
+}
+
+// ---- the showroom: any car on the game's car screen
+//
+// The car screen preloads a maker's four cars (CARCADE.DAT, packed model +
+// texture each) into slot structs 0x800788A0 + 80 * slot + 20 * k: {+0 model,
+// +4 model size unpacked, +8 texture, +12 texture size, +16 loaded}, k =
+// 0x8004E38C[4 * maker + car]. 0x80018274 (maker, car, slot) shows one: a
+// state byte 0x80076386 + slot steps 0..8 (5 unpacks the model into a 48 KB
+// buffer, 6 sets it up, 7 unpacks the texture and loads it into VRAM). Every
+// CARCADE.DAT item is a copy of a CAR.DAT one, where car id n is items 2n
+// (model) and 2n + 1 (texture, all colours); so pointing the shown car's
+// struct at a CAR.DAT car (copied to extension RAM) and restarting the state
+// machine shows that car.
+constexpr uint32_t SHOW_SLOTS = 0x800788A0, SHOW_STATE = 0x80076386, SHOW_ORDER = 0x8004E38C;
+constexpr uint32_t EXT_SHOW_MODEL = EXT_CUSTOM + 0x1000, EXT_SHOW_TEX = EXT_CUSTOM + 0x5000;
+constexpr uint32_t SHOW_MODEL_MAX = 0x4000, SHOW_TEX_MAX = 0x6000;
+constexpr int CARDAT_ITEMS = 1376;
+
+struct Patch { bool on = false; uint32_t at = 0; uint32_t orig[4] = {}; int shown = 0; };
+Patch g_patch[2];
+int g_show_want = 0;         // the car to show (the setup's, or the list cursor's)
+int g_show_loaded = 0;       // the car in extension RAM
+uint32_t g_show_size[2] = {};
+
+struct CarDat { uint32_t lba = 0; std::vector<uint32_t> item; bool ok = false, tried = false; } g_cardat;
+
+bool read_bytes(uint32_t lba, uint32_t off, uint32_t n, uint8_t* out) {
+    uint8_t raw[2352];
+    for (uint32_t done = 0; done < n;) {
+        uint32_t pos = off + done, sec = pos / 2048, in = pos % 2048, k = std::min(n - done, 2048 - in);
+        if (!g_disc.read_sector(lba + sec, raw)) return false;
+        memcpy(out + done, raw + 24 + in, k);
+        done += k;
+    }
+    return true;
+}
+
+bool cardat_open() {
+    if (g_cardat.tried) return g_cardat.ok;
+    g_cardat.tried = true;
+    uint32_t size = 0;
+    if (!iso_find("CAR.DAT", &g_cardat.lba, &size)) return false;
+    std::vector<uint8_t> h(16 + 12 * CARDAT_ITEMS);
+    if (!read_bytes(g_cardat.lba, 0, (uint32_t)h.size(), h.data()) || memcmp(h.data(), "@(#)GT-ARC", 10) != 0) return false;
+    uint16_t n;
+    memcpy(&n, &h[14], 2);
+    if (n != CARDAT_ITEMS) return false;
+    g_cardat.item.resize(3 * (size_t)n);
+    memcpy(g_cardat.item.data(), &h[16], 12 * (size_t)n);
+    g_cardat.ok = true;
+    return true;
+}
+
+// Car id's model and texture into extension RAM.
+bool show_load(int id) {
+    if (id == g_show_loaded) return true;
+    if (!cardat_open() || id <= 0 || 2 * id + 1 >= CARDAT_ITEMS) return false;
+    const uint32_t dst[2] = {EXT_SHOW_MODEL, EXT_SHOW_TEX}, max[2] = {SHOW_MODEL_MAX, SHOW_TEX_MAX};
+    std::vector<uint8_t> buf;
+    for (int i = 0; i < 2; i++) {
+        const uint32_t* it = &g_cardat.item[3 * (size_t)(2 * id + i)];
+        if (it[1] == 0 || it[1] > max[i] || it[2] > 0xC000) return false;
+        buf.resize(it[1]);
+        if (!read_bytes(g_cardat.lba, it[0], it[1], buf.data())) return false;
+        for (uint32_t k = 0; k < it[1]; k++) mem_w8(dst[i] + k, buf[k]);
+        g_show_size[i] = it[2];
+    }
+    g_show_loaded = id;
+    return true;
+}
+
+void show_restore(bool write) {
+    for (int s = 0; s < 2; s++) {
+        Patch& p = g_patch[s];
+        if (!p.on) continue;
+        if (write && strcmp(module(), "gtos") == 0) {
+            for (int i = 0; i < 4; i++) mem_w32(p.at + 4 * (uint32_t)i, p.orig[i]);
+            mem_w8(SHOW_STATE + (uint32_t)s, 0);
+        }
+        p = Patch{};
+    }
+}
+
+bool showroom_on() { return g_phase == PANEL && g_nav == NAV_AT_CAR; }
+
+void set_nav(Nav n) {
+    if (g_nav == NAV_AT_CAR && n != NAV_AT_CAR) {
+        show_restore(true);
+        if (g_saved_colour >= 0) mem_w8(CAR_COLOUR, (uint8_t)g_saved_colour);
+        g_saved_colour = -1;
+    }
+    g_nav = n;
+    g_nav_vblank = vblank();
+}
+
+}  // namespace
+
+// 0x80018274 (maker, car, slot): the car screen shows a car.
+extern "C" void hook_showroom_car(CPU* c, RecompFunc orig) {
+    uint32_t maker = c->r[4], car = c->r[5], slot = c->r[6];
+    if (showroom_on() && maker < 10 && car < 4 && slot < 2 && car_ok(g_show_want)) {
+        int k = (int8_t)mem_r8(SHOW_ORDER + 4 * maker + car);
+        uint32_t at = SHOW_SLOTS + 80 * slot + 20 * (uint32_t)std::clamp(k, 0, 3);
+        Patch& p = g_patch[slot];
+        if (mem_r8(at + 16) && show_load(g_show_want)) {   // the game's own load of that car is done
+            if (p.on && p.at != at) {                       // another car: put the last one back
+                for (int i = 0; i < 4; i++) mem_w32(p.at + 4 * (uint32_t)i, p.orig[i]);
+                p.on = false;
+            }
+            if (!p.on) {
+                p.on = true;
+                p.at = at;
+                for (int i = 0; i < 4; i++) p.orig[i] = mem_r32(at + 4 * (uint32_t)i);
+                p.shown = 0;
+            }
+            if (p.shown != g_show_loaded) {
+                mem_w32(at + 0, EXT_SHOW_MODEL);
+                mem_w32(at + 4, g_show_size[0]);
+                mem_w32(at + 8, EXT_SHOW_TEX);
+                mem_w32(at + 12, g_show_size[1]);
+                mem_w8(SHOW_STATE + slot, 0);
+                p.shown = g_show_loaded;
+            }
+        }
+    }
+    orig(c);
+}
+
+// The game's car screen shows car `id` (its model and texture are in).
+bool custom_race_showroom_ready(int id) {
+    if (!showroom_on() || top_screen() != SCR_CAR) return false;
+    for (int s = 0; s < 2; s++)
+        if (g_patch[s].on && g_patch[s].shown == id && mem_r8(SHOW_STATE + (uint32_t)s) >= 8) return true;
+    return false;
+}
+
+void custom_race_show_car(int id) { g_show_want = id; }
 
 bool custom_race_panel_open() { return g_phase == PANEL; }
 
@@ -342,11 +568,19 @@ static void install_menu_item() {
 
 static void start_race() {
     save_settings();
-    g_phase = START;
+    // still on the Arcade menu: it returns Single Race first (hook_menu_input)
+    g_phase = g_nav == NAV_ENTER && !g_enter_sent ? START : PRESSING;
     g_phase_vblank = vblank();
+    g_nav = NAV_NONE;   // the car screen keeps the chosen car while Cross goes on
     rt_log(0, "custom race: car %d (%s), %s, %d laps, tyre wear %d, difficulty %d, %s", g_set.car,
            car_ok(g_set.car) ? g_cars[(size_t)g_set.car].name.c_str() : "?", kCourses[g_set.course].file, g_set.laps,
            g_set.wear, g_set.diff, g_set.trans ? "MT" : "AT");
+}
+
+// The screen's Back: to the Arcade menu.
+static void close_panel() {
+    save_settings();
+    set_nav(NAV_LEAVE);
 }
 
 static void open_panel() {
@@ -356,6 +590,9 @@ static void open_panel() {
         std::vector<int> v = offered_cars();
         if (!v.empty()) g_set.car = v[0];
     }
+    g_show_want = g_set.car;
+    g_enter_sent = false;
+    set_nav(NAV_ENTER);
     // Debug / headless: GT_CUSTOM=car,course,laps,wear,difficulty,transmission starts at once.
     if (const char* e = getenv("GT_CUSTOM")) {
         Settings s = g_set;
@@ -366,7 +603,8 @@ static void open_panel() {
         start_race();
         return;
     }
-    g_phase = g_cfg.headless ? IDLE : PANEL;
+    if (g_cfg.headless && !getenv("GT_CUSTOM_PANEL")) { g_nav = NAV_NONE; return; }
+    g_phase = PANEL;
 }
 
 // 0x80022A18 (menu): draw a menu list. The Arcade menu gets its seventh item.
@@ -380,7 +618,16 @@ extern "C" void hook_menu_input(CPU* c, RecompFunc orig) {
     uint32_t menu = c->r[4];
     if (menu != OS_ARCADE_MENU) { orig(c); return; }
     install_menu_item();
-    if (g_phase == PANEL) { c->r[2] = (uint32_t)-1; return; }   // the game waits under our screen
+    if (g_phase == PANEL) {
+        if (g_nav == NAV_ENTER && !g_enter_sent) {   // on to the car screen
+            g_enter_sent = true;
+            mem_w8(OS_ARCADE_MENU + 1, 0);
+            c->r[2] = 0;   // Single Race
+            return;
+        }
+        c->r[2] = (uint32_t)-1;
+        return;
+    }
     if (g_phase == START) {
         mem_w8(OS_ARCADE_MENU + 1, 0);
         c->r[2] = 0;   // Single Race
@@ -395,19 +642,88 @@ extern "C" void hook_menu_input(CPU* c, RecompFunc orig) {
     }
 }
 
-// Pad buttons pressed for the player while a Custom Race starts (active low
-// bits as the pad reports them; 0 = leave the pad alone). Returns true while
-// the runtime drives the pad.
+// Debug (headless too): GT_CUSTOM_PANEL=ID@V,...,back@V,start@V opens the
+// screen; V counts vblanks from the car screen: choose car ID, Back, Start.
+static void debug_panel_script() {
+    static const char* e = getenv("GT_CUSTOM_PANEL");
+    static uint64_t at_car = 0;
+    static size_t done = 0;
+    if (!e) return;
+    if (g_nav != NAV_AT_CAR) { at_car = 0; return; }
+    if (!at_car) { at_car = vblank(); done = 0; }
+    uint64_t t = vblank() - at_car;
+    size_t i = 0;
+    for (const char* p = e; *p; i++) {
+        char what[16] = "";
+        unsigned long long v = 0;
+        int n = 0;
+        if (sscanf(p, "%15[^@]@%llu%n", what, &v, &n) < 2) break;
+        p += n;
+        if (*p == ',') p++;
+        if (i < done || t < v) continue;
+        done = i + 1;
+        rt_log(0, "custom race debug: %s at %llu", what, t);
+        if (!strcmp(what, "back")) { close_panel(); return; }
+        if (!strcmp(what, "start")) { start_race(); return; }
+        g_show_want = atoi(what);
+        if (car_ok(g_show_want)) g_set.car = g_show_want;
+    }
+}
+
+// Pad buttons pressed for the player while the Custom Race screen is up or a
+// race starts (active low bits as the pad reports them; 0 = nothing held).
+// Returns true while the runtime drives the pad.
 bool custom_race_pad(uint16_t& pressed) {
-    if (g_phase != PRESSING) return false;
-    uint64_t t = vblank() - g_phase_vblank;
-    pressed = (t % 40) >= 20 && (t % 40) < 28 ? 0x4000 : 0;   // Cross, 8 of every 40 vblanks
-    if (t > 60 * 60) g_phase = IDLE;                           // a minute without a race: give up
+    pressed = 0;
+    if (g_phase == PRESSING) {
+        uint64_t t = vblank() - g_phase_vblank;
+        pressed = (t % 40) >= 20 && (t % 40) < 28 ? PAD_CROSS : 0;   // Cross, 8 of every 40 vblanks
+        if (t > 60 * 60) g_phase = IDLE;                               // a minute without a race: give up
+        return true;
+    }
+    if (g_phase != PANEL) return false;
+    debug_panel_script();
+    if (g_phase != PANEL) return g_phase == PRESSING;
+    uint32_t top = top_screen();
+    uint64_t t = vblank() - g_nav_vblank;
+    bool pulse = (t % 30) >= 12 && (t % 30) < 20;   // 8 of every 30 vblanks
+    switch (g_nav) {
+    case NAV_ENTER:
+        if (top == SCR_CAR) {
+            set_nav(NAV_AT_CAR);
+            g_saved_colour = mem_r8(CAR_COLOUR);
+            mem_w8(CAR_COLOUR, 0);
+        } else if (g_enter_sent && (top == SCR_DIFF || top == SCR_MAKER) && pulse) {
+            pressed = PAD_CROSS;
+        } else if (t > 20 * 60) {
+            set_nav(NAV_LEAVE);   // never got there
+        }
+        break;
+    case NAV_AT_CAR:
+        if (top != SCR_CAR) break;
+        if ((int8_t)mem_r8(CAR_STEP) != 1 && pulse) pressed = PAD_TRIANGLE;   // went on to the style: back to the car
+        break;
+    case NAV_LEAVE:
+        if (top == SCR_ARCADE || !top) {
+            if (t > 20 && (t % 30) < 12) {   // nothing held: the Arcade menu, Custom Race under the cursor
+                mem_w8(OS_ARCADE_MENU + 1, CUSTOM_ITEM);
+                g_phase = IDLE;
+                g_nav = NAV_NONE;
+                return false;
+            }
+        } else if (pulse) {
+            pressed = PAD_TRIANGLE;
+        }
+        if (t > 20 * 60) { g_phase = IDLE; g_nav = NAV_NONE; }
+        break;
+    default: break;
+    }
     return true;
 }
 
 // A new executable: GTMAIN starts the Custom Race; anything else ends it.
 void custom_race_exec(const char* mod) {
+    show_restore(false);   // the old executable's memory is gone
     bool main = mod && strcmp(mod, "gtmain") == 0;
     if (main && (g_phase == PRESSING || g_phase == START)) {
         g_phase = RACING;
@@ -416,6 +732,8 @@ void custom_race_exec(const char* mod) {
     } else if (!main) {
         if (g_phase == RACING) g_phase = IDLE;
     }
+    if (g_phase == PANEL) g_phase = IDLE;
+    g_nav = NAV_NONE;
 }
 
 bool custom_race_active() { return g_phase == RACING; }
@@ -445,7 +763,7 @@ void custom_race_save_loaded() {
 // 0x8001E8DC (db, set): the opponents' car records. The car table is built
 // here the first time (any race or demo).
 extern "C" void hook_opponent_records(CPU* c, RecompFunc orig) {
-    if (g_cars.empty() && !load_table()) build_table(c, c->r[4], c->r[5]);
+    if ((g_cars.empty() && !load_table()) || g_table_old) build_table(c, c->r[4], c->r[5]);
     orig(c);
 }
 
@@ -525,8 +843,8 @@ namespace {
 // The car list is grouped by maker (GTMAIN keeps each maker's cars together).
 struct MakerRange { int lo, hi; const char* name; };
 const MakerRange kMakerIds[] = {
-    {1, 47, "MAZDA"}, {48, 58, "CHEVROLET"}, {59, 65, "DODGE"}, {66, 116, "HONDA"}, {117, 123, "ASTON MARTIN"},
-    {127, 168, "MITSUBISHI"}, {169, 242, "NISSAN"}, {243, 277, "SUBARU"}, {278, 337, "TOYOTA"}, {338, 343, "TVR"},
+    {1, 47, "MAZDA"}, {48, 57, "CHEVROLET"}, {58, 65, "DODGE"}, {66, 116, "HONDA"}, {117, 123, "ASTON MARTIN"},
+    {127, 168, "MITSUBISHI"}, {169, 242, "NISSAN"}, {243, 277, "SUBARU"}, {278, 336, "TOYOTA"}, {337, 343, "TVR"},
 };
 constexpr int N_MAKERS = (int)(sizeof kMakerIds / sizeof kMakerIds[0]);
 int maker_of(int id) {
@@ -552,7 +870,7 @@ const char* kWear[3] = {"Off", "Normal", "Fast"};
 const char* kDiff[3] = {"Easy", "Matched", "Hard"};
 const char* kTrans[2] = {"Automatic", "Manual"};
 const char* kHelp[N_ROWS] = {
-    "Any of the game's road cars. Select opens the full list.",
+    "Any of the game's cars, race cars too. Select opens the full list.",
     "Every circuit, forwards and reversed (II), the Test Course and Sunset Coast Road.",
     "From a single lap to fifty.",
     "Grip fades with distance and wheelspin. Fast wears a set out in a few laps.",
@@ -605,8 +923,8 @@ void open_list() {
 
 }  // namespace
 
-bool custom_race_panel_update(const MenuInput& in) {
-    if (g_phase != PANEL) return false;
+namespace {
+bool panel_input(const MenuInput& in) {
     if (g_car_list) {
         std::vector<int> v = maker_cars(g_list_maker);
         int n = (int)v.size();
@@ -625,7 +943,7 @@ bool custom_race_panel_update(const MenuInput& in) {
         if (in.back || in.toggle) g_car_list = false;
         return true;
     }
-    if (in.back || in.toggle) { save_settings(); g_phase = IDLE; return false; }
+    if (in.back || in.toggle) { close_panel(); return false; }
     if (in.up) g_row = (g_row + N_ROWS - 1) % N_ROWS;
     if (in.down) g_row = (g_row + 1) % N_ROWS;
     if (in.left) step(g_row, -1);
@@ -634,8 +952,7 @@ bool custom_race_panel_update(const MenuInput& in) {
         if (g_row == R_START) {
             if (car_ok(g_set.car)) { start_race(); return false; }
         } else if (g_row == R_BACK) {
-            save_settings();
-            g_phase = IDLE;
+            close_panel();
             return false;
         } else if (g_row == R_CAR) {
             if (!offered_cars().empty()) open_list();
@@ -646,6 +963,22 @@ bool custom_race_panel_update(const MenuInput& in) {
     return true;
 }
 
+}  // namespace
+
+// Once a frame while the screen is up (the game runs on under it).
+bool custom_race_panel_update(const MenuInput& in) {
+    if (g_phase != PANEL) return false;
+    if (g_nav == NAV_LEAVE) return true;   // on the way back to the Arcade menu
+    bool r = panel_input(in);
+    int show = g_set.car;
+    if (g_phase == PANEL && g_car_list) {
+        std::vector<int> v = maker_cars(g_list_maker);
+        if (!v.empty()) show = v[(size_t)std::clamp(g_list_cur, 0, (int)v.size() - 1)];
+    }
+    custom_race_show_car(show);
+    return r;
+}
+
 // The redrawn front end (front_end.cpp) draws Custom Race itself.
 void custom_race_panel_build() {}
 
@@ -653,9 +986,17 @@ namespace {
 
 using namespace fe;
 
-// The car summary panel (setup screen and car list).
+// The car turning on the game's car screen (its 3D layer, native 20,104 -
+// 300,222), once it shows this car.
+void showroom(FeCanvas& c, int id, float x0, float y0, float x1) {
+    if (!custom_race_showroom_ready(id)) return;
+    float h = (x1 - x0) * 118.0f / 280.0f;
+    c.game(20, 104, 300, 222, x0, y0, x1, y0 + h);
+}
+
+// The car summary panel (setup screen and car list), 250 units tall.
 void car_panel(FeCanvas& c, int id, float x0, float y0, float x1) {
-    float u = c.u, h = 420 * u;
+    float u = c.u, h = 250 * u;
     c.slant(x0, y0, x1, y0 + h, 0, fe::PANEL, PANEL_D, 1.5f * u);
     c.rect(x0, y0, x1, y0 + 6 * u, ACCENT, ACCENT_D);
     if (!car_ok(id)) {
@@ -666,21 +1007,20 @@ void car_panel(FeCanvas& c, int id, float x0, float y0, float x1) {
     }
     const CarInfo& ci = g_cars[(size_t)id];
     int m = maker_of(id);
-    c.text(m >= 0 ? kMakerIds[m].name : "", x0 + 40 * u, y0 + 52 * u, 20 * u, ACCENT, ACCENT, -1, 1);
-    c.text(ci.name, x0 + 38 * u, y0 + 100 * u, 40 * u, WHITE, SOFT, -1, 0);
+    c.text(m >= 0 ? kMakerIds[m].name : "", x0 + 40 * u, y0 + 44 * u, 20 * u, ACCENT, ACCENT, -1, 1);
+    if (ci.race) c.text("RACE CAR", x1 - 40 * u, y0 + 44 * u, 20 * u, rgba(255, 186, 0), rgba(255, 186, 0), 1, 1);
+    c.text(ci.name, x0 + 38 * u, y0 + 90 * u, 36 * u, WHITE, SOFT, -1, 0);
     char b[64];
-    float y = y0 + 170 * u;
+    float xm = (x0 + x1) * 0.5f, y = y0 + 160 * u;
     snprintf(b, sizeof b, "%d PS", ci.ps);
-    c.stat(x0 + 40 * u, x1 - 40 * u, y, "POWER", b, 26 * u);
-    y += 60 * u;
+    c.stat(x0 + 40 * u, xm - 20 * u, y, "POWER", b, 24 * u);
     snprintf(b, sizeof b, "%d kg", ci.kg);
-    c.stat(x0 + 40 * u, x1 - 40 * u, y, "WEIGHT", b, 26 * u);
-    y += 60 * u;
-    snprintf(b, sizeof b, "%.1f kg / PS", (double)ci.kg / std::max(1, ci.ps));
-    c.stat(x0 + 40 * u, x1 - 40 * u, y, "POWER TO WEIGHT", b, 26 * u);
-    y += 60 * u;
+    c.stat(xm + 20 * u, x1 - 40 * u, y, "WEIGHT", b, 24 * u);
+    y += 54 * u;
+    snprintf(b, sizeof b, "%.1f kg/PS", (double)ci.kg / std::max(1, ci.ps));
+    c.stat(x0 + 40 * u, xm - 20 * u, y, "RATIO", b, 24 * u);
     snprintf(b, sizeof b, "%d rpm", ci.redline);
-    c.stat(x0 + 40 * u, x1 - 40 * u, y, "REDLINE", b, 26 * u);
+    c.stat(xm + 20 * u, x1 - 40 * u, y, "REDLINE", b, 24 * u);
 }
 
 void setup_screen(FeCanvas& c) {
@@ -711,9 +1051,10 @@ void setup_screen(FeCanvas& c) {
         y += rh + gap;
     }
     float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u;
-    car_panel(c, g_set.car, px0, 230 * u, px1);
+    showroom(c, g_set.car, px0, 196 * u, px1);
+    car_panel(c, g_set.car, px0, 476 * u, px1);
     // course and race summary
-    float sy = 690 * u;
+    float sy = 746 * u;
     c.slant(px0, sy, px1, sy + 170 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
     c.text("COURSE", px0 + 40 * u, sy + 40 * u, 18 * u, DIM, DIM, -1, 1);
     c.text(kCourses[g_set.course].name, px0 + 40 * u, sy + 84 * u, 30 * u, WHITE, SOFT, -1, 0);
@@ -763,7 +1104,9 @@ void list_screen(FeCanvas& c) {
     c.text(cnt, x1, y + 24 * u, 20 * u, DIM, DIM, 1, 1);
     if (g_list_top > 0) c.text("...", x0 + 56 * u, 252 * u, 20 * u, DIM, DIM, -1, 1);
     float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u;
-    car_panel(c, n ? v[(size_t)g_list_cur] : 0, px0, 270 * u, px1);
+    int id = n ? v[(size_t)g_list_cur] : 0;
+    showroom(c, id, px0, 256 * u, px1);
+    car_panel(c, id, px0, 536 * u, px1);
     c.footer({{2, "Maker"}, {3, "Car"}, {0, "Select"}, {1, "Back"}});
 }
 
