@@ -56,8 +56,10 @@ texture_filter=1         ; smooth (bilinear) textures on 3D scenery; 0 = sharp P
 full_track=1             ; 1 = draw the whole track (no pop-in); 0 = game's own draw distance
 draw_distance=2.0        ; with full_track=0: multiplier on the game's far clip distance
 full_detail_cars=1       ; 1 = cars keep their full-detail model and wheels at any distance
+full_mirror=1            ; 1 = the rear-view mirror draws the sky dome and distant hills like the main view
 hd_sky=1                 ; HD race skies (hd/sky_<course>.png from tools/hd_sky.py)
 hd_hills=1               ; HD distant hills (hd/hill_*.png from tools/hd_hills.py)
+menu_art=1               ; HD front-end art (hd/<hash>.png from tools/hd_menu.py): title items, Arcade menus
 
 [input]
 ; controller = dualshock (analog sticks; gas / brake on the right stick, set the game's
@@ -333,6 +335,7 @@ void config_load(const std::string& path) {
     g_cfg.autosave = getf("game.autosave", 1) != 0;
     g_cfg.speed_kph = get("game.speed_units", "kph") != "mph";
     g_cfg.full_detail_cars = getf("video.full_detail_cars", 1) != 0;
+    g_cfg.full_mirror = getf("video.full_mirror", 1) != 0;
     g_cfg.hd_sky = getf("video.hd_sky", 1) != 0;
     g_cfg.hd_hills = getf("video.hd_hills", 1) != 0;
     g_cfg.interior_view = getf("game.interior_view", 1) != 0;

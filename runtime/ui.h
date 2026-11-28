@@ -17,6 +17,10 @@ bool ingame_menu_open();
 // One step of the menu; returns true while it is open (the game is paused).
 bool ingame_menu_update(const MenuInput& in);
 void ingame_menu_build();                  // fills g_ui (empty when closed)
+// ---- Custom Race screen (custom_race.cpp) ----
+bool custom_race_panel_open();
+bool custom_race_panel_update(const MenuInput& in);   // true while it stays open
+void custom_race_panel_build();                       // appends to g_ui (also the "starting" card)
 // Button prompt style in effect: 1 Xbox, 2 PlayStation (setting, or the pad used last).
 int prompt_style();
 int input_active_pad_type();               // 0 keyboard / none, 1 XInput, 2 PlayStation (HID)

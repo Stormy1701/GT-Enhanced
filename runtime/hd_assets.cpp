@@ -144,7 +144,7 @@ bool HdAssets::init(ID3D11Device* d, ID3D11DeviceContext* c, const std::string& 
         }
         // race_<name>.png / ui_<name>.png: artwork the renderer asks for by name (not an upload)
         if (stem.rfind("race_", 0) == 0 || stem.rfind("ui_", 0) == 0 || stem.rfind("sky_", 0) == 0 ||
-            stem.rfind("hill_", 0) == 0) {
+            stem.rfind("hill_", 0) == 0 || stem.rfind("noring_", 0) == 0) {
             images.push_back({p.string()});
             named_imgs.push_back({stem, (int)images.size() - 1});
             continue;
@@ -386,7 +386,9 @@ void HdAssets::on_upload(int x, int y, int w, int h, const uint16_t* data, const
     // A full-screen 15-bit image (loading / title screen); also while the race
     // state is still set (the loading screen after a race), as it is never a
     // track texture.
-    if (dump && w >= 256 && h >= 200) {
+    // ... and the smaller 15-bit pictures menus lay over the display (the
+    // title screen's items, 336x40); movie macroblock strips are narrower
+    if (dump && ((w >= 256 && h >= 200) || (w >= 128 && h >= 24 && dump_now))) {
         std::string name = "hd_dump/" + stem + ".png";
         if (!std::binary_search(dumped.begin(), dumped.end(), name)) {
             std::vector<uint8_t> px((size_t)w * h * 4);
@@ -395,6 +397,13 @@ void HdAssets::on_upload(int x, int y, int w, int h, const uint16_t* data, const
                 px[(size_t)i * 4 + 3] = 255;
             }
             write_png(name, px, w, h);
+            // the raw halfwords too: a picture for a 24-bit display uses all 16 bits
+            if (FILE* f = fopen(("hd_dump/" + stem + ".raw").c_str(), "wb")) {
+                uint16_t wh[2] = {(uint16_t)w, (uint16_t)h};
+                fwrite(wh, 2, 2, f);
+                fwrite(data, 2, (size_t)w * h, f);
+                fclose(f);
+            }
             dumped.insert(std::upper_bound(dumped.begin(), dumped.end(), name), name);
         }
     }

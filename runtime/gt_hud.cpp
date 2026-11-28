@@ -40,17 +40,20 @@ bool g_gt_hud_edges = false;
 
 namespace {
 
-enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FASTEST, R_TACH, R_TITLE, R_COUNT, R_LAPPOP, R_SPLIT, R_PAUSE };
+enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FASTEST, R_TACH, R_TITLE, R_COUNT, R_LAPPOP, R_SPLIT, R_PAUSE, R_MSG, R_REPLAY, R_RESLIST, R_RESBOX, R_BIG };
 
 // One printed character and the cell (native px) of its sprite.
 // rgb: the sprite's tint (0xBBGGRR, 0x808080 = the texture as is).
 struct Glyph { char ch; uint8_t role, font; int16_t x0, y0, x1, y1; uint32_t rgb; };
 // A car on the course map: centre (native px) and colour (0xBBGGRR).
 struct MapDot { float x, y; uint32_t rgb; };
+// A flat box an element drew (results bars), native px; rgb 0xBBGGRR.
+struct Box { int16_t x0, y0, x1, y1; uint32_t rgb; bool semi; };
 struct Tach { bool on = false; float x = 0, y = 0, rpm = 0, full = 1; int n = 0, red = 0; };
 struct Frame {
     Tach tach;
     std::vector<Glyph> glyphs;
+    std::vector<Box> boxes;
     std::vector<std::pair<uint32_t, uint32_t>> elem_pkts;   // packets (24-bit) the HUD elements wrote
     bool any = false;
     // course map: origin of the map (native px) and its car dots, the player's first
@@ -69,9 +72,18 @@ constexpr uint32_t MENU_OT = 0x800B6338;   // ordering-table entry of the pause 
 
 bool ram_ptr(uint32_t a) { return a >= 0x80000000u && a < 0x80200000u; }
 
+bool descends(char ch) { return ch == 'g' || ch == 'j' || ch == 'p' || ch == 'q' || ch == 'y'; }
+// marks whose sprite is shorter than the line (quotes sit high, the full stop
+// low): they join the line around them and do not set its baseline
+bool short_mark(char ch) { return ch == '\'' || ch == '"' || ch == '.' || ch == ',' || ch == '-' || ch == '`'; }
+
+// main RAM or the runtime's extended RAM (strings the enhancements add,
+// such as the pause menu's "Restart", live there)
+bool str_ptr(uint32_t a) { return ram_ptr(a) || (a >= 0x80800000u && a < 0x81000000u); }
+
 std::string read_str(uint32_t a, int max = 40) {
     std::string s;
-    if (!ram_ptr(a)) return s;
+    if (!str_ptr(a)) return s;
     for (int i = 0; i < max; i++) {
         uint8_t ch = (uint8_t)mem_r8(a + i);
         if (!ch) break;
@@ -154,11 +166,11 @@ bool tach_dial_prim(uint32_t p) {
 // pause menu (0x8002D198, no arguments) draws its box from the rectangle at
 // 0x800B39D4 and its items, centred in it, into MENU_OT; the selected item
 // blinks red.
-bool centred(Role r) { return r == R_TITLE || r == R_COUNT || r == R_LAPPOP || r == R_SPLIT || r == R_PAUSE; }
+bool centred(Role r) { return r == R_TITLE || r == R_COUNT || r == R_LAPPOP || r == R_SPLIT || r == R_PAUSE || r == R_MSG || r == R_REPLAY || r == R_RESLIST || r == R_RESBOX || r == R_BIG; }
 
 void element(CPU* c, RecompFunc orig, Role r) {
     uint32_t pkt0 = mem_r32(PKT_PTR);
-    bool popup = r == R_LAPPOP || r == R_SPLIT;
+    bool popup = r == R_LAPPOP || r == R_SPLIT || r == R_REPLAY;
     int shift = centred(r) ? 0 : edge_shift((int)c->r[5]);
     c->r[5] += (uint32_t)shift;
     // The position box is a fixed rectangle {x0, y0, x1, y1} (a3, drawn by
@@ -212,9 +224,30 @@ void element(CPU* c, RecompFunc orig, Role r) {
         t.y = (float)ey;
         t.on = dial = t.n >= 2 && t.n <= 64 && t.full > 0;
     }
-    if (glyph_pkts.empty() && !dial) return;
+    // Results boxes (0x8006F4D0: 24-byte flat quads): drawn in HD with the
+    // text, so in the interior view they sit in front of the cockpit too.
+    std::vector<uint32_t> boxes;
+    static const bool blog = getenv("GT_TEXTLOG") != nullptr;
+    if (r == R_RESBOX && pkt1 > pkt0 && pkt1 - pkt0 <= 0x4000) {
+        for (uint32_t p = pkt0, len; p < pkt1; p += len) {
+            uint32_t words = mem_r32(p) >> 24;
+            len = 4 * (words + 1);
+            uint8_t cmd = (uint8_t)mem_r8(p + 7);
+            if (words != 5 || (cmd & 0xFC) != 0x28) continue;
+            int16_t x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
+            for (int v = 0; v < 4; v++) {
+                int16_t x = (int16_t)mem_r16(p + 8 + 4 * v), y = (int16_t)mem_r16(p + 10 + 4 * v);
+                x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+            }
+            if (blog) rt_log(0, "box: %d,%d-%d,%d cmd=%02x rgb=%06x", x0, y0, x1, y1, cmd, mem_r32(p + 4) & 0xFFFFFF);
+            building.boxes.push_back({x0, y0, x1, y1, mem_r32(p + 4) & 0xFFFFFF, (cmd & 2) != 0});
+            boxes.push_back(p & 0xFFFFFF);
+        }
+    }
+    if (glyph_pkts.empty() && !dial && boxes.empty()) return;
     unlink(ot, old_head, [&](uint32_t a) {
         for (const auto& g : glyph_pkts) if (a >= g.first && a < g.second) return true;
+        if (std::find(boxes.begin(), boxes.end(), a) != boxes.end()) return true;
         uint32_t full = 0x80000000u | a;
         return dial && full >= pkt0 && full < pkt1 && tach_dial_prim(full);
     });
@@ -322,6 +355,8 @@ extern "C" void hook_font_size(CPU* c, RecompFunc orig) {
 extern "C" void hook_text_cursor(CPU* c, RecompFunc orig) { orig(c); }
 
 extern "C" void hook_text_putc(CPU* c, RecompFunc orig) {
+    static const bool tlog = getenv("GT_TEXTLOG") != nullptr;
+    if (tlog) rt_log(0, "putc: ra=%08x role=%d ch=%02x '%c'", c->r[31], role, c->r[4] & 0xFF, (char)(c->r[4] & 0x7F));
     if (!role) { orig(c); return; }
     uint32_t p0 = mem_r32(PKT_PTR);
     char ch = (char)(c->r[4] & 0xFF);
@@ -330,6 +365,16 @@ extern "C" void hook_text_putc(CPU* c, RecompFunc orig) {
 }
 
 extern "C" void hook_text_string(CPU* c, RecompFunc orig) {
+    static const bool tlog = getenv("GT_TEXTLOG") != nullptr;
+    if (tlog && !role) {
+        static std::string last;
+        std::string t = read_str(mem_r32(c->r[29] + 16));
+        char b[160];
+        uint32_t ra = c->r[31] == 0x8006CA20u ? mem_r32(c->r[29] + 24) : c->r[31];
+        snprintf(b, sizeof b, "text: ra=%08x x=%d y=%d '%s'", ra, (int)c->r[6], (int)c->r[7], t.c_str());
+        if (last != b) rt_log(0, "%s", b);
+        last = b;
+    }
     if (!role) { orig(c); return; }
     std::string s = read_str(mem_r32(c->r[29] + 16));
     uint32_t p0 = mem_r32(PKT_PTR);
@@ -350,6 +395,17 @@ extern "C" void hook_hud_title(CPU* c, RecompFunc orig) { element(c, orig, R_TIT
 extern "C" void hook_hud_count(CPU* c, RecompFunc orig) { element(c, orig, R_COUNT); }
 extern "C" void hook_hud_lap_popup(CPU* c, RecompFunc orig) { element(c, orig, R_LAPPOP); }
 extern "C" void hook_hud_split(CPU* c, RecompFunc orig) { element(c, orig, R_SPLIT); }
+// Race results (finish / replay end): 0x800214C8 (ot, y, count) the order
+// (position, car, gap; font 2, the player tinted cyan), 0x80030898 (ot, ?, y)
+// the title with its black bars, 0x80030AAC (ot) the bottom bar, 0x800300E4
+// (ot, y, tint, message) a large centred word ("Results", "Finish").
+extern "C" void hook_hud_results(CPU* c, RecompFunc orig) { element(c, orig, R_RESLIST); }
+extern "C" void hook_hud_result_bars(CPU* c, RecompFunc orig) { element(c, orig, R_RESBOX); }
+extern "C" void hook_hud_big_word(CPU* c, RecompFunc orig) { element(c, orig, R_BIG); }
+// 0x8002FA68 (ot, y, car): centred race message from car +2004 (WRONG WAY etc.), font 2, tinted
+// 0x80030470 () replay title: course name (font 3, white) and "Replay" into the HUD's entry
+extern "C" void hook_hud_replay_title(CPU* c, RecompFunc orig) { element(c, orig, R_REPLAY); }
+extern "C" void hook_hud_message(CPU* c, RecompFunc orig) { element(c, orig, R_MSG); }
 void pause_draw_names(bool on);   // gt_restart.cpp
 extern "C" void hook_pause_menu(CPU* c, RecompFunc orig) {
     pause_draw_names(true);
@@ -426,7 +482,6 @@ uint32_t rgba(int r, int g, int b, int a = 255) {
 const uint32_t ORANGE_T = rgba(255, 128, 8), ORANGE_B = rgba(210, 98, 0), WHITE = rgba(255, 255, 255),
                WHITE_B = rgba(206, 206, 206), BLACK = rgba(0, 0, 0);
 
-bool descends(char ch) { return ch == 'g' || ch == 'j' || ch == 'p' || ch == 'q' || ch == 'y'; }
 
 constexpr float TAU = 6.28318531f;
 float tach_angle(float units) { return units * TAU / 4096.0f; }
@@ -516,7 +571,7 @@ void tach(std::vector<UiItem>& out, const Tach& t, float ox, float oy, float s) 
 
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, float vy, float vw, float vh, int mode) {
     const Frame& f = shown;
-    if (!f.any || (f.glyphs.empty() && !f.map)) return false;
+    if (!f.any || (f.glyphs.empty() && !f.map && f.boxes.empty())) return false;
     float s = vh / 240.0f, content = 320.0f * s;
     // hud=1/2: the HUD keeps the 4:3 proportions about the screen centre
     // (with hud=2 the elements were already moved out to the edges in native
@@ -568,18 +623,53 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         }
     }
     if (f.tach.on) tach(out, f.tach, origin(f.tach.x), vy, s);
+    // Custom Race with tyre wear: the player's tyres, under the lap times
+    int custom_race_tyre_percent();
+    if (int pct = custom_race_tyre_percent(); pct >= 0 && f.tach.on) {
+        float nx = 16.0f + (float)edge_shift(16);
+        int lo = pct < 40 ? 1 : 0;
+        auto label = [&](const std::string& t, float x, uint32_t c0, uint32_t c1) {
+            UiItem it;
+            it.kind = UiItem::TEXT;
+            it.x0 = origin(nx) + x * s;
+            it.y0 = vy + 128.0f * s;
+            it.r = 6.8f * s;
+            it.align = -1;
+            it.c0 = c0;
+            it.c1 = c1;
+            it.outline = 0.85f * s;
+            it.oc = BLACK;
+            it.text = t;
+            out.push_back(it);
+        };
+        label("Tyres", nx, ORANGE_T, ORANGE_B);
+        label(std::to_string(pct) + "%", nx + 34.0f, lo ? rgba(255, 70, 50) : WHITE, lo ? rgba(200, 40, 30) : WHITE_B);
+    }
+    // results bars: a box touching a screen edge runs to that edge of the picture
+    for (const Box& b : f.boxes) {
+        UiItem it;
+        it.kind = UiItem::RECT;
+        float ox = origin((float)b.x0);
+        it.x0 = b.x0 <= 0 ? vx : ox + b.x0 * s;
+        it.x1 = b.x1 >= 319 ? vx + vw : ox + b.x1 * s;
+        it.y0 = vy + b.y0 * s;
+        it.y1 = vy + b.y1 * s;
+        it.c0 = it.c1 = rgba(b.rgb & 255, (b.rgb >> 8) & 255, (b.rgb >> 16) & 255, b.semi ? 128 : 255);
+        out.push_back(it);
+    }
     // Group the glyphs into lines (same element, font and sprite row) to
     // place them on a common baseline with a common cap height.
     const auto& g = f.glyphs;
     for (size_t i = 0; i < g.size();) {
         size_t j = i + 1;
-        while (j < g.size() && g[j].role == g[i].role && g[j].font == g[i].font && std::abs(g[j].y1 - g[i].y1) <= 3 &&
+        while (j < g.size() && g[j].role == g[i].role && g[j].font == g[i].font &&
+               (std::abs(g[j].y1 - g[i].y1) <= 3 || short_mark(g[j].ch)) &&
                g[j].x0 >= g[j - 1].x0)
             j++;
         // baseline: sprite bottom less the outline row, from glyphs without descenders
         float base = -1e9f, cap_px = 0;
         for (size_t k = i; k < j; k++) {
-            if (descends(g[k].ch)) continue;
+            if (descends(g[k].ch) || short_mark(g[k].ch)) continue;
             base = std::max(base, (float)g[k].y1 - 1.0f);
             if (std::isupper((unsigned char)g[k].ch) || std::isdigit((unsigned char)g[k].ch))
                 cap_px = std::max(cap_px, (float)(g[k].y1 - g[k].y0) - 2.0f);
@@ -595,11 +685,12 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         // Start messages, countdown and pause menu: the tint of their
         // sprites (white texture: white items, the selected one red); the
         // course name is drawn smaller than the 19 px original.
-        bool tinted = g[i].role == R_TITLE || g[i].role == R_COUNT || g[i].role == R_PAUSE;
+        bool tinted = g[i].role == R_TITLE || g[i].role == R_COUNT || g[i].role == R_PAUSE || g[i].role == R_REPLAY ||
+                      g[i].role == R_MSG || g[i].role == R_RESLIST || g[i].role == R_RESBOX || g[i].role == R_BIG;
         // Lap and split time pop-ups: the HUD font (orange) modulated by the
         // tint the game gives them (red lap time, green / yellow split).
         bool modulated = g[i].role == R_LAPPOP || g[i].role == R_SPLIT;
-        float scale = g[i].role == R_TITLE ? 0.6f : 1.0f;
+        float scale = g[i].role == R_TITLE || g[i].role == R_REPLAY ? 0.6f : 1.0f;
         // Centre of each character (native px). Digits and symbols keep the
         // centre of their cell (the game's fixed-width timers); a word with
         // letters is laid out with the HD font's own widths, spread over the
@@ -677,3 +768,70 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
     return true;
 }
 #endif
+
+// ---- front-end text (GTOS) --------------------------------------------------------
+//
+// GTOS prints every menu string with 0x8002FDA4 (font, x, y, ?, string on the
+// stack): one 20-byte sprite per visible character from the bump pointer at
+// 0x8007A0D4 (after a draw-mode packet). Each sprite written during the call
+// is tagged with its character and the string's baseline and cap height
+// (relative to the sprite), so the renderer can draw the character in the HD
+// vector font in its place (render_d3d11.cpp gtos_glyph).
+namespace {
+struct FrontGlyph { uint32_t pkt; char ch; int8_t base, cap; uint64_t vblank; };
+std::vector<FrontGlyph> g_front;
+constexpr uint32_t GTOS_PKT_PTR = 0x8007A0D4;
+}  // namespace
+
+extern "C" void hook_front_text(CPU* c, RecompFunc orig) {
+    std::string s = read_str(mem_r32(c->r[29] + 16), 64);
+    uint32_t p0 = mem_r32(GTOS_PKT_PTR);
+    orig(c);
+    uint32_t p1 = mem_r32(GTOS_PKT_PTR);
+    if (p1 <= p0 || p1 - p0 > 0x4000 || s.empty()) return;
+    uint64_t now = c->cycles / CYCLES_PER_FRAME;
+    if (g_front.size() > 4096)
+        g_front.erase(std::remove_if(g_front.begin(), g_front.end(), [&](const FrontGlyph& g) { return now - g.vblank > 4; }),
+                      g_front.end());
+    struct Spr { uint32_t pkt; int16_t y, h; char ch; };
+    std::vector<Spr> spr;
+    size_t ci = 0;
+    for (uint32_t p = p0, len; p < p1; p += len) {
+        uint32_t words = mem_r32(p) >> 24;
+        len = 4 * (words + 1);
+        if (words != 4 || (mem_r8(p + 7) & 0xFC) != 0x64) continue;
+        while (ci < s.size() && s[ci] == ' ') ci++;
+        if (ci >= s.size()) break;
+        spr.push_back({p & 0xFFFFFF, (int16_t)mem_r16(p + 10), (int16_t)mem_r16(p + 18), s[ci++]});
+    }
+    if (spr.empty()) return;
+    // the string's baseline (sprite bottom less the outline row, from letters
+    // without descenders) and cap height (capitals / digits less the outline)
+    int base = -100000, cap = 0;
+    for (const Spr& g : spr) {
+        if (descends(g.ch) || short_mark(g.ch)) continue;
+        base = std::max(base, g.y + g.h - 1);
+        if (std::isupper((unsigned char)g.ch) || std::isdigit((unsigned char)g.ch)) cap = std::max(cap, g.h - 2);
+    }
+    if (base < -99999) base = spr[0].y + spr[0].h - 1;
+    if (cap <= 0) cap = std::max(4, (int)spr[0].h * 3 / 4);
+    for (const Spr& g : spr)
+        g_front.push_back({g.pkt, g.ch, (int8_t)std::clamp(base - g.y, -100, 100), (int8_t)std::min(cap, 100), now});
+}
+
+// A GTOS glyph sprite (packet, 24-bit address) and its character, baseline and
+// cap height (native px; baseline from the sprite's top).
+bool gt_front_glyph(uint32_t pkt, char& ch, float& base, float& cap) {
+    pkt &= 0xFFFFFF;
+    uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
+    for (size_t i = g_front.size(); i-- > 0;) {
+        const FrontGlyph& g = g_front[i];
+        if (g.pkt != pkt) continue;
+        if (now - g.vblank > 8) return false;
+        ch = g.ch;
+        base = g.base;
+        cap = g.cap;
+        return true;
+    }
+    return false;
+}

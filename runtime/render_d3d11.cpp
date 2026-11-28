@@ -397,7 +397,23 @@ public:
             hd_dir = buf;
             hd_dir = hd_dir.substr(0, hd_dir.find_last_of("\\/") + 1) + "hd";
         }
-        if (ok && config_int("video.menu_art", 0)) hd.init(dev, ctx, hd_dir);
+        if (ok && config_int("video.menu_art", 1)) hd.init(dev, ctx, hd_dir);
+        if (ok) {   // 1x1 white: flat bars continued into the widescreen sides
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = td.Height = 1;
+            td.MipLevels = td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_IMMUTABLE;
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            uint32_t white = 0xFFFFFFFFu;
+            D3D11_SUBRESOURCE_DATA sd{&white, 4, 4};
+            ID3D11Texture2D* t = nullptr;
+            if (SUCCEEDED(dev->CreateTexture2D(&td, &sd, &t))) {
+                dev->CreateShaderResourceView(t, nullptr, &white_srv);
+                t->Release();
+            }
+        }
         // HD race skies: only images named sky_*.png are used from this instance
         if (ok && (g_cfg.hd_sky || g_cfg.hd_hills)) skies_ok = skies.init(dev, ctx, hd_dir);
     }
@@ -725,6 +741,104 @@ public:
         }
     };
     std::vector<SidePiece> side_pending, side_shown;
+    ID3D11ShaderResourceView* white_srv = nullptr;
+
+    // GTOS front-end text in the HD vector font. The front end prints with one
+    // proportional font: a 4-bit sheet at VRAM (320, 0) and a glyph table at
+    // GTOS 0x8005B704, 8 bytes per character code {u, v, w, h, x off, y off,
+    // advance, ?} (y off from the top of the line; y off + h is the same line
+    // bottom for every character). A sprite whose texel box is exactly a
+    // glyph's is that character: the sprite is dropped and the character
+    // drawn with the vector font (fill colours from the sheet under the
+    // sprite's tint, black outline) over the composed frame.
+    struct MenuGlyph { int ch; float cx, base, cap, ax, ay, aw, ah; uint32_t top, bot; };
+    // (characters from the string printer hook, gt_hud.cpp)
+    std::vector<MenuGlyph> mglyph_pending, mglyph_shown;
+    bool gtos_glyph(const HwVtx* v, int n, const RState& s, const RState& clip) {
+        static const bool glog = getenv("GT_GLYPHLOG") != nullptr;
+        if (glog && s.textured) {
+            static int k;
+            if (s.tpx == 320 && k++ < 400)
+                rt_log(0, "glyph? pkt=%06x n=%d depth=%u tp=%u,%u uv=%d,%d-%d,%d xy=%.0f,%.0f-%.0f,%.0f", g_dma_packet & 0xFFFFFF, n, s.tex_depth, s.tpx, s.tpy, s.uv_u0,
+                       s.uv_v0, s.uv_u1, s.uv_v1, v[0].x, v[0].y, v[n > 4 ? 4 : 1].x, v[n > 4 ? 4 : 2].y);
+        }
+        if (!hud_hd || !s.textured || n != 6 || !g_dma_packet) return false;
+        char chr = 0;
+        float base_rel = 0, cap = 0;
+        if (!gt_front_glyph(g_dma_packet, chr, base_rel, cap)) return false;
+        int u0 = s.uv_u0, v0 = s.uv_v0, w = s.uv_u1 - s.uv_u0, h = s.uv_v1 - s.uv_v0;
+        if (w <= 0 || h <= 0) return false;
+        int ch = (unsigned char)chr;
+        GlyphInk ink;
+        if (!glyph_ink(s, soft->vram(), u0, v0, u0 + w, v0 + h, ink)) return true;   // nothing visible
+        uint32_t mod_c = v[0].color;
+        auto tint = [&](uint32_t rgb) {
+            int c3[3];
+            for (int k = 0; k < 3; k++) {
+                int t = (rgb >> (8 * k)) & 255, m = (mod_c >> (8 * k)) & 255;
+                c3[k] = s.raw ? t : std::min(255, t * m / 128);
+            }
+            return rgba(c3[0], c3[1], c3[2]);
+        };
+        MenuGlyph g;
+        g.ch = ch;
+        g.cx = v[0].x + (ink.l + ink.r) * 0.5f - (float)clip.clip_x0;
+        g.base = v[0].y + base_rel - (float)clip.clip_y0;
+        g.cap = (float)cap;
+        g.ax = (float)clip.clip_x0; g.ay = (float)clip.clip_y0;
+        g.aw = (float)(clip.clip_x1 - clip.clip_x0 + 1); g.ah = (float)(clip.clip_y1 - clip.clip_y0 + 1);
+        g.top = tint(ink.top);
+        g.bot = tint(ink.bot);
+        mglyph_pending.push_back(g);
+        all_prims++;
+        return true;
+    }
+    void draw_menu_glyphs(const D3D11_VIEWPORT& vp, const DisplayInfo& d) {
+        if (mglyph_shown.empty()) return;
+        HudOverlay& f = race_font_ok ? race_font : overlay;
+        std::vector<UiItem> items;
+        for (const MenuGlyph& g : mglyph_shown) {
+            // draw area (the buffer being shown, double-buffered at another VRAM row) -> output
+            float kx = vp.Width / (float)d.w, ky = vp.Height / (float)d.h;
+            float ox = vp.TopLeftX, oy = vp.TopLeftY;
+            UiItem it;
+            it.kind = UiItem::TEXT;
+            it.x0 = ox + g.cx * kx;
+            it.y0 = oy + (g.base - g.cap * 0.5f) * ky;
+            it.r = g.cap * ky * 0.92f;   // the vector font is a touch wider than the game's
+            it.align = 0;
+            it.c0 = g.top;
+            it.c1 = g.bot;
+            it.outline = 0.9f * ky;
+            it.oc = rgba(0, 0, 0);
+            it.text = std::string(1, (char)g.ch);
+            items.push_back(std::move(it));
+        }
+        D3D11_RECT full{0, 0, out_w, out_h};
+        ctx->RSSetScissorRects(1, &full);
+        f.draw_ui(ctx, items, out_w, out_h);
+    }
+    // A flat opaque bar across the whole draw area (a menu's title bar) on a
+    // screen whose picture has widescreen side strips: continued into them.
+    void bar_sides(const HwVtx* v, int n, const RState& draw, const RState& clip) {
+        if (!white_srv || draw.textured || draw.semi || n < 3 || side_pending.empty()) return;
+        float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
+        for (int i = 1; i < n; i++) {
+            x0 = std::min(x0, v[i].x); x1 = std::max(x1, v[i].x);
+            y0 = std::min(y0, v[i].y); y1 = std::max(y1, v[i].y);
+        }
+        float ox = (float)clip.clip_x0, oy = (float)clip.clip_y0, aw = (float)(clip.clip_x1 - clip.clip_x0 + 1);
+        if (x0 > ox + 0.5f || x1 < (float)clip.clip_x1 || y1 - y0 > (float)(clip.clip_y1 - clip.clip_y0) * 0.5f) return;
+        float sw = 0;
+        for (const SidePiece& p : side_pending) sw = std::max(sw, p.x1 - p.x0);
+        if (sw <= 0) return;
+        // the strip shader modulates by twice the vertex colour
+        uint32_t c = v[0].color, half = ((c >> 1) & 0x007F7F7Fu) | 0xFF000000u;
+        SidePiece l{white_srv, -sw, 0, y0 - oy, y1 - oy, 0, 1, aw, half, false, true, false};
+        SidePiece r{white_srv, aw, aw + sw, y0 - oy, y1 - oy, 0, 1, aw, half, false, true, true};
+        for (const SidePiece& p : {l, r})
+            if (std::find(side_pending.begin(), side_pending.end(), p) == side_pending.end()) side_pending.push_back(p);
+    }
     // A full-screen HD picture with side strips (boot loading screen): kept
     // while that VRAM rectangle is shown, until something replaces it.
     struct UploadSides { int x, y, w, h; ID3D11ShaderResourceView* srv[2]; float texels[2]; float edge_black[2]; };
@@ -780,11 +894,62 @@ public:
         float ox = (float)s.clip_x0, oy = (float)s.clip_y0;
         for (int k = 0; k < 2; k++) {
             if (!h.side[k]) continue;
+            // a picture drawn in tiles: only the tile at that edge of the image continues past it
+            if (k == 0 ? u0 > 0.01f : u1 < 0.99f) continue;
             float w = h.side_texels[k] * kx;
             SidePiece p{h.side[k], k ? x1 - ox : x0 - ox - w, k ? x1 - ox + w : x0 - ox, y0 - oy, y1 - oy, v0, v1,
                         (float)(s.clip_x1 - s.clip_x0 + 1), v[0].color, ((v[0].tex >> 22) & F_RAW) != 0, !s.world3d, k == 1};
             if (std::find(side_pending.begin(), side_pending.end(), p) == side_pending.end()) side_pending.push_back(p);
         }
+    }
+
+    // HD pictures over a 24-bit display (see vram_write): VRAM halfwords ->
+    // display pixels (1.5 halfwords each) -> output.
+    struct Hd24 { int x, y, w, h; ID3D11ShaderResourceView* srv; uint64_t vblank; };
+    std::vector<Hd24> hd24;
+    void draw_hd24(const D3D11_VIEWPORT& vp, const DisplayInfo& d) {
+        uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
+        std::vector<HwVtx> q;
+        std::vector<ID3D11ShaderResourceView*> tex;
+        float kx = 1024.0f / (float)out_w, ky = 512.0f / (float)out_h;
+        for (const Hd24& e : hd24) {
+            if (now - e.vblank > 6) continue;
+            float px0 = ((float)e.x - (float)d.x) / 1.5f, px1 = ((float)(e.x + e.w) - (float)d.x) / 1.5f;
+            float py0 = (float)e.y - (float)d.y, py1 = (float)(e.y + e.h) - (float)d.y;
+            if (px1 <= 0 || py1 <= 0 || px0 >= (float)d.w || py0 >= (float)d.h) continue;
+            float ax = vp.TopLeftX + px0 * vp.Width / (float)d.w, bx = vp.TopLeftX + px1 * vp.Width / (float)d.w;
+            float ay = vp.TopLeftY + py0 * vp.Height / (float)d.h, by = vp.TopLeftY + py1 * vp.Height / (float)d.h;
+            uint32_t t = (uint32_t)(F_HD | F_RAW) << 22;
+            auto mk = [&](float X, float Y, float u, float v) { return HwVtx{X * kx, Y * ky, 1.0f, 0xFFFFFFFFu, u, v, t, 0}; };
+            HwVtx a = mk(ax, ay, 0, 0), b = mk(bx, ay, 1, 0), c = mk(ax, by, 0, 1), f = mk(bx, by, 1, 1);
+            q.insert(q.end(), {a, b, c, b, f, c});
+            tex.push_back(e.srv);
+        }
+        if (q.empty()) return;
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+        memcpy(m.pData, q.data(), q.size() * sizeof(HwVtx));
+        ctx->Unmap(vb, 0);
+        UINT stride = sizeof(HwVtx), off = 0;
+        ctx->IASetInputLayout(layout);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->IASetVertexBuffers(0, 1, &vb, &stride, &off);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->PSSetSamplers(0, 1, &samp);
+        ctx->RSSetState(rs);
+        D3D11_VIEWPORT full{0, 0, (float)out_w, (float)out_h, 0, 1};
+        ctx->RSSetViewports(1, &full);
+        D3D11_RECT sc{(LONG)vp.TopLeftX, (LONG)vp.TopLeftY, (LONG)(vp.TopLeftX + vp.Width), (LONG)(vp.TopLeftY + vp.Height)};
+        ctx->RSSetScissorRects(1, &sc);
+        ctx->OMSetBlendState(blend[BLEND_PREMUL], nullptr, 0xFFFFFFFF);
+        for (size_t i = 0; i < tex.size(); i++) {
+            ctx->PSSetShaderResources(3, 1, &tex[i]);
+            ctx->Draw(6, (UINT)(6 * i));
+        }
+        ID3D11ShaderResourceView* none = nullptr;
+        ctx->PSSetShaderResources(3, 1, &none);
+        ctx->RSSetViewports(1, &vp);
     }
 
     // vp: where the display is shown; ws: horizontal squeeze of its 2D layer.
@@ -1237,6 +1402,16 @@ public:
         return true;
     }
 
+    bool ring_replaced(const char* sky_name) {
+        static std::string last;
+        static bool ans = false;
+        if (last != sky_name) {
+            last = sky_name;
+            ans = skies.named(("noring_" + std::string(sky_name + 4)).c_str()) != nullptr;
+        }
+        return ans;
+    }
+
     bool sky_prim(HwVtx* v, const RState& s) {
         GtSkyView sv;
         if (!skies_ok || !g_dma_ot_entry || !gt_sky_view(g_dma_ot_entry, &sv)) return false;
@@ -1261,7 +1436,12 @@ public:
             HwVtx q[6] = {mk(x0, y0), mk(x1, y0), mk(x0, y1), mk(x1, y0), mk(x1, y1), mk(x0, y1)};
             push(q, 6, BLEND_PREMUL, scissor_for(s), srv);
         }
-        if (s.textured) return hill_prim(v, s, sv);   // else the ring panel draws as usual
+        if (s.textured) {
+            // a course whose HD sky carries its own skyline (hd/noring_<course>.png,
+            // tools/hd_skyline.py): the game's ring of hills is dropped
+            if (srv && ring_replaced(sv.name)) { all_prims++; return true; }
+            return hill_prim(v, s, sv);   // else the ring panel draws as usual
+        }
         if (!srv) return false;
         all_prims++;
         return true;   // fills and dome: replaced by the panorama
@@ -1305,6 +1485,8 @@ public:
             if (x1 - x0 >= cw * 0.9f && y1 - y0 >= ch * 0.75f) wipe();
         }
         if (text_glyph_2d(v, n, draw, clip)) return;
+        if (gtos_glyph(v, n, draw, clip)) return;
+        bar_sides(v, n, draw, clip);
         bool race = frame3d || gte_prims > 30;
         if (menu_hd && g_dma_packet && draw.textured) {
             float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
@@ -1474,6 +1656,14 @@ public:
         mark_dirty(x, y, w, h);
         drop_upload_sides(x, y, w, h);
         hd.on_upload(x, y, w, h, d, soft->vram());
+        // a picture laid over a 24-bit display (the title screen's items over
+        // its movie): drawn from the HD image over the composed display
+        for (size_t i = 0; i < hd24.size();)
+            if (hd24[i].x < x + w && x < hd24[i].x + hd24[i].w && hd24[i].y < y + h && y < hd24[i].y + hd24[i].h)
+                hd24.erase(hd24.begin() + (long)i);
+            else i++;
+        if (ID3D11ShaderResourceView* img24 = hd.active() ? hd.upload_image(x, y, w, h) : nullptr)
+            hd24.push_back({x, y, w, h, img24, g_cpu.cycles / CYCLES_PER_FRAME});
         if (ID3D11ShaderResourceView* img = hd.active() ? hd.upload_image(x, y, w, h) : nullptr) {
             // a full-screen picture with HD artwork: blit that at full resolution
             HwVtx q[6];
@@ -1541,9 +1731,11 @@ public:
             if (is3d) { frame3d = true; flat_frames = 0; wiped = false; img_ws = (float)pgxp_ws_scale(); }
             else if (wiped && (picture_now || ++flat_frames > 20)) frame3d = false;
             if (is3d || wiped_now || !side_pending.empty() || !frame3d) side_shown.swap(side_pending);
+            mglyph_shown.swap(mglyph_pending);
         }
         else if (picture_now && !is3d) frame3d = false;
         side_pending.clear();
+        mglyph_pending.clear();
         wiped_now = picture_now = false;
         if (all_prims > 0) pad_frame_end();
         gte_prims = all_prims = 0;
@@ -1622,6 +1814,8 @@ public:
             ID3D11ShaderResourceView* none[2] = {nullptr, nullptr};
             ctx->PSSetShaderResources(0, 2, none);
             if (!d.depth24) draw_sides(vp, wide ? img_ws : 1.0f, d);
+            else draw_hd24(vp, d);
+            if (!d.depth24 && !frame3d) draw_menu_glyphs(vp, d);
             // Interior view (gt_controls.cpp): the car's interior around the
             // picture, under the HUD.
             float steer = 0;

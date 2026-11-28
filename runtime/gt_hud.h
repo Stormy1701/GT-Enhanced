@@ -29,3 +29,8 @@ class HudOverlay;
 // stretched, 1 4:3 centred, 2 pulled to the screen edges). False: no HUD.
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& font, float vx, float vy, float vw, float vh, int mode);
 #endif
+
+// GTOS front-end text (hook_front_text): the character a glyph sprite packet
+// (24-bit address) prints, with the string's baseline (from the sprite's top)
+// and cap height in native px.
+bool gt_front_glyph(uint32_t pkt, char& ch, float& base, float& cap);

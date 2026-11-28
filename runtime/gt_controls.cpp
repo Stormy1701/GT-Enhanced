@@ -317,6 +317,8 @@ void soften_forward_shift(uint32_t car, Balance& b) {
 }
 }  // namespace
 
+void custom_race_tyres(uint32_t list, int n);   // custom_race.cpp: tyre wear
+
 extern "C" void hook_car_dynamics(CPU* c, RecompFunc orig) {
     if (g_cfg.stable_braking) {
         uint32_t clk = mem_r32(RACE_CLOCK);
@@ -330,5 +332,6 @@ extern "C" void hook_car_dynamics(CPU* c, RecompFunc orig) {
             if ((int8_t)mem_r8(car + 1689) == 0) soften_forward_shift(car, balance[i]);
         }
     }
+    custom_race_tyres(c->r[4], (int)c->r[5]);
     orig(c);
 }

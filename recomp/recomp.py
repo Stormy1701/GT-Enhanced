@@ -39,6 +39,10 @@ HOOKS = {
         0x80018B3C: "hook_course_preview",     # (course id) course preview
         0x8001E500: "hook_menu_sprite",        # (sprite, ot, x, y) 16-byte menu sprite (course maps among them)
         0x8001AE8C: "hook_course_records",     # (ot, x, y, ?, course, ...) total record / fastest lap panel
+        # Custom Race (runtime/custom_race.cpp)
+        0x80022A18: "hook_menu_draw",          # (menu) draw a menu list (Arcade menu gets "Custom Race")
+        0x80022AF0: "hook_menu_input",         # (menu, pad) -> item picked, -1 none, -2 back
+        0x8002FDA4: "hook_front_text",         # (font, x, y, ?, string) print a menu string (HD front-end text, gt_hud.cpp)
     },
     "gtmenu": {},
     "gtmain": {
@@ -48,6 +52,7 @@ HOOKS = {
         0x800219AC: "hook_car_draw",        # (car, ...) draw one car (body via 0x8006CB7C, then the wheels)
         0x8006D2A4: "hook_wheel_lod",       # (view, ?, wheel detail 0-4) draw one wheel
         0x80026E78: "hook_object_xform",    # (view, object) load the GTE transform for one scenery object
+        0x8001A0E0: "hook_sky_fill",        # (view) sky fills; the rear-view mirror calls only this (gt_sky.cpp)
         0x8001C108: "hook_sky",             # (view, ot, model) race sky: dome + mountain ring (gt_sky.cpp)
         0x800275C0: "hook_arcade_course_file",  # (course) -> COURSE.DAT index of "arcade_" + name
         0x8006EA9C: "hook_course_long_name",  # (course file) -> the course's long name (start title, results)
@@ -71,6 +76,12 @@ HOOKS = {
         0x800305E4: "hook_hud_count",       # (ot, y) start countdown digit / START
         0x800301BC: "hook_hud_map",         # (ot, x, y) course map sprite + car dots
         0x8002FD94: "hook_hud_lap_popup",   # (?, str) lap time shown mid-screen as a lap ends
+        0x80030470: "hook_hud_replay_title",  # () replay: course name + "Replay" (font 3) into the HUD entry
+        0x800214C8: "hook_hud_results",     # (ot, y, count) results order: position, car, gap (font 2)
+        0x80030898: "hook_hud_result_bars", # (ot, ?, y) results title + its black bars (0x8006F4D0 boxes)
+        0x80030AAC: "hook_hud_result_bars", # (ot) results bottom bar
+        0x800300E4: "hook_hud_big_word",    # (ot, y, tint, message) large centred word: Results / Finish
+        0x8002FA68: "hook_hud_message",     # (ot, y, car) centred race message (WRONG WAY ...) from car +2004
         0x8002FDE8: "hook_hud_split",       # (str) split time against the best lap ("+0.123" / "-0.123")
         0x8002CE14: "hook_pause_list",      # (item list or 0) pause menu items for the race type (gt_restart.cpp)
         0x8002CE30: "hook_pause_layout",    # () pause menu box from the item names
@@ -80,6 +91,8 @@ HOOKS = {
         0x800205D0: "hook_race_teardown",   # () race teardown before the full set-up again
         0x8001D8A0: "hook_race_camera",     # (view) race camera from the car + per-mode offset (0x8008F268)
         0x8002D198: "hook_pause_menu",      # () in-race pause menu: box + centred items (Continue / Exit ...)
+        0x8001F5C8: "hook_pick_opponents",  # (pools, count, player car - 1, ?) opponents: codes into 0x800B6680 (custom_race.cpp)
+        0x8001E8DC: "hook_opponent_records",  # (db, set) build the opponents' car records (custom_race.cpp)
         0x8005DC38: "hook_car_dynamics",    # (car list, count) one physics tick for every car: brakes -> wheels -> tyres -> body
         0x80020BDC: "hook_car_controls",    # (controls out, pad object, source 0-2, ?) pad object -> car gas / brake / steer
         0x8006C770: "hook_font_size",       # (size 0-3) select the text font

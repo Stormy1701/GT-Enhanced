@@ -222,6 +222,50 @@ void run_menu() {
     ingame_menu_build();
     QueryPerformanceCounter(&next_frame);
 }
+
+// The Custom Race screen: the game waits under it (its Arcade menu sees no input).
+void run_custom_race() {
+    TriggerFx off;
+    input_set_rumble(0, 0, off, off, 0x0060FF);
+    input_suppress_until_release();
+    // Debug: GT_CUSTOM_SHOT=1 captures the screen (custom_panel.bmp) and its car
+    // list (custom_cars.bmp), then starts the race with the saved settings.
+    if (getenv("GT_CUSTOM_SHOT")) {
+        auto shot = [](const char* path) {
+            ingame_menu_build();
+            custom_race_panel_build();
+            g_capture_path = path;
+            g_capture_next = true;
+            ui_redraw();
+        };
+        shot("custom_panel.bmp");
+        MenuInput a{}; a.accept = true;
+        custom_race_panel_update(a);   // Car row: the list
+        shot("custom_cars.bmp");
+        MenuInput b{}; b.back = true;
+        custom_race_panel_update(b);
+        for (int i = 0; i < 6; i++) { MenuInput d{}; d.down = true; custom_race_panel_update(d); }
+        custom_race_panel_update(a);   // Start Race
+    }
+    while (custom_race_panel_open() && !quit) {
+        MSG msg;
+        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+        input_poll();
+        MenuInput mi{};
+        input_menu_state(mi);
+        custom_race_panel_update(mi);
+        ingame_menu_build();
+        custom_race_panel_build();
+        ui_redraw();
+        Sleep(15);
+    }
+    input_suppress_until_release();
+    ingame_menu_build();
+    QueryPerformanceCounter(&next_frame);
+}
 }  // namespace
 
 
@@ -260,9 +304,11 @@ void host_frame(bool) {
             while (ingame_menu_open()) { MenuInput d{}; d.back = true; ingame_menu_update(d); }
         }
     }
+    if (custom_race_panel_open()) run_custom_race();
     controller_feedback();
     ui_toast_tick();
     ingame_menu_build();
+    custom_race_panel_build();
     if (g_screenshot_frame && frames + 1 == (uint64_t)g_screenshot_frame) {
         g_capture_path = g_screenshot_path;
         g_capture_next = true;

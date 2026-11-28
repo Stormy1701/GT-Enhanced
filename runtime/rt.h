@@ -20,6 +20,7 @@ constexpr uint32_t EXT_RAM_BASE = 0x00800000, EXT_RAM_SIZE = 0x00800000;
 constexpr uint32_t EXT_SECLIST = 0x80800000;                              // full-track section list (hooks.cpp)
 // GPU packet arenas for full-track drawing (hooks.cpp). Packets link with
 // 24-bit addresses, so these must stay below 0x81000000.
+constexpr uint32_t EXT_CUSTOM = 0x809E0000;                               // Custom Race scratch (custom_race.cpp)
 constexpr uint32_t EXT_ARCADE = 0x809F0000;                               // relocated Arcade course menu (arcade_courses.cpp)
 constexpr uint32_t EXT_PRIM = 0x80A00000, EXT_PRIM_SIZE = 0x00100000;     // per arena, two arenas
 constexpr uint32_t EXT_HEAP = 0x80C00000, EXT_HEAP_END = 0x81000000;     // malloc overflow arena (bios.cpp)
@@ -142,6 +143,7 @@ void host_frame(bool present);           // pump events, present, pace
 bool host_quit_requested();
 void host_pad_read(int port, uint8_t* out, int maxlen, int* len);
 void host_audio_push(const int16_t* stereo, int frames);
+void host_audio_chime();   // trophy sound, mixed over the game audio
 void host_error_box(const char* msg);    // visible error for windowed builds (no console)
 struct HostConfig {
     int render_width = 2560, render_height = 1440;
@@ -159,6 +161,7 @@ struct HostConfig {
     bool auto_repair = false;     // pit stop repairs every zone at once
     bool autosave = true;         // championship progress written to the memory card
     bool full_detail_cars = true; // opponents' cars use the near model at every distance
+    bool full_mirror = true;      // rear-view mirror draws the whole sky (dome, distant hills / skyline)
     int vibration = 100;          // rumble strength, percent (0 = off)
     bool trigger_effects = true;  // DualSense adaptive triggers
     bool analog_triggers = true;  // gas / brake from their own analogue sources (gt_controls.cpp)

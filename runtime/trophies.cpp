@@ -92,6 +92,7 @@ void trophy_unlock(const char* id) {
     got[id] = (long long)time(nullptr);
     save();
     gameplay_notify(std::string("Trophy unlocked: ") + find(id)->name);
+    host_audio_chime();
     rt_log(0, "trophy: %s", id);
     if (std::string(id) != "platinum") {
         bool all = true;

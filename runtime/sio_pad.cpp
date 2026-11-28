@@ -12,7 +12,8 @@
 #include "rt.h"
 #include <algorithm>
 
-void input_pad_motors(uint8_t small, uint8_t large);   // host rumble (input.cpp / host_headless.cpp)
+void input_pad_motors(uint8_t small, uint8_t large);
+bool custom_race_pad(uint16_t& pressed);              // custom_race.cpp   // host rumble (input.cpp / host_headless.cpp)
 
 namespace {
 
@@ -51,6 +52,12 @@ void pad_begin_command() {
     int n = 0;
     host_pad_read(0, host, (int)sizeof host, &n);
     uint8_t lo = n >= 4 ? host[2] : 0xFF, hi = n >= 4 ? host[3] : 0xFF;
+    // a Custom Race starting: the runtime presses through the menus
+    if (uint16_t pr = 0; custom_race_pad(pr)) {
+        lo = (uint8_t)~pr;
+        hi = (uint8_t)(~pr >> 8);
+        n = 4;
+    }
     // sticks: host reports 0x73 + rx, ry, lx, ly when it has them
     uint8_t rx = 0x80, ry = 0x80, lx = 0x80, ly = 0x80;
     if (n >= 8 && host[1] == 0x73) { rx = host[4]; ry = host[5]; lx = host[6]; ly = host[7]; }

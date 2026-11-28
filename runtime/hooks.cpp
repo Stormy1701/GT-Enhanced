@@ -104,6 +104,8 @@ static const char* module_at_entry() {
     gt_controls_exec();
     void gt_restart_exec();
     gt_restart_exec();
+    void custom_race_exec(const char* mod);
+    custom_race_exec(module_at_entry());
     rt_log(LOG_BIOS, "exec: %08x+%x stub %08x -> %s entry %08x (%x bytes) gp=%08x sp=%08x", taddr, tsize, pc,
            module_at_entry(), entry, size, gp, g_exec.sp);
     if (!g_exec_armed) rt_fatal("exec outside the top-level loop");
@@ -370,5 +372,7 @@ extern "C" void hook_object_xform(CPU* c, RecompFunc orig) {
 
 // ------------------------------------------------------------------ per frame
 
-void hooks_vblank() {}
+void custom_race_vblank();
+void hooks_vblank() { custom_race_vblank(); }
+
 

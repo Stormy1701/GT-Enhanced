@@ -20,6 +20,7 @@
 #include "gt_sky.h"
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -34,8 +35,10 @@ struct Slot {
     uint64_t frame = 0;       // vblank count when it was drawn
     GtSkyView view;
 };
-Slot slots[2];
-int next_slot;
+Slot slots[4];   // 0 / 1: the race view (one per ordering table), 2 / 3: the rear-view mirror
+int next_slot, next_mirror_slot;
+
+void record(Slot& s, uint32_t view, uint32_t ot, CPU* c);
 
 std::string course_seen;
 char sky_name[64];
@@ -63,13 +66,10 @@ void update_name() {
 }
 }  // namespace
 
-extern "C" void hook_sky(CPU* c, RecompFunc orig) {
-    uint32_t view = c->r[4], ot = c->r[5];
-    orig(c);
-    update_name();
-    Slot& s = slots[next_slot];
-    next_slot ^= 1;
+namespace {
+void record(Slot& s, uint32_t view, uint32_t ot, CPU* c) {
     s.ot = ot & 0x1FFFFF;
+
     s.frame = c->cycles / CYCLES_PER_FRAME;
     // GTE rotation as 8006EAEC loads it: the view matrix with row 2 negated
     for (int k = 0; k < 9; k++) {
@@ -80,6 +80,16 @@ extern "C" void hook_sky(CPU* c, RecompFunc orig) {
     s.view.ofx = (float)(int32_t)gte_cfc2(c, 24) / 65536.0f;
     s.view.ofy = (float)(int32_t)gte_cfc2(c, 25) / 65536.0f;
     s.view.name = sky_name;
+}
+}  // namespace
+
+extern "C" void hook_sky(CPU* c, RecompFunc orig) {
+    uint32_t view = c->r[4], ot = c->r[5];
+    orig(c);
+    update_name();
+    Slot& s = slots[next_slot];
+    next_slot ^= 1;
+    record(s, view, ot, c);
 
     static int logged = 0;
     if (getenv("GT_SKYLOG") && logged < 1) {
@@ -91,6 +101,38 @@ extern "C" void hook_sky(CPU* c, RecompFunc orig) {
             fclose(f);
         }
     }
+}
+
+// 0x8001A0E0 (view) the sky's two fills into the ordering table at view +772.
+// The rear-view mirror (0x8002B694) calls only this, so its sky is a flat
+// colour with no dome and no ring of hills / skyline. With full_mirror it
+// first draws the dome and ring too (0x8001A758 (view, model), as 0x8001C108
+// does for the race view) and records the mirror's camera, so the HD sky and
+// hills replace them there as well. Free of emulated time (events frozen,
+// cycles restored).
+extern "C" void gtmain_8001a758(CPU* c);
+void events_freeze(CPU* c);
+void events_thaw(CPU* c);
+constexpr uint32_t RA_MIRROR_SKY = 0x8002B7FCu, SKY_DEFAULT_MODEL = 0x800BFF9Cu;
+extern "C" void hook_sky_fill(CPU* c, RecompFunc orig) {
+    if (!g_cfg.full_mirror || c->r[31] != RA_MIRROR_SKY) { orig(c); return; }
+    uint32_t view = c->r[4], r[32];
+    std::copy(c->r, c->r + 32, r);
+    uint32_t hi = c->hi, lo = c->lo;
+    uint64_t cyc = c->cycles;
+    events_freeze(c);
+    c->r[5] = mem_r32(SKY_DEFAULT_MODEL);
+    c->r[31] = RA_MIRROR_SKY;
+    gtmain_8001a758(c);
+    update_name();
+    Slot& s = slots[2 + next_mirror_slot];
+    next_mirror_slot ^= 1;
+    record(s, view, mem_r32(view + 772), c);
+    std::copy(r, r + 32, c->r);
+    c->hi = hi; c->lo = lo;
+    c->cycles = cyc;
+    events_thaw(c);
+    orig(c);
 }
 
 // "sky_<course>" for the course GTMAIN is loading or racing, or null.

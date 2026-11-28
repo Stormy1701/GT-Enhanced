@@ -54,6 +54,10 @@
 #include <string>
 #include <vector>
 
+const char* custom_race_course();   // custom_race.cpp: COURSE.DAT name of a Custom Race in GTMAIN, or null
+const char* custom_race_title();
+void custom_race_save_loaded();
+
 namespace {
 
 // GTOS
@@ -426,11 +430,17 @@ std::string main_course_name(uint32_t index) {
     return s;
 }
 
+// The course a Custom Race (custom_race.cpp) or GT_ARCADE_COURSE names, or null.
+const char* course_override_name() {
+    if (const char* c = custom_race_course()) return c;
+    return getenv("GT_ARCADE_COURSE");
+}
+
 // Debug: GT_ARCADE_COURSE=<COURSE.DAT name> races that course in place of the
 // Arcade single race / time trial course picked, in a borrowed slot with empty
 // records that are not kept.
 int debug_course_index() {
-    const char* want = getenv("GT_ARCADE_COURSE");
+    const char* want = course_override_name();
     if (!want || !*want) return -1;
     int n = (int16_t)mem_r16(MAIN_NAME_COUNT);
     for (int i = 0; i < n && i < 256; i++)
@@ -457,6 +467,11 @@ bool arcade_course_without_map() { return g_session >= 0 && !kExtras[g_session].
 extern "C" void hook_course_long_name(CPU* c, RecompFunc orig) {
     uint32_t file = c->r[4];
     orig(c);
+    if (const char* t = custom_race_title(); t && file == mem_r8(MAIN_COURSE_FILE)) {
+        put_string(EXT_MAIN_TITLE, t);
+        c->r[2] = EXT_MAIN_TITLE;
+        return;
+    }
     if (!arcade_course_without_map() || file != mem_r8(MAIN_COURSE_FILE)) return;
     put_string(EXT_MAIN_TITLE, kExtras[g_session].title);
     c->r[2] = EXT_MAIN_TITLE;
@@ -632,7 +647,7 @@ extern "C" void hook_arcade_course_file(CPU* c, RecompFunc orig) {
 extern "C" void hook_arcade_slot(CPU* c, RecompFunc orig) {
     uint32_t file = c->r[4];
     orig(c);
-    bool debug = getenv("GT_ARCADE_COURSE") != nullptr;
+    bool debug = course_override_name() != nullptr;
     if (!debug && ((int32_t)c->r[2] >= 0 || !g_cfg.arcade_extra)) return;
     if (g_session == -1) {
         int extra = -2;
@@ -658,6 +673,7 @@ extern "C" void hook_load_from_spu(CPU* c, RecompFunc orig) {
     uint32_t buf = c->r[4];
     orig(c);
     if (g_session != -1 && buf == MAIN_SAVE_BUF) session_swap_in();
+    if (buf == MAIN_SAVE_BUF) custom_race_save_loaded();
 }
 
 // 0x8006A118 (buffer): save data block out to SPU RAM (race end, for the results
