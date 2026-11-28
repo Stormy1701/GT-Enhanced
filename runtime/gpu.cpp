@@ -9,6 +9,8 @@
 
 Renderer* g_renderer;
 
+int gt_lamp_packet(uint32_t pkt);   // gt_lamps.cpp
+
 namespace {
 
 uint32_t fifo[16];
@@ -312,6 +314,21 @@ void draw_polygon() {
             v[i].gte = v[i].precise = false;
             v[i].fx = v[i].x; v[i].fy = v[i].y; v[i].w = 1.0f;
         }
+    // A street-lamp glow (gt_lamps.cpp): the rim is laid out about the lamp
+    // in screen space; it takes the lamp's precise position and depth.
+    if (g_dma_packet) {
+        int ci = gt_lamp_packet(pkt);
+        if (ci >= 0 && ci < verts && v[ci].precise) {
+            for (int i = 0; i < verts; i++) {
+                if (i == ci) continue;
+                v[i].fx = v[ci].fx + (float)(v[i].x - v[ci].x);
+                v[i].fy = v[ci].fy + (float)(v[i].y - v[ci].y);
+                v[i].w = v[ci].w;
+                v[i].gte = v[ci].gte;
+                v[i].precise = true;
+            }
+        }
+    }
     RState s = make_state(op, clut, page, tex);
     int gte_verts = 0;
     for (int i = 0; i < verts; i++) gte_verts += v[i].gte;

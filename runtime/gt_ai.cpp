@@ -45,6 +45,10 @@ extern "C" void gtmain_8005412c(CPU* c);
 void events_freeze(CPU* c);
 void events_thaw(CPU* c);
 
+uint32_t gt_pits_drive_enter(uint32_t car);   // gt_pits.cpp
+void gt_pits_drive_leave(uint32_t keep);
+void gt_pits_drive_after(uint32_t car);
+
 namespace {
 
 constexpr uint32_t CAR_LIST = 0x800B6880u, CAR_STRIDE = 3380, CAR_OBJ = 40;
@@ -147,6 +151,8 @@ bool line_point(CPU* c, int line, int32_t prog, int32_t& x, int32_t& z) {
     if (n <= 0 || n > 128) return false;
     int32_t lap = r32(mem_r32(LAP_PTR));
     if (lap > 0) { prog %= lap; if (prog < 0) prog += lap; }
+    // a line that runs on past the lap (the pit lane) carries on in the next lap's terms
+    if (lap > 0 && prog < r32(lp + 4 + 20) && prog + lap <= r32(lp + 4 + 40 * (uint32_t)(n - 1) + 20)) prog += lap;
     int hint = n - 1;
     for (int k = 0; k < n; k++)
         if (r32(lp + 4 + 40 * k + 20) > prog) { hint = k; break; }
@@ -372,6 +378,10 @@ void track_impacts(CPU* c, int i, uint32_t car) {
 
 }  // namespace
 
+// A line's point at a track progress (for gt_pits.cpp).
+bool gt_line_point(CPU* c, int line, int32_t prog, int32_t& x, int32_t& z) { return line_point(c, line, prog, x, z); }
+
+
 // 0x80055D18 (car): the AI driver for one opponent, each sim tick.
 extern "C" void hook_ai_drive(CPU* c, RecompFunc orig) {
     uint32_t car = c->r[4];
@@ -380,7 +390,10 @@ extern "C" void hook_ai_drive(CPU* c, RecompFunc orig) {
     sync_clock();
     bool driven = (int8_t)mem_r8(car + 1689) == 2;
     if (g_cfg.smart_ai && driven) plan(c, i, car);
+    uint32_t pit_keep = gt_pits_drive_enter(car);
     orig(c);
+    gt_pits_drive_leave(pit_keep);
+    gt_pits_drive_after(car);
     CarAI& s = ai[i];
     if (g_cfg.smart_ai && driven && s.follow >= 0) {
         float speed = r32(car + 1724) / VPM;
@@ -489,9 +502,42 @@ bool gt_ai_autopilot(CPU* c, int& steer, int& gas, int& brake) {
     V2 p = car_pos(car), v = car_vel(car);
     float speed = std::sqrt(dot(v, v));
     int32_t prog = r32(car + 1804);
+    // debug: GT_AUTOPILOT_LINE=3 races one lap, then takes line 3 into the pit
+    // lane and line 4 along it, then races on (GT_AUTOPILOT_LINE=n: line n throughout)
+    static const int want = [] { const char* e = getenv("GT_AUTOPILOT_LINE"); return e ? atoi(e) : 6; }();
+    int line = want == 3 ? 0 : want;
+    if (want == 3) {
+        static int phase = 0;   // 0 racing, 1 line 3, 2 line 4, 3 done
+        static uint32_t clock0 = 0;
+        if (mem_r32(RACE_CLOCK) < clock0) phase = 0;
+        clock0 = mem_r32(RACE_CLOCK);
+        uint32_t L = mem_r32(LINES), l3 = mem_r32(L + 8 + 12), l4 = mem_r32(L + 8 + 16);
+        int32_t lap = r32(mem_r32(LAP_PTR));
+        if (l3 && l4 && lap > 0) {
+            int n3 = r32(l3), n4 = r32(l4);
+            int32_t end3 = r32(l3 + 4 + 40 * (uint32_t)(n3 - 1) + 20), end4 = r32(l4 + 4 + 40 * (uint32_t)(n4 - 1) + 20);
+            int32_t p = prog % lap;
+            if (phase == 0 && mem_r32(RACE_CLOCK) > 3000 * 30 && p > end3 - lap / 8 && p < end3 - lap / 16) phase = 1;
+            if (phase == 1 && p >= end3 - lap / 60) phase = 2;
+            if (phase == 2 && p > end4 - lap && p < lap / 4) phase = 3;
+            line = phase == 1 ? 3 : phase == 2 ? 4 : 0;
+            // halfway down the lane: stand still for 6 s (the player's pit stop)
+            static int hold = -1;
+            if (phase != 2) hold = -1;
+            int32_t mid = (r32(l4 + 4 + 20) + end4) / 2, pp = p < lap / 4 ? p + lap : p;
+            if (phase == 2 && hold < 0 && pp > mid) hold = 0;
+            if (hold >= 0 && hold < 6 * 60) {
+                hold++;
+                steer = 0; gas = 0; brake = 15;
+                return true;
+            }
+            static int last = -1;
+            if (phase != last) { rt_log(0, "autopilot: pit phase %d at progress %d", phase, p); last = phase; }
+        }
+    }
     auto pt = [&](float m, V2& out) {
         int32_t x, z;
-        if (!line_point(c, 6, prog + (int32_t)(m * PROG_PER_M), x, z)) return false;
+        if (!line_point(c, line, prog + (int32_t)(m * PROG_PER_M), x, z)) return false;
         out = {x / UPM, z / UPM};
         return true;
     };

@@ -27,6 +27,16 @@ int config_int(const char* key, int def);
 bool custom_race_panel_open();
 bool custom_race_starting();
 bool custom_race_car_info(int id, int& ps, int& kg);
+bool custom_race_active();
+const char* custom_race_title();
+std::string custom_race_subtitle();
+uint64_t gt_track_last_vblank();
+
+// The renderer saw one of the title screen's item uploads (336 x 40).
+uint64_t g_title_items_vblank = ~0ull;
+void fe_note_upload(int w, int h) {
+    if (w == 336 && h == 40) g_title_items_vblank = g_cpu.cycles / CYCLES_PER_FRAME;
+}
 
 namespace {
 
@@ -120,6 +130,17 @@ std::vector<Str> g_str_pending, g_str_shown;
 
 int g_cached_screen = FE_NONE;
 uint64_t g_cached_at = ~0ull;
+uint64_t g_load_vblank = ~0ull;   // GTMAIN's loading task last drew its text
+uint64_t g_exec_vblank = 0;       // GTMAIN started
+
+// GTMAIN is loading: its loading task draws, or a Custom Race has not drawn
+// the course yet since GTMAIN started.
+bool loading_now() {
+    if (strcmp(module(), "gtmain") != 0) return false;
+    uint64_t now = vblank();
+    if (g_load_vblank != ~0ull && now >= g_load_vblank && now - g_load_vblank <= 6) return true;
+    return custom_race_active() && gt_track_last_vblank() == ~0ull && now - g_exec_vblank < 60 * 60;
+}
 
 int detect() {
 #ifdef GT_HEADLESS_ONLY
@@ -129,7 +150,11 @@ int detect() {
 #endif
     if (g_cfg.headless) return FE_NONE;
     if (custom_race_panel_open() || custom_race_starting()) return FE_CUSTOM;   // always in the new style
+    if (loading_now() && (on || custom_race_active())) return FE_LOADING;
     if (!on) return FE_NONE;
+    // the title screen: its four items are uploaded over the movie every frame
+    if (g_title_items_vblank != ~0ull && vblank() - g_title_items_vblank <= 8 && strcmp(module(), "gtos") == 0)
+        return FE_TITLE;
     if (strcmp(module(), "gtos") != 0) return FE_NONE;
     uint32_t ctx = mem_r32(OS_CTX_PTR);
     if (!ram_ptr(ctx)) return FE_NONE;
@@ -165,7 +190,22 @@ int fe_screen() {
     return g_cached_screen;
 }
 
-void fe_vblank() { debug_makers(); }
+void fe_vblank() {
+    debug_makers();
+    static std::string last;
+    if (last != module()) {
+        last = module();
+        g_exec_vblank = vblank();
+        g_load_vblank = ~0ull;
+    }
+}
+
+// 0x800288BC (): GTMAIN's loading task draws "Loading..." (the HD loading
+// screen takes its place).
+extern "C" void hook_loading_text(CPU* c, RecompFunc orig) {
+    g_load_vblank = vblank();
+    orig(c);
+}
 
 // 0x8001F178 (ot, x, y, string, ?) / 0x8001E338 (ot, x, y, time string): the
 // course screen's records panel prints with these (kinds 1 and 2).
@@ -493,15 +533,24 @@ void arcade_menu(FeCanvas& c) {
     c.header("GRAN TURISMO", "ARCADE MODE");
     std::vector<MenuItem> items = menu_items(MENU_ARCADE, 8, 4);
     int cur = mem_r8(MENU_ARCADE + 1);
-    static const uint32_t kAccent[8] = {rgba(0, 168, 168), rgba(214, 34, 34), rgba(255, 156, 0), rgba(112, 112, 214),
-                                        rgba(140, 140, 150), rgba(86, 86, 96), ACCENT, rgba(200, 200, 200)};
+    // accent colours by item (Custom Race sits third, under Time Trial)
+    auto accent = [&](size_t i) {
+        static const struct { const char* key; uint32_t col; } kA[] = {
+            {"Single Race", rgba(0, 168, 168)}, {"Time Trial", rgba(214, 34, 34)}, {"Custom Race", ACCENT},
+            {"2 Player Battle", rgba(255, 156, 0)}, {"Bonus Items", rgba(112, 112, 214)}, {"Load Game", rgba(140, 140, 150)},
+            {"Save Game", rgba(86, 86, 96)},
+        };
+        for (auto& k : kA)
+            if (i < items.size() && items[i].label == k.key) return k.col;
+        return rgba(200, 200, 200);
+    };
     float u = c.u, x0 = c.X0 + 96 * u, x1 = x0 + 660 * u, rh = 84 * u, gap = 16 * u;
     float y = 236 * u;
     for (size_t i = 0; i < items.size(); i++) {
         bool sel = (int)i == cur;
         float y0 = y, y1 = y + rh;
         float shift = sel ? 26 * u : 0;
-        c.card(x0 + shift, y0, x1 + shift, y1, sel, items[i].locked, kAccent[std::min<size_t>(i, 7)]);
+        c.card(x0 + shift, y0, x1 + shift, y1, sel, items[i].locked, accent(i));
         char num[8];
         snprintf(num, sizeof num, "%02d", (int)i + 1);
         c.text(num, x0 + shift + 58 * u, (y0 + y1) * 0.5f, 22 * u, sel ? rgba(30, 32, 40) : DIM, sel ? rgba(30, 32, 40) : DIM, -1, 1);
@@ -517,7 +566,7 @@ void arcade_menu(FeCanvas& c) {
         {"Bonus Items", "BONUS ITEMS", "Rewards for clearing the Arcade: extra courses, cars and the Hi-Fi demo."},
         {"Load Game", "LOAD GAME", "Load your Arcade progress and records from a memory card."},
         {"Save Game", "SAVE GAME", "Save your Arcade progress and records to a memory card."},
-        {"Custom Race", "CUSTOM RACE", "Any of the game's road cars on any circuit, forwards or reversed. Choose the laps, tyre wear, gearbox and how quick your rivals are."},
+        {"Custom Race", "CUSTOM RACE", "Any of the game's cars, race cars too, on any circuit, forwards or reversed. Choose the laps, tyre wear, gearbox and how quick your rivals are; race cars meet race cars."},
     };
     if (cur >= 0 && cur < (int)items.size()) {
         const char* title = nullptr; const char* desc = "";
@@ -525,7 +574,7 @@ void arcade_menu(FeCanvas& c) {
             if (items[(size_t)cur].label == d.key) { title = d.title; desc = d.desc; }
         float px1 = c.X1 - 96 * u, px0 = px1 - 600 * u, py0 = c.H - 420 * u;
         c.slant(px0, py0, px1, py0 + 250 * u, 0, PANEL, PANEL_D, 1.5f * u);
-        c.rect(px0, py0, px0 + 8 * u, py0 + 250 * u, kAccent[std::min(cur, 7)], kAccent[std::min(cur, 7)]);
+        c.rect(px0, py0, px0 + 8 * u, py0 + 250 * u, accent((size_t)cur), accent((size_t)cur));
         c.text(title ? title : upper(items[(size_t)cur].label), px0 + 40 * u, py0 + 52 * u, 30 * u, WHITE, SOFT, -1, 0);
         float ty = py0 + 108 * u;
         for (const std::string& l : wrap(desc, 22 * u, px1 - px0 - 80 * u)) {
@@ -790,6 +839,205 @@ void course_screen(FeCanvas& c) {
 
 }  // namespace
 
+// ---- loading screen ------------------------------------------------------------------
+//
+// Shown in place of the game's "Loading..." (GTMAIN's loading task draws it
+// through 0x800288BC, hooked below) and while Custom Race sets a race up
+// through the game's own screens. Animated: the picture drifts slowly, a rev
+// counter revs and shifts up through the gears, GT stripes slide along the
+// bottom, and a driving tip changes every few seconds.
+
+void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string& title, const std::string& sub) {
+    // one animation from the Custom Race set-up through GTMAIN's loading
+    static uint64_t t0 = 0, last = 0;
+    if (c.t - last > 30 || c.t < last) t0 = c.t;
+    last = c.t;
+    float u = c.u;
+    double t = (double)(c.t - t0) / 60.0;   // seconds on this screen
+    // backdrop: a slow zoom and drift across the art
+    c.rect(0, 0, c.W, c.H, rgba(10, 12, 18), rgba(2, 3, 5));
+    {
+        float iw = c.H * 16.0f / 9.0f, ih = c.H;
+        if (iw < c.W) { iw = c.W; ih = c.W * 9.0f / 16.0f; }
+        float z = 1.0f / (1.06f + 0.04f * (float)std::sin(t * 0.05));
+        float cx = 0.5f + 0.02f * (float)std::sin(t * 0.031), cy = 0.5f + 0.012f * (float)std::cos(t * 0.027);
+        c.image("fe_loading", (c.W - iw) * 0.5f, (c.H - ih) * 0.5f, (c.W + iw) * 0.5f, (c.H + ih) * 0.5f, 0xFFFFFFFF,
+                cx - 0.5f * z, cy - 0.5f * z, cx + 0.5f * z, cy + 0.5f * z);
+    }
+    float fade = (float)std::min(1.0, t / 0.4);   // the text fades in
+    int fa = (int)(255 * fade);
+    c.rect(0, c.H * 0.45f, c.W, c.H, rgba(0, 0, 0, 0), rgba(0, 0, 0, 220));
+    c.rect(0, 0, c.W, 120 * u, rgba(0, 0, 0, 140), rgba(0, 0, 0, 0));
+    // title block, bottom left
+    float x = c.X0 + 120 * u, y = c.H - 300 * u;
+    c.slant(x - 40 * u, y - 46 * u, x - 26 * u, y + 110 * u, 18 * u, ACCENT, ACCENT_D);
+    c.text(kicker, x, y - 22 * u, 24 * u, rgba(255, 112, 28, fa), rgba(255, 150, 80, fa), -1, 1);
+    c.text(title, x - 4 * u, y + 34 * u, 64 * u, rgba(255, 255, 255, fa), rgba(206, 214, 230, fa), -1, 0, 0, 4 * u);
+    if (!sub.empty()) c.text(sub, x, y + 96 * u, 26 * u, rgba(214, 220, 232, fa), rgba(214, 220, 232, fa), -1, 1);
+    // driving tips, changing every 7 s with a short fade
+    static const char* kTips[] = {
+        "Brake in a straight line, then turn in: tyres have only so much grip to share.",
+        "Wide in, tight at the apex, wide out: the fastest line is the longest straight.",
+        "Easy on the throttle out of slow corners, or the rear steps out.",
+        "A late apex sets up the next straight; an early one runs you wide.",
+        "Worn tyres slide sooner: with tyre wear on, ease off in the corners late in a long race.",
+        "Race cars only meet race cars in Custom Race. Their wheels are made for racing too.",
+        "Slipstream a faster car down the straight, then pull out before the braking zone.",
+        "Look where you want to go, not at the wall.",
+    };
+    constexpr int NT = (int)(sizeof kTips / sizeof kTips[0]);
+    {
+        int k = (int)(t / 7.0) + (int)(t0 % NT);
+        double ph = std::fmod(t, 7.0);
+        float a = (float)std::clamp(std::min(ph / 0.5, (7.0 - ph) / 0.5), 0.0, 1.0) * fade;
+        int ta = (int)(a * 255);
+        c.text("TIP", x, c.H - 132 * u, 18 * u, rgba(150, 158, 174, ta), rgba(150, 158, 174, ta), -1, 1);
+        c.text(kTips[k % NT], x + 60 * u, c.H - 132 * u, 22 * u, rgba(214, 220, 232, ta), rgba(214, 220, 232, ta), -1, 1);
+    }
+    // the rev counter, bottom right: revs up, shifts, next gear
+    float dcx = c.X1 - 230 * u, dcy = c.H - 250 * u, R = 120 * u;
+    const double cycle = 1.15;                         // seconds per gear
+    double g = t / cycle;
+    int gear = 1 + (int)g % 6;
+    double ph = g - std::floor(g);
+    double rev = ph < 0.82 ? 0.42 + 0.58 * (1 - std::pow(1 - ph / 0.82, 1.7)) : 1.0 - (ph - 0.82) / 0.18 * 0.58;
+    if (gear == 1 && ph < 0.82) rev = 0.12 + 0.88 * (1 - std::pow(1 - ph / 0.82, 1.7));
+    const float a0 = 2.35f, a1 = 7.07f;   // 135 deg .. 405 deg (clockwise in screen space)
+    c.disc(dcx, dcy, R + 16 * u, rgba(8, 9, 12, 210), rgba(2, 2, 4, 230));
+    for (int i = 0; i <= 40; i++) {
+        float f = i / 40.0f, a = a0 + (a1 - a0) * f;
+        bool major = i % 5 == 0, red = f > 0.8f;
+        float r0 = R - (major ? 22 : 12) * u, r1 = R - 2 * u;
+        uint32_t col = red ? rgba(230, 40, 30, fa) : f <= rev ? rgba(255, 255, 255, fa) : rgba(120, 126, 140, fa);
+        c.line(dcx + std::cos(a) * r0, dcy + std::sin(a) * r0, dcx + std::cos(a) * r1, dcy + std::sin(a) * r1,
+               (major ? 4.0f : 2.2f) * u, col);
+    }
+    // lit arc up to the needle
+    for (int i = 0; i < 60; i++) {
+        float f0 = i / 60.0f, f1 = (i + 1) / 60.0f;
+        if (f0 > rev) break;
+        float b0 = a0 + (a1 - a0) * f0, b1 = a0 + (a1 - a0) * std::min(f1, (float)rev), r = R + 7 * u;
+        c.line(dcx + std::cos(b0) * r, dcy + std::sin(b0) * r, dcx + std::cos(b1) * r, dcy + std::sin(b1) * r, 5 * u,
+               f0 > 0.8f ? rgba(255, 60, 40, fa) : rgba(255, 112, 28, fa));
+    }
+    float na = a0 + (a1 - a0) * (float)rev;
+    c.line(dcx - std::cos(na) * 16 * u, dcy - std::sin(na) * 16 * u, dcx + std::cos(na) * (R - 10 * u),
+           dcy + std::sin(na) * (R - 10 * u), 5 * u, rgba(255, 70, 40, fa));
+    c.disc(dcx, dcy, 14 * u, rgba(40, 42, 50, fa), rgba(20, 21, 26, fa));
+    char gb[4];
+    snprintf(gb, sizeof gb, "%d", gear);
+    c.text(gb, dcx, dcy + 60 * u, 44 * u, rgba(255, 112, 28, fa), rgba(255, 150, 80, fa), 0, 0);
+    // "LOADING" with running dots
+    std::string ld = "LOADING";
+    int dots = (int)(t * 2.5) % 4;
+    c.text(ld, dcx - 30 * u, dcy + R + 62 * u, 26 * u, rgba(255, 255, 255, fa), rgba(214, 220, 232, fa), 0, 0, 0, 2 * u);
+    float lw = c.text_w(ld, 26 * u, 0);
+    for (int i = 0; i < 3; i++) {
+        uint32_t dc = i < dots ? rgba(255, 112, 28, fa) : rgba(255, 255, 255, fa / 5);
+        c.disc(dcx - 30 * u + lw * 0.5f + 16 * u + i * 16 * u, dcy + R + 72 * u, 4 * u, dc, dc);
+    }
+    // GT stripes sliding along the bottom edge
+    float sy = c.H - 54 * u, sh = 10 * u, period = 260 * u;
+    float off = (float)std::fmod(t * 220.0 * u, (double)period);
+    for (float sx = -period + off; sx < c.W; sx += period) {
+        c.slant(sx, sy, sx + 90 * u, sy + sh, 8 * u, rgba(255, 112, 28, fa / 2), rgba(214, 64, 10, fa / 2));
+        c.slant(sx + 104 * u, sy, sx + 150 * u, sy + sh, 8 * u, rgba(255, 255, 255, fa / 5), rgba(255, 255, 255, fa / 5));
+        c.slant(sx + 164 * u, sy, sx + 184 * u, sy + sh, 8 * u, rgba(255, 255, 255, fa / 9), rgba(255, 255, 255, fa / 9));
+    }
+}
+
+namespace {
+// The kicker / title / sub-title for GTMAIN's own loading screen.
+void game_loading(FeCanvas& c) {
+    const char* title = custom_race_title();
+    if (title) {
+        fe_loading_screen(c, "CUSTOM RACE", title_case(title), custom_race_subtitle());
+        return;
+    }
+    fe_loading_screen(c, "GRAN TURISMO", "Get ready", "");
+}
+}  // namespace
+
+// ---- title screen --------------------------------------------------------------------
+//
+// The title is a 24-bit movie with its four items uploaded over it every
+// frame (336 x 40 each); redrawn: the city at night (tools/hd_boot.py), the
+// GT emblem, the name, the four items and the copyright line. Cursor: GTOS
+// 0x8004DACC (0 Arcade Mode, 1 Replay Theater, 2 Simulation Mode, 3 Options).
+
+namespace {
+
+// a little chequered flag, leaning like the type
+void chequer(FeCanvas& c, float x, float y, float h, uint32_t a) {
+    float s = h / 3.0f, lean = s * 0.28f;
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 5; k++) {
+            bool dark = (r + k) & 1;
+            uint32_t col = dark ? rgba(20, 20, 24, a) : rgba(250, 250, 255, a);
+            float x0 = x + k * s + (2 - r) * lean, y0 = y + r * s;
+            c.slant(x0, y0, x0 + s, y0 + s, lean, col, col);
+        }
+}
+
+void title_screen(FeCanvas& c) {
+    float u = c.u;
+    double t = (double)c.t / 60.0;
+    c.backdrop("fe_title");
+    // darken the lower part for the items
+    c.rect(0, c.H * 0.55f, c.W, c.H, rgba(0, 0, 0, 0), rgba(0, 0, 0, 200));
+    float cx = c.X0 + 960 * u;
+    // emblem, then the name under it
+    float lh = 400 * u, lw = lh * 1586.0f / 976.0f;   // ui_gt_logo.png's proportions
+    float ly = 92 * u;
+    c.image("gt_logo", cx - lw * 0.5f, ly, cx + lw * 0.5f, ly + lh);
+    c.layer();
+    float ny = ly + lh + 70 * u;
+    c.text("GRAN TURISMO ENHANCED", cx, ny, 90 * u, WHITE, rgba(214, 220, 236), 0, 0, 5 * u, 6 * u);
+    c.text("THE REAL DRIVING SIMULATOR", cx, ny + 80 * u, 34 * u, WHITE, rgba(214, 220, 236), 0, 1, 3 * u);
+    // the four items, two columns
+    int cur = mem_r8(0x8004DACC) & 3;
+    static const struct { const char* label; int icon; } kItems[4] = {
+        {"Arcade Mode", 0}, {"Replay Theater", 2}, {"Simulation Mode", 1}, {"Options", 2}};
+    float colx[2] = {cx - 520 * u, cx + 160 * u}, rowy[2] = {c.H - 290 * u, c.H - 200 * u};
+    float pulse = 0.5f + 0.5f * (float)std::sin(t * 5.0);
+    for (int i = 0; i < 4; i++) {
+        int col = i & 1, row = i >> 1;
+        float x = colx[col], y = rowy[row];
+        bool sel = i == cur;
+        float ih = 52 * u;
+        if (sel) {
+            float w = c.text_w(kItems[i].label, 44 * u, 0) + 150 * u;
+            int ga = (int)(70 + 70 * pulse);
+            c.slant(x - 24 * u, y - ih * 0.62f, x + w, y + ih * 0.62f, ih * 0.3f, rgba(255, 112, 28, ga), rgba(214, 64, 10, ga / 2),
+                    14 * u);
+            c.slant(x - 24 * u, y + ih * 0.52f, x + w, y + ih * 0.62f, 3 * u, ACCENT, ACCENT_D);
+        }
+        int a = sel ? 255 : 205;
+        if (kItems[i].icon == 2) {
+            chequer(c, x, y - 18 * u, 36 * u, (uint32_t)a);
+        } else {
+            uint32_t ic = kItems[i].icon == 0 ? rgba(22, 56, 232, a) : rgba(214, 14, 20, a);
+            c.slant(x, y - 20 * u, x + 84 * u, y + 20 * u, 16 * u, ic, ic, 1.5f * u);
+        }
+        uint32_t tc = sel ? WHITE : rgba(214, 220, 232, 225);
+        c.text(kItems[i].label, x + 110 * u, y, 44 * u, tc, sel ? rgba(255, 230, 210) : rgba(170, 178, 196, 225), -1, 0,
+               4 * u, 4 * u);
+    }
+    {   // copyright line, its sign drawn (the UI font has no copyright sign)
+        std::string cr = "1997, 1998 Sony Computer Entertainment Inc.";
+        float cap = 26 * u, w = c.text_w(cr, cap, 1), r = cap * 0.62f, x0 = cx - (w + 2 * r + 12 * u) * 0.5f, y = c.H - 74 * u;
+        uint32_t col = rgba(230, 232, 240);
+        for (int i = 0; i < 32; i++) {
+            float a0 = i * 6.2832f / 32, a1 = (i + 1) * 6.2832f / 32;
+            c.line(x0 + r + std::cos(a0) * r, y + std::sin(a0) * r, x0 + r + std::cos(a1) * r, y + std::sin(a1) * r, 2.2f * u, col);
+        }
+        c.text("C", x0 + r, y, cap * 0.62f, col, col, 0, 1);
+        c.text(cr, x0 + 2 * r + 12 * u, y, cap, col, col, -1, 1, 2 * u);
+    }
+}
+
+}  // namespace
+
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     int s = fe_screen();
     if (s == FE_NONE) return false;
@@ -801,6 +1049,8 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_CAR: car_screen(c); break;
     case FE_COURSE: course_screen(c); break;
     case FE_CUSTOM: return custom_race_fe_build(c);
+    case FE_LOADING: game_loading(c); break;
+    case FE_TITLE: title_screen(c); break;
     default: return false;
     }
     return true;

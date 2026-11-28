@@ -644,6 +644,16 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         };
         label("Tyres", nx, ORANGE_T, ORANGE_B);
         label(std::to_string(pct) + "%", nx + 34.0f, lo ? rgba(255, 70, 50) : WHITE, lo ? rgba(200, 40, 30) : WHITE_B);
+        // a pit stop: the tyre change counting down, then a moment of "new tyres"
+        double custom_race_pit_status();
+        double ps = custom_race_pit_status();
+        if (ps > 0) {
+            char b[32];
+            snprintf(b, sizeof b, "Pit stop  %.1f", ps);
+            label(b, nx + 62.0f, ORANGE_T, ORANGE_B);
+        } else if (ps == 0) {
+            label("New tyres", nx + 62.0f, WHITE, WHITE_B);
+        }
     }
     // results bars: a box touching a screen edge runs to that edge of the picture
     for (const Box& b : f.boxes) {

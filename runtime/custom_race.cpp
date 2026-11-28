@@ -3,7 +3,7 @@
 //
 // Front end (GTOS). The Arcade Mode menu (0x8004E1A4: +0 count, +1 cursor,
 // +4 items; items 8 bytes {flags, label}, the labels plain text) gets a
-// seventh item, "Custom Race", from an item array in extension RAM. Its input
+// seventh item, "Custom Race" (shown third, under Time Trial), from an item array in extension RAM. Its input
 // (0x80022AF0 (menu, pad) -> item, -1 nothing, -2 back) is read by
 // 0x80019BB4, which runs the item's action; picking ours opens the runtime's
 // Custom Race screen (car, course, laps, tyre wear, difficulty, transmission)
@@ -73,7 +73,11 @@ constexpr uint32_t EXT_LABEL = EXT_CUSTOM + 0x280;
 
 // GTOS
 constexpr uint32_t OS_ARCADE_MENU = 0x8004E1A4;   // +0 count, +1 cursor, +4 items
-constexpr int ARCADE_ITEMS = 6, CUSTOM_ITEM = 6;
+constexpr int ARCADE_ITEMS = 6;
+// Custom Race is shown third, under Time Trial: the menu's items (and its
+// cursor) are in display order, the game's own items after it move down one.
+constexpr int CUSTOM_POS = 2;
+int game_item(int shown) { return shown < CUSTOM_POS ? shown : shown == CUSTOM_POS ? -100 : shown - 1; }
 // GTMAIN
 constexpr uint32_t SETUP = 0x800CB824;
 constexpr uint32_t LAPS = 0x800B637C;
@@ -342,17 +346,24 @@ bool car_ok(int id) { return id > 0 && id < (int)g_cars.size() && g_cars[(size_t
 
 double pw(int id) { const CarInfo& c = g_cars[(size_t)id]; return c.kg > 0 ? (double)c.ps / c.kg : 0; }
 
+bool race_car_chosen() { return car_ok(g_set.car) && g_cars[(size_t)g_set.car].race; }
+
 // Five cars whose power to weight is nearest the player's (x 0.9 / 1.0 / 1.1
 // by difficulty), drawn from the dozen nearest so races vary; each model once.
+// A race car only meets other race cars (their records come from the
+// player's car set, hook_opponent_records), a road car only road cars.
 std::vector<int> pick_opponents() {
     std::vector<int> out;
     if (!car_ok(g_set.car)) return out;
     static const double kDiff[3] = {0.9, 1.0, 1.1};
     double target = pw(g_set.car) * kDiff[g_set.diff];
+    bool race = race_car_chosen();
     std::vector<int> cand;
-    for (int id = 1; id < (int)g_cars.size(); id++)
-        if (g_cars[(size_t)id].opp && id != g_set.car && g_cars[(size_t)id].name != g_cars[(size_t)g_set.car].name)
-            cand.push_back(id);
+    for (int id = 1; id < (int)g_cars.size(); id++) {
+        const CarInfo& ci = g_cars[(size_t)id];
+        bool ok = race ? ci.race && ci.offered : ci.opp;
+        if (ok && id != g_set.car && ci.name != g_cars[(size_t)g_set.car].name) cand.push_back(id);
+    }
     std::sort(cand.begin(), cand.end(), [&](int a, int b) {
         return std::fabs(std::log(pw(a) / target)) < std::fabs(std::log(pw(b) / target));
     });
@@ -375,6 +386,30 @@ constexpr double TYRE_LIFE_M[3] = {0, 45000, 16000};   // metres to a fully worn
 constexpr double WORN_GRIP = 0.78;                     // grip left on a worn-out set
 struct Tyres { double wear = 0; } g_tyres[MAX_CARS];
 uint32_t g_tyre_clock = 0;
+
+// The player's pit stop: stand still in the pit lane and the crew fits a
+// fresh set (PIT_TICKS physics ticks, 30 Hz); driving off first keeps the old set.
+constexpr int PIT_TICKS = 4 * 30, PIT_SETTLE = 15;
+struct PitStop { int still = 0, service = -1, done = 0; } g_pit;
+
+// distance (m) from (x, z) to the pit lane, line 4 (1/4096 m units in); big when there is none
+double pit_lane_distance(int32_t x, int32_t z) {
+    uint32_t L = mem_r32(0x800BF54C);
+    if (L < 0x80010000u || L >= 0x80200000u || (int)mem_r32(L + 4) < 5) return 1e9;
+    uint32_t l4 = mem_r32(L + 8 + 16);
+    if (l4 < 0x80010000u || l4 >= 0x80200000u) return 1e9;
+    int n = (int)mem_r32(l4);
+    if (n < 2 || n > 128) return 1e9;
+    double best = 1e18;
+    for (int k = 0; k + 1 < n; k++) {
+        uint32_t a = l4 + 4 + 40 * (uint32_t)k, b = a + 40;
+        double ax = (int32_t)mem_r32(a + 4), az = (int32_t)mem_r32(a + 8), bx = (int32_t)mem_r32(b + 4), bz = (int32_t)mem_r32(b + 8);
+        double dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        double t = l2 > 0 ? std::clamp(((x - ax) * dx + (z - az) * dz) / l2, 0.0, 1.0) : 0.0;
+        best = std::min(best, std::hypot(x - (ax + t * dx), z - (az + t * dz)));
+    }
+    return best / 4096.0;
+}
 
 double grip_of(const Tyres& t) {
     double w = std::clamp(t.wear, 0.0, 1.0);
@@ -552,18 +587,32 @@ void custom_race_show_car(int id) { g_show_want = id; }
 
 bool custom_race_panel_open() { return g_phase == PANEL; }
 
+static uint32_t g_game_items = 0;   // the game's own item array
+
 static void install_menu_item() {
     if (strcmp(module(), "gtos") != 0) return;
-    if (mem_r32(OS_ARCADE_MENU + 4) == EXT_ITEMS) return;
     uint32_t items = mem_r32(OS_ARCADE_MENU + 4);
-    if (mem_r8(OS_ARCADE_MENU) != ARCADE_ITEMS || items < 0x80010000u || items >= 0x80200000u) return;
-    for (uint32_t i = 0; i < 8 * ARCADE_ITEMS; i += 4) mem_w32(EXT_ITEMS + i, mem_r32(items + i));
-    const char* label = "Custom Race";
-    for (uint32_t i = 0; i <= strlen(label); i++) mem_w8(EXT_LABEL + i, (uint8_t)label[i]);
-    mem_w32(EXT_ITEMS + 8 * CUSTOM_ITEM, mem_r32(items));   // flags as Single Race
-    mem_w32(EXT_ITEMS + 8 * CUSTOM_ITEM + 4, EXT_LABEL);
-    mem_w32(OS_ARCADE_MENU + 4, EXT_ITEMS);
-    mem_w8(OS_ARCADE_MENU, ARCADE_ITEMS + 1);
+    if (items != EXT_ITEMS) {
+        if (mem_r8(OS_ARCADE_MENU) != ARCADE_ITEMS || items < 0x80010000u || items >= 0x80200000u) return;
+        g_game_items = items;
+        const char* label = "Custom Race";
+        for (uint32_t i = 0; i <= strlen(label); i++) mem_w8(EXT_LABEL + i, (uint8_t)label[i]);
+        mem_w32(OS_ARCADE_MENU + 4, EXT_ITEMS);
+        mem_w8(OS_ARCADE_MENU, ARCADE_ITEMS + 1);
+    }
+    if (!g_game_items) return;
+    // every time: the game may change its items' flags
+    for (int d = 0; d <= ARCADE_ITEMS; d++) {
+        int g = game_item(d);
+        uint32_t at = EXT_ITEMS + 8 * (uint32_t)d;
+        if (g < 0) {
+            mem_w32(at, mem_r32(g_game_items));   // flags as Single Race
+            mem_w32(at + 4, EXT_LABEL);
+        } else {
+            mem_w32(at, mem_r32(g_game_items + 8 * (uint32_t)g));
+            mem_w32(at + 4, mem_r32(g_game_items + 8 * (uint32_t)g + 4));
+        }
+    }
 }
 
 static void start_race() {
@@ -636,10 +685,14 @@ extern "C" void hook_menu_input(CPU* c, RecompFunc orig) {
         return;
     }
     orig(c);
-    if ((int32_t)c->r[2] == CUSTOM_ITEM) {
+    int r = (int32_t)c->r[2];
+    if (r < 0) return;
+    if (game_item(r) < 0) {
         c->r[2] = (uint32_t)-1;
         open_panel();
+        return;
     }
+    c->r[2] = (uint32_t)game_item(r);   // the game acts on its own item number
 }
 
 // Debug (headless too): GT_CUSTOM_PANEL=ID@V,...,back@V,start@V opens the
@@ -673,7 +726,25 @@ static void debug_panel_script() {
 // Pad buttons pressed for the player while the Custom Race screen is up or a
 // race starts (active low bits as the pad reports them; 0 = nothing held).
 // Returns true while the runtime drives the pad.
+void spu_hush(bool on);
+void spu_mute_voices(bool on);
+
+static bool custom_race_pad_inner(uint16_t& pressed);
+
+// The game's menu sounds for the runtime's own presses are hushed, and the
+// voices are muted behind the loading screen while the race starts.
 bool custom_race_pad(uint16_t& pressed) {
+    bool r = custom_race_pad_inner(pressed);
+    static uint64_t last_press = 0;
+    if (r && pressed) last_press = vblank();
+    bool driving = g_phase == PRESSING || g_phase == START ||
+                   (g_phase == PANEL && (g_nav == NAV_ENTER || g_nav == NAV_LEAVE));
+    spu_hush(driving || (r && vblank() - last_press < 12));
+    spu_mute_voices(g_phase == PRESSING || g_phase == START);
+    return r;
+}
+
+static bool custom_race_pad_inner(uint16_t& pressed) {
     pressed = 0;
     if (g_phase == PRESSING) {
         uint64_t t = vblank() - g_phase_vblank;
@@ -706,7 +777,7 @@ bool custom_race_pad(uint16_t& pressed) {
     case NAV_LEAVE:
         if (top == SCR_ARCADE || !top) {
             if (t > 20 && (t % 30) < 12) {   // nothing held: the Arcade menu, Custom Race under the cursor
-                mem_w8(OS_ARCADE_MENU + 1, CUSTOM_ITEM);
+                mem_w8(OS_ARCADE_MENU + 1, CUSTOM_POS);
                 g_phase = IDLE;
                 g_nav = NAV_NONE;
                 return false;
@@ -723,6 +794,8 @@ bool custom_race_pad(uint16_t& pressed) {
 
 // A new executable: GTMAIN starts the Custom Race; anything else ends it.
 void custom_race_exec(const char* mod) {
+    spu_hush(false);
+    spu_mute_voices(false);
     show_restore(false);   // the old executable's memory is gone
     bool main = mod && strcmp(mod, "gtmain") == 0;
     if (main && (g_phase == PRESSING || g_phase == START)) {
@@ -750,6 +823,13 @@ const char* custom_race_title() {
     return up.c_str();
 }
 
+// Car and laps, for the loading screen.
+std::string custom_race_subtitle() {
+    if (g_phase != RACING && g_phase != START && g_phase != PRESSING) return "";
+    std::string car = car_ok(g_set.car) ? g_cars[(size_t)g_set.car].name : "";
+    return car + "   /   " + std::to_string(g_set.laps) + (g_set.laps == 1 ? " lap" : " laps");
+}
+
 // The save block arrived (race start, restart, results): our car, difficulty, gearbox.
 void custom_race_save_loaded() {
     if (g_phase != RACING || !car_ok(g_set.car)) return;
@@ -764,6 +844,7 @@ void custom_race_save_loaded() {
 // here the first time (any race or demo).
 extern "C" void hook_opponent_records(CPU* c, RecompFunc orig) {
     if ((g_cars.empty() && !load_table()) || g_table_old) build_table(c, c->r[4], c->r[5]);
+    if (g_phase == RACING && race_car_chosen()) c->r[5] = PLAYER_SET;   // race cars are only in the player's set
     orig(c);
 }
 
@@ -785,16 +866,132 @@ extern "C" void hook_pick_opponents(CPU* c, RecompFunc orig) {
 // Once per vblank in GTMAIN: the lap count.
 void custom_race_vblank() {
     if (g_phase == RACING && strcmp(module(), "gtmain") == 0) mem_w16(LAPS, (uint16_t)g_set.laps);
+    // debug: GT_PITFLAG=1 opens the pits (0x800B6340), GT_PITLOG=1 logs each car's pit state
+    static const bool flag = getenv("GT_PITFLAG") != nullptr, plog = getenv("GT_PITLOG") != nullptr;
+    if (strcmp(module(), "gtmain") == 0) {
+        if (flag) mem_w8(0x800B6340, 1);
+        // debug: GT_PITVIEW=x,z parks the player's car there (1/4096 m), still
+        static const char* pv = getenv("GT_PITVIEW");
+        if (pv && mem_r32(RACE_CLOCK) > 0 && (!getenv("GT_PITVIEW_ONCE") || mem_r32(RACE_CLOCK) < 3000)) {
+            int x = 0, z = 0;
+            sscanf(pv, "%d,%d", &x, &z);
+            uint32_t car = CAR_LIST + 40;
+            mem_w32(car + 60, (uint32_t)x);
+            mem_w32(car + 64, (uint32_t)z);
+            mem_w32(car + 2228, (uint32_t)(x * 16));
+            mem_w32(car + 2236, (uint32_t)(z * 16));
+            mem_w32(car + 1712, 0); mem_w32(car + 1716, 0); mem_w32(car + 1724, 0);
+        }
+        static bool lines_done = false;
+        if (plog && !lines_done && mem_r32(RACE_CLOCK) > 0) {
+            lines_done = true;
+            uint32_t L = mem_r32(0x800BF54C);
+            int nl = (int)mem_r32(L + 4);
+            rt_log(0, "lines %08x count %d lap %d", L, nl, (int)mem_r32(mem_r32(0x800BC1D8)));
+            {
+                uint32_t tab = mem_r32(0x800BC1D8);
+                int ns = (int)(mem_r32(tab + 4) & 0xFFFF);
+                auto idx = [&](uint32_t sp) { for (int i = 0; i < ns; i++) if (mem_r32(tab + 12 + 4 * (uint32_t)i) == sp) return i; return -1; };
+                rt_log(0, "sections %d tab %08x w0 %08x w1 %08x w2 %08x", ns, tab, mem_r32(tab), mem_r32(tab + 4), mem_r32(tab + 8));
+                for (int i = 0; i < ns && i < 200; i++) {
+                    uint32_t sp = mem_r32(tab + 12 + 4 * (uint32_t)i);
+                    std::string w;
+                    for (int j = 0; j < 40; j++) { char t[16]; snprintf(t, sizeof t, " %x", mem_r32(sp + 4 * (uint32_t)j)); w += t; }
+                    rt_log(0, " sec %d prev %d next %d start %d,%d |%s", i, idx(mem_r32(sp + 4)), idx(mem_r32(sp + 8)),
+                           (int32_t)mem_r32(sp + 24) / 16, (int32_t)mem_r32(sp + 32) / 16, w.c_str());
+                }
+            }
+            {
+                uint32_t np = mem_r32(0x800C0C38);
+                int cnt = (int16_t)mem_r16(0x800C0C2C);
+                std::string all;
+                for (int i = 0; i < cnt && i < 128; i++) {
+                    int len = mem_r8(np);
+                    std::string nm;
+                    for (int k = 1; k < len; k++) nm += (char)mem_r8(np + (uint32_t)k);
+                    all += " " + std::to_string(i) + ":" + nm;
+                    np += (uint32_t)len + 1;
+                }
+                rt_log(0, "courses%s", all.c_str());
+            }
+            for (int k = 0; k < 8; k++) rt_log(0, "  L+%d = %08x", 4 * k, mem_r32(L + 4 * (uint32_t)k));
+            for (int li = 0; li < nl && li < 7; li++) {
+                uint32_t lp = mem_r32(L + 8 + 4 * (uint32_t)li);
+                if (!lp) { rt_log(0, " line %d none", li); continue; }
+                int n = (int)mem_r32(lp);
+                rt_log(0, " line %d at %08x nodes %d", li, lp, n);
+                for (int k = 0; k < n && k < 40; k++) {
+                    uint32_t q = lp + 4 + 40 * (uint32_t)k;
+                    std::string w;
+                    for (int j = 0; j < 10; j++) { char t[16]; snprintf(t, sizeof t, " %d", (int)mem_r32(q + 4 * (uint32_t)j)); w += t; }
+                    rt_log(0, "   %d:%s", k, w.c_str());
+                }
+            }
+        }
+        if (plog && vblank() % (getenv("GT_PITLOG_FAST") ? 4 : 30) == 0) {
+            std::string l;
+            int n = std::clamp((int)(int16_t)mem_r16(0x800BC1D6), 0, MAX_CARS);
+            for (int i = 0; i < n; i++) {
+                uint32_t car = CAR_LIST + CAR_STRIDE * (uint32_t)i + 40;
+                char b[96];
+                snprintf(b, sizeof b, " [%d st%d s12=%d ln%d f%02x p%u]", i, mem_r8(car + 1696), mem_r16(car + 12),
+                         (int8_t)mem_r8(car + 1695), mem_r8(car + 58), mem_r32(car + 1804) >> 16);
+                l += b;
+            }
+            rt_log(0, "pit v%llu exit%d%s", (unsigned long long)vblank(), (int8_t)mem_r8(0x800B63F0), l.c_str());
+            uint32_t car = CAR_LIST + 40, sec = mem_r32(car + 1892);
+            rt_log(0, "  raw1892 %08x 1888 %08x 1896 %08x", sec, mem_r32(car + 1888), mem_r32(car + 1896));
+            if (sec >= 0x80000000u && sec < 0x81000000u)
+                rt_log(0, "  sec %08x prev %08x next %08x w0 %08x w3 %08x w4 %08x w5 %08x w10 %08x pos %d,%d", sec, mem_r32(sec + 4),
+                       mem_r32(sec + 8), mem_r32(sec), mem_r32(sec + 12), mem_r32(sec + 16), mem_r32(sec + 20), mem_r32(sec + 40),
+                       (int32_t)mem_r32(car + 60), (int32_t)mem_r32(car + 64));
+        }
+    }
+}
+
+// The player's pit stop, once a physics tick: standing still in the pit
+// lane (within 8 m of line 4: the lane and its boxes) for half a second starts the crew; after
+// PIT_TICKS more the tyres are new. Moving off before that cancels it.
+static void pit_service(uint32_t list) {
+    if (!g_cfg.open_pits) return;
+    uint32_t car = list + 40;
+    if ((int8_t)mem_r8(car + 1689) != 0) return;   // the player's car only (not an AI-driven one)
+    double v = std::fabs((double)(int32_t)mem_r32(car + 1724)) / 4096.0;
+    double lane_d = pit_lane_distance((int32_t)mem_r32(car + 60), (int32_t)mem_r32(car + 64));
+    bool in_lane = lane_d < 8.0;   // the lane and its boxes beside line 4
+    static const bool plog = getenv("GT_PITLOG") != nullptr;
+    if (plog && v < 1.0 && (mem_r32(RACE_CLOCK) / 100) % 15 == 0)
+        rt_log(0, "pit service: lane %.1f m, v %.2f, wear %.2f, still %d, service %d", lane_d, v, g_tyres[0].wear, g_pit.still, g_pit.service);
+    if (g_pit.done > 0) g_pit.done--;
+    if (!in_lane || v > 0.6) {
+        g_pit.still = 0;
+        g_pit.service = -1;
+        return;
+    }
+    if (g_pit.service < 0) {
+        if (++g_pit.still >= PIT_SETTLE && g_tyres[0].wear > 0.02) g_pit.service = 0;
+        return;
+    }
+    if (++g_pit.service >= PIT_TICKS) {
+        g_tyres[0] = Tyres{};
+        g_pit.service = -1;
+        g_pit.still = -100000;   // once per stop
+        g_pit.done = 3 * 30;
+        rt_log(0, "custom race: pit stop, fresh tyres");
+    }
 }
 
 // Before each physics tick (gt_controls.cpp hook_car_dynamics): tyre wear.
 void custom_race_tyres(uint32_t list, int n) {
     if (g_phase != RACING || g_set.wear == 0) return;
     uint32_t clk = mem_r32(RACE_CLOCK);
-    if (clk < g_tyre_clock)   // restart or replay
+    if (clk < g_tyre_clock) {   // restart or replay
         for (Tyres& t : g_tyres) t = Tyres{};
+        g_pit = PitStop{};
+    }
     g_tyre_clock = clk;
     if (clk == 0) return;   // on the grid
+    pit_service(list);
     double life = TYRE_LIFE_M[g_set.wear];
     n = std::clamp(n, 0, MAX_CARS);
     for (int i = 0; i < n; i++) {
@@ -816,10 +1013,38 @@ void custom_race_tyres(uint32_t list, int n) {
     }
 }
 
+// Car i's tyre wear (0 new .. 1 worn out), -1 without tyre wear.
+double custom_race_tyre_wear(int i) {
+    if (g_phase != RACING || g_set.wear == 0 || i < 0 || i >= MAX_CARS) return -1;
+    return g_tyres[i].wear;
+}
+// Car i's crew fitted new tyres (gt_pits.cpp, the opponents' stops).
+void custom_race_new_tyres(int i) {
+    if (i >= 0 && i < MAX_CARS) g_tyres[i] = Tyres{};
+}
+int custom_race_laps() { return g_phase == RACING ? g_set.laps : 0; }
+
+// The player's pit stop for the HUD: seconds left of the tyre change, 0 just
+// done (for a moment), -1 none.
+double custom_race_pit_status() {
+    if (g_phase != RACING || g_set.wear == 0) return -1;
+    if (g_pit.service >= 0) return (PIT_TICKS - g_pit.service) / 30.0;
+    return g_pit.done > 0 ? 0 : -1;
+}
+
 // The player's tyres in percent (100 new), or -1 without tyre wear.
 int custom_race_tyre_percent() {
     if (g_phase != RACING || g_set.wear == 0 || mem_r32(RACE_CLOCK) == 0) return -1;
     return (int)std::lround(100.0 * (1.0 - std::clamp(g_tyres[0].wear, 0.0, 1.0)));
+}
+
+// The player's car in GTMAIN is a race car (the interior view's steering wheel).
+bool gt_player_race_car() {
+    if (strcmp(module(), "gtmain") != 0) return false;
+    if (g_phase == RACING) return race_car_chosen();
+    if (g_cars.empty() && !load_table()) return false;
+    int id = mem_r16(SETUP + 6);
+    return id > 0 && id < (int)g_cars.size() && g_cars[(size_t)id].race && g_cars[(size_t)id].offered;
 }
 
 // ---- the Custom Race screen (windowed build) ----------------------------------
@@ -1111,6 +1336,10 @@ void list_screen(FeCanvas& c) {
 }
 
 void starting_screen(FeCanvas& c) {
+    fe_loading_screen(c, "CUSTOM RACE", kCourses[g_set.course].name, custom_race_subtitle());
+}
+
+[[maybe_unused]] void old_starting_screen(FeCanvas& c) {
     float u = c.u;
     c.backdrop("fe_menu", 0.55f);
     float cx = c.X0 + 960 * u, cy = c.H * 0.46f;

@@ -59,7 +59,7 @@ constexpr float BIND_X[3] = {196, 388, 572}, BIND_W[3] = {184, 176, 180};
 enum Id {
     ID_NONE, ID_TAB0, ID_TAB1, ID_TAB2, ID_TAB3, ID_TAB4, ID_BROWSE, ID_FIND, ID_CONTROLLER, ID_SHOW, ID_EDIT_CONTROLS,
     ID_RES, ID_DISPLAY, ID_WIDESCREEN, ID_HUD, ID_DRAW, ID_PGXP, ID_FILTER, ID_HUD_STYLE, ID_CAR_DETAIL,
-    ID_UNLOCK_TRACKS, ID_EXTRA_COURSES, ID_SMART_AI, ID_STABLE_BRAKING, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
+    ID_UNLOCK_TRACKS, ID_EXTRA_COURSES, ID_SMART_AI, ID_STABLE_BRAKING, ID_OPEN_PITS, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
     ID_RESET_BINDS, ID_STEER_LOCK, ID_PEDALS, ID_PUSH_L, ID_PUSH_R, ID_FFB_DIR,
     ID_SLIDER = 500,   // + slider index
     ID_BIND = 1000,    // + action * 3 + column
@@ -593,6 +593,7 @@ void save() {
     set("game", "arcade_extra_courses", b(val(ID_EXTRA_COURSES)));
     set("game", "smart_ai", b(val(ID_SMART_AI)));
     set("game", "stable_braking", b(val(ID_STABLE_BRAKING)));
+    set("game", "open_pits", b(val(ID_OPEN_PITS)));
 }
 
 // ------------------------------------------------------------------ layout
@@ -663,6 +664,8 @@ void build() {
                    L"Varied lines, safer braking, they race you", config_int("game.smart_ai", 1) != 0);
     y = row_toggle(PG_GAME, y, ID_STABLE_BRAKING, L"Stable braking",
                    L"No snap when braking with the wheel turned", config_int("game.stable_braking", 1) != 0);
+    y = row_toggle(PG_GAME, y, ID_OPEN_PITS, L"Open pit lanes",
+                   L"Drive into the pits; Custom Race pit stops fit fresh tyres", config_int("game.open_pits", 1) != 0);
     y = row_button(PG_GAME, y, ID_EDIT_CONTROLS, L"Controls", L"Controller, keyboard and racing wheel",
                    L"Map controls...");
     card_end(y);

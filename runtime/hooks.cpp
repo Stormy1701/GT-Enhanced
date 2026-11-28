@@ -106,6 +106,8 @@ static const char* module_at_entry() {
     gt_restart_exec();
     void custom_race_exec(const char* mod);
     custom_race_exec(module_at_entry());
+    void gt_pits_exec();
+    gt_pits_exec();
     rt_log(LOG_BIOS, "exec: %08x+%x stub %08x -> %s entry %08x (%x bytes) gp=%08x sp=%08x", taddr, tsize, pc,
            module_at_entry(), entry, size, gp, g_exec.sp);
     if (!g_exec_armed) rt_fatal("exec outside the top-level loop");
@@ -179,7 +181,10 @@ static bool extra_section_hidden(uint32_t view, uint32_t sec, bool mirror) {
 // Vblank of the last track draw: the race (or its replay) is on screen.
 static uint64_t track_vblank = ~0ull;
 
+void gt_pits_frame(CPU* c);   // gt_pits.cpp
+
 extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
+    gt_pits_frame(c);
     track_vblank = c->cycles / CYCLES_PER_FRAME;
     uint32_t tab = mem_r32(COURSE_TABLE);
     int n = (tab >= 0x80010000u && tab < 0x80200000u) ? course_sections(tab) : 0;
@@ -253,6 +258,11 @@ static void frame_log(CPU* c) {
     for (unsigned& h : hist) h = 0;
 }
 
+// The vblank the track was last drawn (~0: not since GTMAIN started).
+void gt_lamps_commit();   // gt_lamps.cpp
+
+uint64_t gt_track_last_vblank() { return track_vblank; }
+
 uint64_t gt_track_vblank_reset() {
     track_vblank = ~0ull;
     pgxp_set_ws_active(false);
@@ -270,6 +280,7 @@ extern "C" void hook_prim_buffer(CPU* c, RecompFunc orig) {
     uint64_t now = c->cycles / CYCLES_PER_FRAME;
     pgxp_set_ws_active(g_cfg.widescreen && track_vblank != ~0ull && now - track_vblank <= 8);
     gt_hud_commit(now);
+    gt_lamps_commit();
     orig(c);
     if (!g_cfg.full_track) return;
     uint32_t base = EXT_PRIM + i * EXT_PRIM_SIZE;

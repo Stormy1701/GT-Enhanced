@@ -33,8 +33,13 @@ struct Voice {
     int32_t env_wait;
     int16_t out;                   // last output (for pitch modulation)
     bool kon_pending;
+    bool hushed = false;           // keyed on while sounds were hushed: silent until keyed again
 };
 Voice v[24];
+// The runtime hushes sounds the game plays for button presses the runtime
+// itself makes (Custom Race driving the menus) and mutes the voices behind a
+// loading screen (spu_hush / spu_mute_voices).
+bool g_hush_keyon = false, g_mute_voices = false;
 
 inline uint16_t vreg(int i, int r) { return regs[(i * 16 + r) >> 1]; }
 
@@ -107,6 +112,7 @@ void key_on(uint32_t mask) {
     for (int i = 0; i < 24; i++) {
         if (!(mask & (1u << i))) continue;
         Voice& vc = v[i];
+        vc.hushed = g_hush_keyon;
         vc.start = (uint32_t)vreg(i, 6) * 8;
         vc.cur = vc.start;
         vc.repeat_set = false;
@@ -252,6 +258,9 @@ uint32_t spu_dma_read() {
 }
 
 // Called once per video frame: synthesise the samples for the elapsed time.
+void spu_hush(bool on) { g_hush_keyon = on; }
+void spu_mute_voices(bool on) { g_mute_voices = on; }
+
 void spu_tick_frame() {
     sample_cycles += CYCLES_PER_FRAME;
     int n = (int)(sample_cycles / 768);       // 33.8688 MHz / 768 = 44100 Hz
@@ -272,6 +281,7 @@ void spu_tick_frame() {
             for (int i = 0; i < 24; i++) {
                 int32_t smp = voice_sample(i, prev);
                 prev = v[i].out;
+                if (v[i].hushed || g_mute_voices) continue;
                 l += (smp * volume(vreg(i, 0))) >> 14;
                 rr += (smp * volume(vreg(i, 2))) >> 14;
             }

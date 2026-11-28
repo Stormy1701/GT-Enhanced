@@ -51,11 +51,15 @@ HOOKS = {
     "gtmenu": {},
     "gtmain": {
         0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one
+        0x800288BC: "hook_loading_text",    # () the loading task's draw: "Loading..." centred (front_end.cpp HD loading screen)
         0x8007029C: "hook_prim_buffer",     # (i) select GPU packet arena i for the frame
         0x80070810: "hook_model_lod",       # (lod table, view offset, scale) -> model index by distance, -1 = culled
         0x800219AC: "hook_car_draw",        # (car, ...) draw one car (body via 0x8006CB7C, then the wheels)
         0x8006D2A4: "hook_wheel_lod",       # (view, ?, wheel detail 0-4) draw one wheel
         0x80026E78: "hook_object_xform",    # (view, object) load the GTE transform for one scenery object
+        0x80054FAC: "hook_pit_request",     # (car) a pit request (lap-end endurance stops; gt_pits.cpp)
+        0x80055030: "hook_car_pit",         # (car, progress, last) a car's pit stop handling (gt_pits.cpp)
+        0x800267B4: "hook_lamp_flares",     # (view, objects, count) a section's street-lamp flares (gt_lamps.cpp)
         0x8001A0E0: "hook_sky_fill",        # (view) sky fills; the rear-view mirror calls only this (gt_sky.cpp)
         0x8001C108: "hook_sky",             # (view, ot, model) race sky: dome + mountain ring (gt_sky.cpp)
         0x800275C0: "hook_arcade_course_file",  # (course) -> COURSE.DAT index of "arcade_" + name

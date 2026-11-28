@@ -107,6 +107,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-full-detail-cars") g_cfg.full_detail_cars = false;
         else if (a == "--original-ai") g_cfg.smart_ai = false;
         else if (a == "--original-handling") g_cfg.stable_braking = false;
+        else if (a == "--closed-pits") g_cfg.open_pits = false;
         else if (a == "--unlock-tracks") g_cfg.unlock_all_tracks = true;
         else if (a == "--no-extra-courses") g_cfg.arcade_extra = false;
         else if (a == "--no-pgxp") g_cfg.pgxp = false;

@@ -28,7 +28,7 @@ struct FeOp {
 
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
-enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM };
+enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE };
 int fe_screen();
 // The frame's layers, for an output of out_w x out_h. False: draw the game as usual.
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h);
@@ -36,6 +36,8 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h);
 void fe_note_text(int font, int x, int y, const char* s);
 // The renderer finished a frame that drew something (the strings seen become current).
 void fe_frame_done();
+// A VRAM upload of w x h (the title screen's items mark the title).
+void fe_note_upload(int w, int h);
 
 // ---- drawing kit (output px; one "unit" u = height / 1080) ------------------
 struct FeCanvas {
@@ -93,3 +95,6 @@ constexpr uint32_t WHITE = rgba(255, 255, 255), SOFT = rgba(214, 220, 232), DIM 
 // Custom Race in the redrawn style (custom_race.cpp): its screens, and the
 // card shown while the race starts through the game's own screens.
 bool custom_race_fe_build(FeCanvas& c);
+
+// The animated HD loading screen (GTMAIN's loading, Custom Race's set-up).
+void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string& title, const std::string& sub);

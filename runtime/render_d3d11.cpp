@@ -1837,6 +1837,7 @@ public:
         mark_dirty(x, y, w, h);
         drop_upload_sides(x, y, w, h);
         hd.on_upload(x, y, w, h, d, soft->vram());
+        fe_note_upload(w, h);
         // a picture laid over a 24-bit display (the title screen's items over
         // its movie): drawn from the HD image over the composed display
         for (size_t i = 0; i < hd24.size();)
@@ -1963,7 +1964,7 @@ public:
         float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &bb_rtv, nullptr);
         ctx->ClearRenderTargetView(bb_rtv, clear);
-        if (d.enabled && d.w && d.h && !d.depth24 && fe_compose(d)) {
+        if (d.enabled && d.w && d.h && (!d.depth24 || fe_screen() == FE_TITLE) && fe_compose(d)) {
             // a redrawn front-end screen (front_end.h)
         } else if (d.enabled && d.w && d.h) {
             // Fit the display into the window at the configured aspect.
@@ -2070,6 +2071,118 @@ public:
         it.align = closed ? 1 : -1;
         it.r = width; it.c0 = c; it.c1 = c & 0x00FFFFFFu; it.outline = feather;
         out.push_back(it);
+    }
+    // A race car's wheel: a flat-topped, flat-bottomed rim with two grips, a
+    // carbon centre plate with shift lights along its top and a gear display,
+    // a yellow marker at 12 o'clock; turned by `ang` about (cx, cy).
+    static void racing_wheel(std::vector<UiItem>& out, float cx, float cy, float H, float f, float ang, const CarTelemetry& tel) {
+        float R = 0.25f * H, ca = std::cos(ang), sa = std::sin(ang);
+        auto P = [&](float x, float y, std::vector<float>& v) {   // wheel units (R = 1, y down) -> output px
+            v.push_back(cx + (x * ca - y * sa) * R);
+            v.push_back(cy + (x * sa + y * ca) * R);
+        };
+        const float top = -0.60f, bot = 0.52f, half = 1.0f, flat = 0.55f;
+        // rim outline: flat top, rounded shoulders, straight grips, flat bottom
+        std::vector<float> rim;
+        for (int i = 0; i <= 12; i++) P(-flat + 2 * flat * i / 12, top, rim);
+        for (int i = 1; i <= 10; i++) {   // top right shoulder
+            float a = -1.5708f + 1.5708f * i / 10;
+            P(flat + (half - flat) * std::cos(a), top + (-0.18f - top) * (1 + std::sin(a)), rim);
+        }
+        for (int i = 1; i <= 8; i++) P(half - 0.04f * std::sin(3.1416f * i / 8), -0.18f + 0.48f * i / 8, rim);
+        for (int i = 1; i <= 10; i++) {   // bottom right
+            float a = 1.5708f * i / 10;
+            P(0.42f + (half - 0.42f) * std::cos(a), 0.30f + (bot - 0.30f) * std::sin(a), rim);
+        }
+        for (int i = 1; i < 12; i++) P(0.42f - 0.84f * i / 12, bot, rim);
+        for (int i = 0; i <= 10; i++) {   // bottom left
+            float a = 1.5708f + 1.5708f * i / 10;
+            P(-0.42f + (half - 0.42f) * std::cos(a), 0.30f + (bot - 0.30f) * std::sin(a), rim);
+        }
+        for (int i = 1; i <= 8; i++) P(-half + 0.04f * std::sin(3.1416f * i / 8), 0.30f - 0.48f * i / 8, rim);
+        for (int i = 1; i < 10; i++) {   // top left shoulder
+            float a = 3.1416f + 1.5708f * i / 10;
+            P(-flat + (half - flat) * std::cos(a), top + (-0.18f - top) * (1 + std::sin(a)), rim);
+        }
+        // centre plate (convex): a fan of quads from its middle
+        std::vector<float> plate;
+        const float pl[][2] = {{-0.78f, -0.36f}, {0.78f, -0.36f}, {0.86f, -0.10f}, {0.80f, 0.24f}, {0.36f, 0.44f},
+                               {-0.36f, 0.44f}, {-0.80f, 0.24f}, {-0.86f, -0.10f}};
+        for (auto& q : pl) P(q[0], q[1], plate);
+        std::vector<float> mid;
+        P(0, 0.02f, mid);
+        size_t n = plate.size() / 2;
+        for (size_t i = 0; i < n; i++) {
+            size_t j = (i + 1) % n;
+            quad(out, mid[0], mid[1], mid[0], mid[1], plate[2 * i], plate[2 * i + 1], plate[2 * j], plate[2 * j + 1], grey(30), grey(14), 0);
+        }
+        line(out, plate, 0.006f * H, grey(46, 200), f, true);
+        // spokes from the plate into the grips
+        for (float side : {-1.0f, 1.0f}) {
+            std::vector<float> s;
+            P(side * 0.84f, -0.26f, s); P(side * 0.98f, -0.20f, s); P(side * 0.98f, 0.16f, s); P(side * 0.82f, 0.18f, s);
+            quad(out, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], grey(24), grey(12), f);
+        }
+        // the rim: suede, lit along its top
+        float w = 0.040f * H;
+        line(out, rim, w, grey(16), f, true);
+        std::vector<float> hi;
+        for (int i = 0; i <= 12; i++) P(-flat + 2 * flat * i / 12, top - 0.035f, hi);
+        line(out, hi, w * 0.22f, grey(58, 150), w * 0.2f);
+        // grips: a darker, thicker band on each side
+        for (float side : {-1.0f, 1.0f}) {
+            std::vector<float> g;
+            for (int i = 0; i <= 8; i++) P(side * (half - 0.04f * std::sin(3.1416f * i / 8)), -0.16f + 0.44f * i / 8, g);
+            line(out, g, w * 1.15f, grey(10), f);
+        }
+        // 12 o'clock marker
+        {
+            std::vector<float> m;
+            P(-0.06f, top, m); P(0.06f, top, m);
+            line(out, m, w * 1.02f, rgb(255, 196, 0), f);
+        }
+        // shift lights: green, yellow, red; all blink blue at the limit
+        float lim = tel.redline > 0 ? tel.redline : tel.full;
+        float frac = lim > 0 ? std::clamp((tel.rpm - lim * 0.72f) / (lim * 0.28f), 0.0f, 1.05f) : 0;
+        static int blink = 0;
+        blink++;
+        for (int i = 0; i < 10; i++) {
+            float x = -0.54f + 1.08f * i / 9;
+            std::vector<float> c;
+            P(x, -0.30f, c);
+            bool on = frac * 10 > i + 0.5f;
+            uint32_t col = i < 4 ? rgb(40, 230, 70) : i < 7 ? rgb(255, 200, 20) : rgb(255, 40, 30);
+            if (frac >= 1.0f) col = (blink / 3) & 1 ? rgb(60, 120, 255) : grey(30);
+            UiItem d;
+            d.kind = UiItem::DISC;
+            d.x0 = c[0]; d.y0 = c[1]; d.r = 0.011f * H;
+            d.c0 = d.c1 = on || frac >= 1.0f ? col : grey(40);
+            out.push_back(d);
+        }
+        // gear display
+        {
+            std::vector<float> c;
+            P(0, -0.05f, c);
+            float bw = 0.05f * H, bh = 0.045f * H;
+            quad(out, c[0] - bw, c[1] - bh, c[0] + bw, c[1] - bh, c[0] + bw, c[1] + bh, c[0] - bw, c[1] + bh, rgb(8, 14, 18), rgb(4, 6, 8), f);
+            UiItem t;
+            t.kind = UiItem::TEXT;
+            t.x0 = c[0]; t.y0 = c[1]; t.r = 0.05f * H; t.align = 0;
+            t.c0 = t.c1 = rgb(255, 150, 40);
+            t.text = tel.gear == 0 ? "R" : std::to_string(tel.gear);
+            out.push_back(t);
+        }
+        // two buttons each side of the display
+        for (float side : {-1.0f, 1.0f})
+            for (int k = 0; k < 2; k++) {
+                std::vector<float> c;
+                P(side * (0.36f + 0.18f * k), 0.10f, c);
+                UiItem d;
+                d.kind = UiItem::DISC;
+                d.x0 = c[0]; d.y0 = c[1]; d.r = 0.016f * H;
+                d.c0 = k ? rgb(200, 30, 30) : rgb(30, 90, 200); d.c1 = grey(10);
+                out.push_back(d);
+            }
     }
     void build_cockpit(std::vector<UiItem>& out, float X, float Y, float W, float H, float steer, const CarTelemetry& tel) {
         auto px = [&](float u) { return X + u * W; };
@@ -2303,9 +2416,10 @@ public:
         }
 
         // ---- steering wheel: centre below the picture, only the top of the rim shows
-        float cx = px(0.5f), cy = py(1.10f), R = 0.33f * H, rim = 0.046f * H;
         static float shown = 0;   // eased, so a digital pad's steering does not snap the wheel round
         shown += (steer - shown) * 0.2f;
+        if (gt_player_race_car()) { racing_wheel(out, px(0.5f), py(0.905f), H, f, shown * 1.5708f, tel); return; }
+        float cx = px(0.5f), cy = py(1.10f), R = 0.33f * H, rim = 0.046f * H;
         float ang = shown * 1.5708f;   // up to 90 degrees each way
         // spokes (3 and 9 o'clock, a wide one at 6) and the hub
         for (float base : {3.14159265f, 0.0f}) {

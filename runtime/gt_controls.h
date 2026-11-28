@@ -23,3 +23,5 @@ struct CarTelemetry {
 CarTelemetry gt_car_telemetry();
 // Interior view on screen; *steer = steering -1..1.
 bool gt_interior_active(float* steer);
+// The player's car is a race car (custom_race.cpp; the interior view draws a racing wheel).
+bool gt_player_race_car();

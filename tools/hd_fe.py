@@ -6,6 +6,8 @@ from scratch and written to the HD asset folder as ui_fe_<name>.png (16:9):
   fe_garage  manufacturer / car screens and Custom Race: a dark showroom,
              polished floor, light strips in the ceiling and walls, a lit
              turntable where the game's 3D car stands
+  fe_loading the loading screen: a night circuit as a long exposure, light
+             trails down the track, bokeh lamps along the horizon
   fe_course  course select: a slate "map table" with terrain contours, a
              grid and a faint circuit trace
 
@@ -207,6 +209,92 @@ def course_table(W, H):
     return np.clip(img, 0, 1) ** (1 / 1.0)
 
 
+# ------------------------------------------------------------------ loading
+
+
+def light_trails(W, H):
+    """A circuit at night as a long exposure: dark asphalt in perspective
+    under a deep blue dusk, the pit straight's lamps as soft bokeh along the
+    horizon, and the cars as red and white light trails sweeping down the
+    track towards the viewer (the loading screen, front_end.cpp)."""
+    ys, xs = np.mgrid[0:H, 0:W].astype(F32)
+    u = (xs + 0.5) / W
+    v = (ys + 0.5) / H
+    hz = 0.47                                    # horizon
+    img = np.zeros((H, W, 3), F32)
+    # sky: deep blue fading to a warm glow over the horizon
+    t = np.clip((hz - v) / hz, 0, 1)
+    sky = (np.array([0.10, 0.09, 0.14], F32) * (1 - t[..., None]) + np.array([0.008, 0.014, 0.04], F32) * t[..., None])
+    glow = np.exp(-((u - 0.62) ** 2) / 0.08 - ((v - hz) ** 2) / 0.004)
+    sky += glow[..., None] * np.array([0.22, 0.11, 0.05], F32)
+    img[:] = sky
+    # ground plane: perspective coordinates (x across, z depth)
+    below = v > hz
+    z = np.where(below, 1.5 / np.maximum(v - hz, 1e-4), 1e4)
+    vpx = 0.58                                   # vanishing point x
+    x = (u - vpx) * z * 1.8
+    # track: 12 units wide, curving gently to the left as it nears the horizon
+    curve = 0.00022 * z * z
+    xr = x + curve
+    road = np.abs(xr) < 6.0
+    n = hs.fbm(x * 4, z * 4, 1.0, seed=7) if hasattr(hs, 'fbm') else 0
+    asphalt = 0.018 + 0.010 * np.asarray(n, F32)
+    shade = np.where(road, asphalt, 0.006 + 0.004 * np.asarray(n, F32))
+    ground = np.stack([shade * 0.9, shade * 0.95, shade * 1.15], -1)
+    # kerbs at the edges: red / white blocks
+    kerb = (np.abs(np.abs(xr) - 6.2) < 0.35) & below
+    blocks = (np.floor(z * 0.5) % 2 == 0)
+    kc = np.where(blocks[..., None], np.array([0.20, 0.02, 0.02], F32), np.array([0.16, 0.16, 0.16], F32))
+    ground = np.where(kerb[..., None], kc, ground)
+    # lamps' sheen on the asphalt, stronger far away
+    sheen = np.exp(-np.abs(xr) / 6) * np.exp(-z / 400) * 0.06
+    ground += sheen[..., None] * np.array([1.0, 0.75, 0.45], F32)
+    fog = np.clip(1 - np.exp(-z / 700), 0, 1)[..., None]
+    ground = ground * (1 - fog) + sky * fog
+    img = np.where(below[..., None], ground, img)
+    # light trails: each a lane offset, the trail bright near and fading off far
+    rng = np.random.default_rng(11)
+    trails = np.zeros((H, W, 3), F32)
+    lanes = [(-3.6, (1.0, 0.12, 0.06)), (-2.9, (1.0, 0.18, 0.08)), (-1.6, (1.0, 0.85, 0.6)), (-0.9, (0.9, 0.9, 1.0)),
+             (0.6, (1.0, 0.1, 0.05)), (1.4, (1.0, 0.24, 0.10)), (2.6, (0.95, 0.92, 1.0)), (3.4, (1.0, 0.7, 0.4))]
+    for lx, colr in lanes:
+        d = np.abs(xr - lx)                      # world units: trails thin out with distance
+        w = 0.05 + 0.02 * rng.random()
+        core = np.exp(-(d / w) ** 2)
+        halo = np.exp(-(d / (w * 6)) ** 2) * 0.25
+        along = np.clip(1.4 - z / 500, 0, 1) ** 1.2 * below
+        flick = 0.8 + 0.2 * np.sin(z * (0.05 + 0.05 * rng.random()) + rng.random() * 6)
+        trails += ((core + halo) * along * flick)[..., None] * np.array(colr, F32) * 1.6
+    img += trails
+    # lamps along the horizon: bokeh discs of several sizes
+    bok = np.zeros((H, W, 3), F32)
+    for k in range(42):
+        bx = rng.uniform(0.0, 1.0)
+        by = hz - rng.uniform(0.0, 0.10) * (1 + rng.random())
+        r = rng.uniform(0.006, 0.03)
+        warm = rng.random()
+        colb = np.array([1.0, 0.62 + 0.25 * warm, 0.30 + 0.5 * warm * warm], F32)
+        dd = np.hypot((u - bx) * W / H, v - by)
+        disc = np.clip((r - dd) / (r * 0.12), 0, 1) * (0.05 + 0.07 * rng.random())
+        bok += disc[..., None] * colb
+    img += bok
+    # tall floodlight masts with glare at the top
+    for mx in (0.18, 0.34, 0.80, 0.93):
+        top = hz - 0.30 - 0.05 * rng.random()
+        mast = (np.abs(u - mx) < 0.0016) & (v > top) & (v < hz + 0.01)
+        img = np.where(mast[..., None], img * 0.3 + 0.01, img)
+        g = np.exp(-(((u - mx) * W / H) ** 2 + (v - top) ** 2) / 0.0012)
+        img += g[..., None] * np.array([1.0, 0.92, 0.75], F32) * 0.9
+        star = np.exp(-np.abs((u - mx) * W / H) / 0.05 - ((v - top) / 0.0018) ** 2) * 0.35
+        img += star[..., None] * np.array([1.0, 0.9, 0.7], F32)
+    # vignette and a filmic curve
+    rr = np.hypot((u - 0.5) * 1.5, (v - 0.55) * 1.2)
+    img *= (1 - 0.55 * smooth((rr - 0.35) / 0.65))[..., None]
+    img = img / (1 + img) * 1.35
+    img += rng.standard_normal((H, W, 1)).astype(F32) * 0.005
+    return np.clip(img, 0, 1) ** (1 / 1.1)
+
+
 # ------------------------------------------------------------------ main
 
 
@@ -218,13 +306,15 @@ def main():
     a = ap.parse_args()
     W, H = map(int, a.size.split('x'))
     os.makedirs(a.out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['fe_garage', 'fe_course', 'fe_menu']
+    names = a.only.split(',') if a.only else ['fe_garage', 'fe_course', 'fe_menu', 'fe_loading']
     for n in names:
         t0 = time.time()
         if n == 'fe_garage':
             img = garage(W, H)
         elif n == 'fe_course':
             img = course_table(W, H)
+        elif n == 'fe_loading':
+            img = light_trails(W, H)
         elif n == 'fe_menu':
             img = hs.render('arcade', W, H, 1.25)
         else:
