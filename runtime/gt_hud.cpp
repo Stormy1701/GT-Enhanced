@@ -625,9 +625,10 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
     if (f.tach.on) tach(out, f.tach, origin(f.tach.x), vy, s);
     // Custom Race with tyre wear: the player's tyres, under the lap times
     int custom_race_tyre_percent();
-    if (int pct = custom_race_tyre_percent(); pct >= 0 && f.tach.on) {
+    int custom_race_fuel_percent();
+    int pct = custom_race_tyre_percent(), fuel = custom_race_fuel_percent();
+    if ((pct >= 0 || fuel >= 0) && f.tach.on) {
         float nx = 16.0f + (float)edge_shift(16);
-        int lo = pct < 40 ? 1 : 0;
         auto label = [&](const std::string& t, float x, uint32_t c0, uint32_t c1) {
             UiItem it;
             it.kind = UiItem::TEXT;
@@ -642,17 +643,24 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
             it.text = t;
             out.push_back(it);
         };
-        label("Tyres", nx, ORANGE_T, ORANGE_B);
-        label(std::to_string(pct) + "%", nx + 34.0f, lo ? rgba(255, 70, 50) : WHITE, lo ? rgba(200, 40, 30) : WHITE_B);
-        // a pit stop: the tyre change counting down, then a moment of "new tyres"
+        float x = nx;
+        auto gauge = [&](const char* name, int v, int low, float w) {
+            bool lo = v < low;
+            label(name, x, ORANGE_T, ORANGE_B);
+            label(std::to_string(v) + "%", x + w, lo ? rgba(255, 70, 50) : WHITE, lo ? rgba(200, 40, 30) : WHITE_B);
+            x += w + 28.0f;
+        };
+        if (pct >= 0) gauge("Tyres", pct, 40, 34.0f);
+        if (fuel >= 0) gauge("Fuel", fuel, 15, 28.0f);
+        // a pit stop: the crew's work counting down, then a moment of "pit stop done"
         double custom_race_pit_status();
         double ps = custom_race_pit_status();
         if (ps > 0) {
             char b[32];
             snprintf(b, sizeof b, "Pit stop  %.1f", ps);
-            label(b, nx + 62.0f, ORANGE_T, ORANGE_B);
+            label(b, x, ORANGE_T, ORANGE_B);
         } else if (ps == 0) {
-            label("New tyres", nx + 62.0f, WHITE, WHITE_B);
+            label(pct >= 0 ? "New tyres" : "Tank full", x, WHITE, WHITE_B);
         }
     }
     // results bars: a box touching a screen edge runs to that edge of the picture

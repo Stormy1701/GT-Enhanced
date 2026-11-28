@@ -218,16 +218,22 @@ CarTelemetry gt_car_telemetry() {
 namespace {
 constexpr uint32_t CAM_OFFSETS = 0x8008F268u;
 uint64_t interior_vblank = ~0ull;
+bool look_back = false;   // view +255: the camera turned round (look back)
 }  // namespace
 
 extern "C" void hook_race_camera(CPU* c, RecompFunc orig) {
     uint32_t view = c->r[4];
+    // debug: GT_LOOKBACK=F looks back from vblank F on
+    static const long long lb = [] { const char* e = getenv("GT_LOOKBACK"); return e ? atoll(e) : -1LL; }();
+    if (lb >= 0 && (long long)(c->cycles / CYCLES_PER_FRAME) >= lb && mem_r32(view + 180) == PLAYER_CAR) mem_w8(view + 255, 1);
     bool inside = g_cfg.interior_view && (int16_t)mem_r16(view + 260) == 0 && (int16_t)mem_r16(view + 258) == 0 &&
                   mem_r32(view + 180) == PLAYER_CAR;
     if (!inside) { orig(c); return; }
     uint32_t saved[3];
     for (int k = 0; k < 3; k++) saved[k] = mem_r32(CAM_OFFSETS + 4 * k);
-    mem_w32(CAM_OFFSETS + 0, (uint32_t)(int32_t)(g_cfg.interior_x * 65536.0f));
+    // looking back the eye moves to the car's centre line, so the rear window is square on
+    look_back = (int8_t)mem_r8(view + 255) != 0;
+    mem_w32(CAM_OFFSETS + 0, (uint32_t)(int32_t)((look_back ? 0.0f : g_cfg.interior_x) * 65536.0f));
     mem_w32(CAM_OFFSETS + 4, (uint32_t)(int32_t)(g_cfg.interior_y * 65536.0f));
     mem_w32(CAM_OFFSETS + 8, (uint32_t)(int32_t)(g_cfg.interior_z * 65536.0f));
     orig(c);
@@ -244,6 +250,9 @@ bool gt_interior_active(float* steer) {
     if (steer) *steer = t.steer;
     return true;
 }
+
+// The interior view is looking back (through the rear window).
+bool gt_interior_looking_back() { return look_back; }
 
 void gt_controls_exec() {
     ctrl_vblank = ~0ull;
@@ -317,7 +326,7 @@ void soften_forward_shift(uint32_t car, Balance& b) {
 }
 }  // namespace
 
-void custom_race_tyres(uint32_t list, int n);   // custom_race.cpp: tyre wear
+void custom_race_tyres(CPU* c, uint32_t list, int n);   // custom_race.cpp: tyre wear
 
 extern "C" void hook_car_dynamics(CPU* c, RecompFunc orig) {
     if (g_cfg.stable_braking) {
@@ -332,6 +341,6 @@ extern "C" void hook_car_dynamics(CPU* c, RecompFunc orig) {
             if ((int8_t)mem_r8(car + 1689) == 0) soften_forward_shift(car, balance[i]);
         }
     }
-    custom_race_tyres(c->r[4], (int)c->r[5]);
+    custom_race_tyres(c, c->r[4], (int)c->r[5]);
     orig(c);
 }

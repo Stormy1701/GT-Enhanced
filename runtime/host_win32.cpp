@@ -235,18 +235,22 @@ void custom_race_frame(const MenuInput& mi) {
     }
     was_open = open;
     if (!open) return;
-    // Debug: GT_CUSTOM_SHOT=1 captures the screen (custom_panel.bmp) and its car
-    // list (custom_cars.bmp), then starts the race with the saved settings.
+    // Debug: GT_CUSTOM_SHOT=1 captures each screen (custom_diff / cars / setup /
+    // course .bmp), then starts the race with the saved settings.
     if (getenv("GT_CUSTOM_SHOT")) {
         uint64_t t = frames - opened;
         MenuInput a{}; a.accept = true;
-        if (t == 240) { g_capture_path = "custom_panel.bmp"; g_capture_next = true; }
-        if (t == 250) custom_race_panel_update(a);   // Car row: the list
+        MenuInput d{}; d.down = true;
+        if (t == 240) { g_capture_path = "custom_diff.bmp"; g_capture_next = true; }
+        if (t == 250) custom_race_panel_update(a);   // difficulty -> car
         if (t == 400) { g_capture_path = "custom_cars.bmp"; g_capture_next = true; }
-        if (t == 410) { MenuInput b{}; b.back = true; custom_race_panel_update(b); }
-        if (t > 420 && t < 427) { MenuInput d{}; d.down = true; custom_race_panel_update(d); }
-        if (t == 430) custom_race_panel_update(a);   // Start Race
-        if (t < 440) return;
+        if (t == 410) custom_race_panel_update(a);   // car -> set-up
+        if (t == 480) { g_capture_path = "custom_setup.bmp"; g_capture_next = true; }
+        if (t == 490 || t == 492 || t == 494) custom_race_panel_update(d);
+        if (t == 500) custom_race_panel_update(a);   // -> course
+        if (t == 560) { g_capture_path = "custom_course.bmp"; g_capture_next = true; }
+        if (t == 570) custom_race_panel_update(a);   // race
+        if (t < 580) { if (t != 250 && t != 410 && t != 500 && t != 570 && t != 490 && t != 492 && t != 494) { MenuInput z{}; custom_race_panel_update(z); } return; }
     }
     custom_race_panel_update(mi);
 }

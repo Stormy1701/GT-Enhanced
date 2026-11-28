@@ -10,6 +10,7 @@
 Renderer* g_renderer;
 
 int gt_lamp_packet(uint32_t pkt);   // gt_lamps.cpp
+bool fe_showroom_screen();           // front_end.cpp
 
 namespace {
 
@@ -302,6 +303,13 @@ void draw_polygon() {
             if (i == 0) clut = uv >> 16;
             if (i == 1) page = uv >> 16;
         }
+    }
+    // The car screens' showroom: the game lays a shadow under the car, a fan of
+    // black semi-transparent Gouraud polygons; only the floor's reflection is kept.
+    if ((op & 0x12) == 0x12 && !tex && fe_showroom_screen()) {
+        bool black = true;
+        for (int i = 0, kk = 0; i < verts; i++, kk += 2) black = black && (fifo[kk] & 0xFFFFFF) == 0;
+        if (black) return;
     }
     resolve_pgxp(v, xys, addrs, verts);
     // The race HUD's packets (gt_hud.cpp records what its elements write) are

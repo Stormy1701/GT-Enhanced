@@ -29,6 +29,7 @@ const char* kDefaultIni = R"INI(; Gran Turismo recomp settings
 disc=
 arcade_extra_courses=1   ; Arcade courses 9-11: Special Stage Route 11, Autumn Ring Mini, Sunset Coast Road
 smart_ai=1               ; opponents spread over the road, brake safer and race you (pass, leave room, defend); 0 = the game's own
+unlock_all=1             ; Arcade: every course and every maker's cars open (the memory card save is not changed)
 open_pits=1              ; pit lanes open in every race, pit stops for fresh tyres in Custom Race; 0 = the game's closed pit entries
 stable_braking=1         ; your car no longer snaps round when you brake or lift off with the wheel turned; 0 = the game's own
 interior_view=1          ; the in-car camera (R1 by default) sits in the driver's seat, with a cockpit
@@ -39,9 +40,6 @@ restart_option=1         ; "Restart" in the in-race pause menu (races, time tria
 
 [launcher]
 show=1                   ; 1 = show the settings launcher at startup (or run with --launcher)
-
-[dev]
-unlock_all_tracks=0      ; testing: every Arcade course selectable (the save is not changed)
 
 [video]
 render_width=2560        ; internal resolution (2560x1440 = 1440p)
@@ -327,7 +325,7 @@ void config_load(const std::string& path) {
     g_cfg.draw_distance = getf("video.draw_distance", 2.0f);
     g_cfg.full_track = getf("video.full_track", 1) != 0;
     g_cfg.skip_fmv = getf("game.skip_intro", 0) != 0;
-    g_cfg.unlock_all_tracks = getf("dev.unlock_all_tracks", 0) != 0;
+    g_cfg.unlock_all_tracks = getf("game.unlock_all", 1) != 0 || getf("dev.unlock_all_tracks", 0) != 0;
     g_cfg.arcade_extra = getf("game.arcade_extra_courses", 1) != 0;
     g_cfg.ai_difficulty = std::clamp((int)getf("game.ai_difficulty", 1), 0, 2);
     g_cfg.auto_repair = getf("game.auto_repair", 0) != 0;

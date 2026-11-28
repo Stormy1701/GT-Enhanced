@@ -36,6 +36,7 @@
 // depends only on race state: the per-car state is reset whenever the race
 // clock (0x80093DBC) starts again, and no host time or randomness is used.
 #include "rt.h"
+double custom_race_grip(int i);   // custom_race.cpp: grip left on car i's tyres
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -153,6 +154,24 @@ bool line_point(CPU* c, int line, int32_t prog, int32_t& x, int32_t& z) {
     if (lap > 0) { prog %= lap; if (prog < 0) prog += lap; }
     // a line that runs on past the lap (the pit lane) carries on in the next lap's terms
     if (lap > 0 && prog < r32(lp + 4 + 20) && prog + lap <= r32(lp + 4 + 40 * (uint32_t)(n - 1) + 20)) prog += lap;
+    // Past the lap's end the game's interpolation answers for another part of
+    // the course: there the line is followed through its own nodes (Catmull-Rom by progress).
+    if (lap > 0 && prog >= lap) {
+        auto nx = [&](int k) { return (double)r32(lp + 4 + 40 * (uint32_t)std::clamp(k, 0, n - 1) + 4); };
+        auto nz = [&](int k) { return (double)r32(lp + 4 + 40 * (uint32_t)std::clamp(k, 0, n - 1) + 8); };
+        for (int k = 0; k + 1 < n; k++) {
+            int32_t p0 = r32(lp + 4 + 40 * k + 20), p1 = r32(lp + 4 + 40 * (k + 1) + 20);
+            if (prog < p0 || prog > p1 || p1 <= p0) continue;
+            double t = (double)(prog - p0) / (double)(p1 - p0), t2 = t * t, t3 = t2 * t;
+            auto cr = [&](double v0, double v1, double v2, double v3) {
+                return 0.5 * ((2 * v1) + (-v0 + v2) * t + (2 * v0 - 5 * v1 + 4 * v2 - v3) * t2 + (-v0 + 3 * v1 - 3 * v2 + v3) * t3);
+            };
+            x = (int32_t)std::lround(cr(nx(k - 1), nx(k), nx(k + 1), nx(k + 2)));
+            z = (int32_t)std::lround(cr(nz(k - 1), nz(k), nz(k + 1), nz(k + 2)));
+            return true;
+        }
+        return false;
+    }
     int hint = n - 1;
     for (int k = 0; k < n; k++)
         if (r32(lp + 4 + 40 * k + 20) > prog) { hint = k; break; }
@@ -471,6 +490,7 @@ extern "C" void hook_ai_brake_point(CPU* c, RecompFunc orig) {
     if (!g_cfg.smart_ai || car_index(car) < 0 || (prof >> 24) != 0x80) { orig(c); return; }
     const CarAI& s = ai[car_index(car)];
     float margin = 1.0f + BRAKE_PER_M * std::min(std::abs(s.cur), 2.5f) + (s.traffic ? BRAKE_TRAFFIC : 0.0f);
+    margin /= (float)std::max(0.15, custom_race_grip(car_index(car)));   // worn tyres stop the car later
     uint32_t m = mem_r16(prof);
     if (margin <= 1.001f) { orig(c); return; }
     mem_w16(prof, (uint32_t)std::max(2048L, std::lround(m / margin)));
@@ -484,6 +504,11 @@ extern "C" void hook_ai_corner_speed(CPU* c, RecompFunc orig) {
     uint32_t car = c->r[4];
     orig(c);
     int i = car_index(car);
+    // worn tyres (Custom Race): corner speed goes with the square root of the grip
+    if (i >= 0 && (int8_t)mem_r8(car + 1689) == 2 && mem_r8(car + 1915) == 1) {
+        double g = custom_race_grip(i);
+        if (g < 0.999) mem_w32(car + 1920, (uint32_t)std::max<int32_t>(22760, (int32_t)(r32(car + 1920) * std::sqrt(g))));
+    }
     if (!g_cfg.smart_ai || i < 0 || (int8_t)mem_r8(car + 1689) != 2 || mem_r8(car + 1915) != 1) return;
     float trim = 1.0f - TRIM_PER_M * std::min(std::abs(ai[i].cur), 2.5f);
     if (trim >= 0.999f) return;

@@ -17,6 +17,7 @@
 #include "pgxp.h"
 #include "gt_hud.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <csetjmp>
 #include <vector>
@@ -180,6 +181,7 @@ static bool extra_section_hidden(uint32_t view, uint32_t sec, bool mirror) {
 
 // Vblank of the last track draw: the race (or its replay) is on screen.
 static uint64_t track_vblank = ~0ull;
+static uint64_t vblank_now(CPU* c) { return c->cycles / CYCLES_PER_FRAME; }
 
 void gt_pits_frame(CPU* c);   // gt_pits.cpp
 
@@ -201,17 +203,26 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
         if ((e & 0x3FFF) < (uint32_t)n) have[e & 0x3FFF] = true;
         ents.push_back(e);
     }
-    // the rest of the course, nearest (by index around the lap) first
+    // The rest of the course, nearest to the camera first. draw_sections keeps
+    // at most 64 sections in each of its three lists (in view / crossing the
+    // edges / the rest) and drops the ones after that, so what it drops when a
+    // long view fills a list (Grand Valley's straights) is the farthest scenery.
     uint32_t view = c->r[4];
     bool mirror = c->r[6] != 0;
-    for (int d = 1; d <= n / 2; d++)
-        for (int sgn : {1, -1}) {
-            int i = (((int)cur + sgn * d) % n + n) % n;
-            if (have[(size_t)i]) continue;
-            have[(size_t)i] = true;
-            if (extra_section_hidden(view, mem_r32(tab + 12 + 4 * (uint32_t)i), mirror)) continue;
-            ents.push_back((uint16_t)i);
-        }
+    double cx = (int32_t)mem_r32(view + 44), cz = (int32_t)mem_r32(view + 52);
+    std::vector<std::pair<double, uint16_t>> extra;
+    for (int i = 0; i < n; i++) {
+        if (have[(size_t)i]) continue;
+        uint32_t si = mem_r32(tab + 12 + 4 * (uint32_t)i);
+        if (extra_section_hidden(view, si, mirror)) continue;
+        uint32_t b = si + (mirror ? 108 : 68);
+        double d = 1e300;
+        for (int k = 0; k < 4; k++)
+            d = std::min(d, std::hypot((int32_t)mem_r32(b + 8 * k) - cx, (int32_t)mem_r32(b + 8 * k + 4) - cz));
+        extra.push_back({d, (uint16_t)i});
+    }
+    std::sort(extra.begin(), extra.end());
+    for (auto& e : extra) ents.push_back(e.second);
     mem_w16(EXT_SECLIST, (uint32_t)ents.size());
     for (size_t k = 0; k < ents.size(); k++) mem_w16(EXT_SECLIST + 2 + 2 * (uint32_t)k, ents[k]);
     mem_w32(sec + SEC_VIS_LIST, EXT_SECLIST);
@@ -225,9 +236,16 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
     extern bool g_gte_far;
     uint64_t c0 = c->cycles;
     events_freeze(c);
+    static const bool stats = getenv("GT_SECSTATS") != nullptr;   // debug: the game's own count print (class lists)
+    if (stats) mem_w8(0x8008FC28, 1);
     g_gte_far = true;
     orig(c);
     g_gte_far = false;
+    if (stats && vblank_now(c) % 30 == 0) {
+        uint32_t fr = c->r[29] - 920;   // the call's frame: the print's arguments are still there
+        rt_log(0, "secstats: sec %u list %d extra %d -> in %d crossing %d other %d", cur, cnt, (int)ents.size() - cnt,
+               (int)mem_r32(fr + 16), (int)mem_r32(fr + 20), (int)mem_r32(fr + 24));
+    }
     uint64_t used = c->cycles - c0;
     if (!ents.empty()) c->cycles = c0 + used * (uint64_t)cnt / ents.size();
     events_thaw(c);

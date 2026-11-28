@@ -589,7 +589,8 @@ void save() {
     set("video", "full_detail_cars", b(val(ID_CAR_DETAIL)));
     set("input", "controller", val(ID_CONTROLLER) == 1 ? "digital" : "dualshock");
     set("launcher", "show", b(val(ID_SHOW)));
-    set("dev", "unlock_all_tracks", b(val(ID_UNLOCK_TRACKS)));
+    set("game", "unlock_all", b(val(ID_UNLOCK_TRACKS)));
+    set("dev", "unlock_all_tracks", "0");
     set("game", "arcade_extra_courses", b(val(ID_EXTRA_COURSES)));
     set("game", "smart_ai", b(val(ID_SMART_AI)));
     set("game", "stable_braking", b(val(ID_STABLE_BRAKING)));
@@ -658,6 +659,9 @@ void build() {
                    {L"DualShock (analog sticks)", L"Digital pad"}, config_str("input.controller", "dualshock") == "digital");
     y = row_toggle(PG_GAME, y, ID_SHOW, L"Show this window at startup",
                    L"Off: the game starts at once (--launcher shows it)", config_int("launcher.show", 1) != 0);
+    y = row_toggle(PG_GAME, y, ID_UNLOCK_TRACKS, L"Everything unlocked in Arcade",
+                   L"Every course and maker; your save is not changed",
+                   config_int("game.unlock_all", 1) != 0 || config_int("dev.unlock_all_tracks", 0) != 0);
     y = row_toggle(PG_GAME, y, ID_EXTRA_COURSES, L"Extra Arcade courses",
                    L"SSR11, Autumn Ring Mini and Sunset Coast Road", config_int("game.arcade_extra_courses", 1) != 0);
     y = row_toggle(PG_GAME, y, ID_SMART_AI, L"Smarter opponents",
@@ -665,7 +669,7 @@ void build() {
     y = row_toggle(PG_GAME, y, ID_STABLE_BRAKING, L"Stable braking",
                    L"No snap when braking with the wheel turned", config_int("game.stable_braking", 1) != 0);
     y = row_toggle(PG_GAME, y, ID_OPEN_PITS, L"Open pit lanes",
-                   L"Drive into the pits; Custom Race pit stops fit fresh tyres", config_int("game.open_pits", 1) != 0);
+                   L"Drive into the pits; Custom Race stops for tyres and fuel", config_int("game.open_pits", 1) != 0);
     y = row_button(PG_GAME, y, ID_EDIT_CONTROLS, L"Controls", L"Controller, keyboard and racing wheel",
                    L"Map controls...");
     card_end(y);
@@ -738,12 +742,7 @@ void build() {
     card_end(y);
 
     // ---- System
-    y = card(PG_SYSTEM, PAGE_Y, L"TESTING");
-    y = row_toggle(PG_SYSTEM, y, ID_UNLOCK_TRACKS, L"Unlock all Arcade courses",
-                   L"Every course selectable; your save is not changed",
-                   config_int("dev.unlock_all_tracks", 0) != 0);
-    y = card_end(y);
-    y = card(PG_SYSTEM, y, L"FILES");
+    y = card(PG_SYSTEM, PAGE_Y, L"FILES");
     y = row_button(PG_SYSTEM, y, ID_OPEN_FOLDER, L"Program folder", L"Saves and screenshots", L"Open folder");
     y = row_button(PG_SYSTEM, y, ID_OPEN_INI, L"Settings file", L"Every option, also those not shown here",
                    L"Open gtrecomp.ini");
@@ -784,8 +783,6 @@ void paint_header() {
     std::wstring st = disc_state == DISC_OK ? L"READY TO RACE" : L"DISC NEEDED";
     text(st, f_state, Rf(sx - 20, 18, W - 24, 50), disc_state == DISC_OK ? C::LIT : C::ACCENT, RIGHT);
     text(L"version " + widen(GT_VERSION), f_ver, Rf(sx - 20, 50, W - 24, 68), C::DIM, RIGHT);
-    if (val(ID_UNLOCK_TRACKS))
-        text(L"testing: all courses unlocked", f_ver, Rf(sx - 20, 68, W - 24, 86), C::WARN, RIGHT);
 }
 
 void paint_tabs() {
@@ -799,8 +796,6 @@ void paint_tabs() {
         text(w.text, f_tab, w.r, on ? C::LIT : hv ? C::TEXT : C::DIM, CENTER);
         if (on) fill_poly({{w.r.left + 10, w.r.bottom - 3}, {w.r.right - 6, w.r.bottom - 3}, {w.r.right - 10, w.r.bottom + 1},
                            {w.r.left + 6, w.r.bottom + 1}}, B(C::ACCENT));
-        if (pg == PG_SYSTEM && val(ID_UNLOCK_TRACKS))
-            rt->FillEllipse(D2D1::Ellipse({w.r.right - 12, w.r.top + 11}, 3.5f, 3.5f), B(C::WARN));
     }
 }
 
@@ -1029,7 +1024,6 @@ std::wstring status_line(UINT32& tone) {
         tone = disc_state == DISC_BAD ? C::BAD_WASH : 0;
         return disc_state == DISC_NONE ? L"Choose your disc image to begin." : L"Choose another disc image.";
     }
-    if (val(ID_UNLOCK_TRACKS)) { tone = C::WARN_WASH; return L"Ready. Testing: every Arcade course is unlocked."; }
     return L"Ready. Press Play to start the game.";
 }
 

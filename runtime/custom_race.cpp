@@ -43,7 +43,11 @@
 //
 // Tyre wear: every car's grip (wheel +156 / +160, see gt_controls.cpp) is
 // scaled by its tyres' condition, which falls with distance and with wheel
-// slip; it restarts with the race clock, so replays stay exact.
+// slip, down to 15% on a worn-out set; it restarts with the race clock, so
+// replays stay exact. Fuel: every car burns fuel by distance and throttle and
+// coasts once the tank is dry. A pit stop (the player's: drive into the pit
+// lane, the car is held to the pit speed and stopped at its box) fits new
+// tyres and fills the tank.
 #include "rt.h"
 #include <algorithm>
 #include <cmath>
@@ -76,8 +80,12 @@ constexpr uint32_t OS_ARCADE_MENU = 0x8004E1A4;   // +0 count, +1 cursor, +4 ite
 constexpr int ARCADE_ITEMS = 6;
 // Custom Race is shown third, under Time Trial: the menu's items (and its
 // cursor) are in display order, the game's own items after it move down one.
+// Bonus Items is left out while everything is unlocked (it only lists the
+// rewards, which are all open then).
 constexpr int CUSTOM_POS = 2;
-int game_item(int shown) { return shown < CUSTOM_POS ? shown : shown == CUSTOM_POS ? -100 : shown - 1; }
+int g_shown_items = ARCADE_ITEMS + 1;
+int g_item_of[ARCADE_ITEMS + 1] = {0, 1, -100, 2, 3, 4, 5};   // display -> the game's item (-100 Custom Race)
+int game_item(int shown) { return shown >= 0 && shown < g_shown_items ? g_item_of[shown] : -1; }
 // GTMAIN
 constexpr uint32_t SETUP = 0x800CB824;
 constexpr uint32_t LAPS = 0x800B637C;
@@ -125,7 +133,7 @@ constexpr int TABLE_VERSION = 2;
 // Supra GT, the LM cars, Viper GTS-R ...).
 constexpr uint32_t PLAYER_SET = 1;
 
-struct Settings { int car = 0, course = 0, laps = 3, wear = 1, diff = 1, trans = 0; } g_set;
+struct Settings { int car = 0, course = 0, laps = 3, wear = 1, diff = 1, trans = 0, fuel = 0; } g_set;
 
 enum Phase { IDLE, PANEL, START, PRESSING, RACING };
 Phase g_phase = IDLE;
@@ -311,6 +319,7 @@ void load_settings() {
             else if (k == "course") g_set.course = v;
             else if (k == "laps") g_set.laps = v;
             else if (k == "tyre_wear") g_set.wear = v;
+            else if (k == "fuel") g_set.fuel = v;
             else if (k == "difficulty") g_set.diff = v;
             else if (k == "transmission") g_set.trans = v;
         }
@@ -319,14 +328,15 @@ void load_settings() {
     g_set.course = std::clamp(g_set.course, 0, N_COURSES - 1);
     g_set.laps = std::clamp(g_set.laps, 1, 50);
     g_set.wear = std::clamp(g_set.wear, 0, 2);
+    g_set.fuel = std::clamp(g_set.fuel, 0, 2);
     g_set.diff = std::clamp(g_set.diff, 0, 2);
     g_set.trans = std::clamp(g_set.trans, 0, 1);
 }
 
 void save_settings() {
     if (FILE* f = fopen(settings_path().c_str(), "w")) {
-        fprintf(f, "car=%d\ncourse=%d\nlaps=%d\ntyre_wear=%d\ndifficulty=%d\ntransmission=%d\n", g_set.car, g_set.course,
-                g_set.laps, g_set.wear, g_set.diff, g_set.trans);
+        fprintf(f, "car=%d\ncourse=%d\nlaps=%d\ntyre_wear=%d\ndifficulty=%d\ntransmission=%d\nfuel=%d\n", g_set.car, g_set.course,
+                g_set.laps, g_set.wear, g_set.diff, g_set.trans, g_set.fuel);
         fclose(f);
     }
 }
@@ -382,15 +392,20 @@ std::vector<int> pick_opponents() {
 
 // ---- tyre wear --------------------------------------------------------------
 
-constexpr double TYRE_LIFE_M[3] = {0, 45000, 16000};   // metres to a fully worn set (off / normal / fast)
-constexpr double WORN_GRIP = 0.78;                     // grip left on a worn-out set
-struct Tyres { double wear = 0; } g_tyres[MAX_CARS];
+constexpr double TYRE_LIFE_M[3] = {0, 30000, 12000};   // metres to a fully worn set (off / normal / fast)
+constexpr double WORN_GRIP = 0.15;                     // grip left on a worn-out set
+constexpr double MAX_WEAR = 1.0 - WORN_GRIP;           // the tyre gauge stops at 15%
+constexpr double FUEL_LIFE_M[3] = {0, 40000, 14000};   // metres a full tank lasts at full throttle (off / normal / fast)
+struct Tyres { double wear = 0, fuel = 1, lap_fuel = 0, lap_start_fuel = 1; int lap = -1; } g_tyres[MAX_CARS];
 uint32_t g_tyre_clock = 0;
 
-// The player's pit stop: stand still in the pit lane and the crew fits a
-// fresh set (PIT_TICKS physics ticks, 30 Hz); driving off first keeps the old set.
-constexpr int PIT_TICKS = 4 * 30, PIT_SETTLE = 15;
-struct PitStop { int still = 0, service = -1, done = 0; } g_pit;
+// The player's pit stop: in the pit lane the car is held to the pit speed
+// and stopped at its box (the line 4 node of its grid slot); the crew fits
+// a fresh set (TYRE_TICKS physics ticks, 30 Hz) and fills the tank (up to
+// FUEL_TICKS for an empty one), then the car is released.
+constexpr int TYRE_TICKS = 4 * 30, FUEL_TICKS = 6 * 30, PIT_SETTLE = 8;
+constexpr double PIT_SPEED = 60.0 / 3.6;   // m/s
+struct PitStop { int still = 0, service = -1, total = 0, done = 0; bool served = false; } g_pit;
 
 // distance (m) from (x, z) to the pit lane, line 4 (1/4096 m units in); big when there is none
 double pit_lane_distance(int32_t x, int32_t z) {
@@ -411,10 +426,11 @@ double pit_lane_distance(int32_t x, int32_t z) {
     return best / 4096.0;
 }
 
-double grip_of(const Tyres& t) {
-    double w = std::clamp(t.wear, 0.0, 1.0);
-    return 1.0 - (1.0 - WORN_GRIP) * w * (0.6 + 0.4 * w);
-}
+// Grip follows the tyre gauge: 100% new, down to 15% worn out.
+double grip_of(const Tyres& t) { return 1.0 - std::clamp(t.wear, 0.0, MAX_WEAR); }
+
+bool tyres_on() { return g_set.wear != 0; }
+bool fuel_on() { return g_set.fuel != 0; }
 
 }  // namespace
 
@@ -437,6 +453,9 @@ enum Nav { NAV_NONE, NAV_ENTER, NAV_AT_CAR, NAV_LEAVE };
 Nav g_nav = NAV_NONE;
 bool g_enter_sent = false;     // the Arcade menu has returned Single Race
 int g_saved_colour = -1;       // the car screen's colour before ours (car colour 0 exists for every car)
+int g_se_queue = -1;           // a menu sound for the screen's own input, played from GTOS (play_queued_se)
+bool g_panel_fresh = false;    // the screen opened: start at its first page
+bool g_hush = false;           // the game's menu sounds are hushed (custom_race_pad)
 uint64_t g_nav_vblank = 0;
 
 uint32_t top_screen() {
@@ -544,8 +563,33 @@ void set_nav(Nav n) {
 
 }  // namespace
 
+// The Custom Race screen's own menu sounds: the game's sound call
+// 0x8001409c (id) from a GTOS hook, frozen like any runtime call into the game.
+extern "C" void gtos_8001409c(CPU* c);
+void spu_hush(bool on);
+static void play_queued_se(CPU* c) {
+    if (g_se_queue < 0 || strcmp(module(), "gtos") != 0) return;
+    int id = g_se_queue;
+    g_se_queue = -1;
+    uint32_t r[32];
+    std::copy(c->r, c->r + 32, r);
+    uint32_t hi = c->hi, lo = c->lo;
+    uint64_t cyc = c->cycles;
+    events_freeze(c);
+    c->r[29] = (r[29] - 256) & ~7u;
+    c->r[4] = (uint32_t)id;
+    spu_hush(false);   // our own press, heard even while the runtime presses through the game's screens
+    gtos_8001409c(c);
+    spu_hush(g_hush);
+    std::copy(r, r + 32, c->r);
+    c->hi = hi; c->lo = lo;
+    c->cycles = cyc;
+    events_thaw(c);
+}
+
 // 0x80018274 (maker, car, slot): the car screen shows a car.
 extern "C" void hook_showroom_car(CPU* c, RecompFunc orig) {
+    play_queued_se(c);
     uint32_t maker = c->r[4], car = c->r[5], slot = c->r[6];
     if (showroom_on() && maker < 10 && car < 4 && slot < 2 && car_ok(g_show_want)) {
         int k = (int8_t)mem_r8(SHOW_ORDER + 4 * maker + car);
@@ -597,12 +641,22 @@ static void install_menu_item() {
         g_game_items = items;
         const char* label = "Custom Race";
         for (uint32_t i = 0; i <= strlen(label); i++) mem_w8(EXT_LABEL + i, (uint8_t)label[i]);
+        g_shown_items = 0;
+        for (int g = 0; g < ARCADE_ITEMS; g++) {
+            if (g == CUSTOM_POS) g_item_of[g_shown_items++] = -100;
+            std::string l;
+            uint32_t lp = mem_r32(items + 8 * (uint32_t)g + 4);
+            for (int k = 0; k < 24 && lp >= 0x80010000u && lp < 0x80200000u && mem_r8(lp + (uint32_t)k); k++) l += (char)mem_r8(lp + (uint32_t)k);
+            if (g_cfg.unlock_all_tracks && l == "Bonus Items") continue;
+            g_item_of[g_shown_items++] = g;
+        }
         mem_w32(OS_ARCADE_MENU + 4, EXT_ITEMS);
-        mem_w8(OS_ARCADE_MENU, ARCADE_ITEMS + 1);
+        mem_w8(OS_ARCADE_MENU, (uint8_t)g_shown_items);
+        if (mem_r8(OS_ARCADE_MENU + 1) >= g_shown_items) mem_w8(OS_ARCADE_MENU + 1, 0);
     }
     if (!g_game_items) return;
     // every time: the game may change its items' flags
-    for (int d = 0; d <= ARCADE_ITEMS; d++) {
+    for (int d = 0; d < g_shown_items; d++) {
         int g = game_item(d);
         uint32_t at = EXT_ITEMS + 8 * (uint32_t)d;
         if (g < 0) {
@@ -641,11 +695,12 @@ static void open_panel() {
     }
     g_show_want = g_set.car;
     g_enter_sent = false;
+    g_panel_fresh = true;
     set_nav(NAV_ENTER);
     // Debug / headless: GT_CUSTOM=car,course,laps,wear,difficulty,transmission starts at once.
     if (const char* e = getenv("GT_CUSTOM")) {
         Settings s = g_set;
-        sscanf(e, "%d,%d,%d,%d,%d,%d", &s.car, &s.course, &s.laps, &s.wear, &s.diff, &s.trans);
+        sscanf(e, "%d,%d,%d,%d,%d,%d,%d", &s.car, &s.course, &s.laps, &s.wear, &s.diff, &s.trans, &s.fuel);
         s.course = std::clamp(s.course, 0, N_COURSES - 1);
         s.laps = std::clamp(s.laps, 1, 50);
         g_set = s;
@@ -658,6 +713,7 @@ static void open_panel() {
 
 // 0x80022A18 (menu): draw a menu list. The Arcade menu gets its seventh item.
 extern "C" void hook_menu_draw(CPU* c, RecompFunc orig) {
+    play_queued_se(c);
     if (c->r[4] == OS_ARCADE_MENU) install_menu_item();
     orig(c);
 }
@@ -665,6 +721,7 @@ extern "C" void hook_menu_draw(CPU* c, RecompFunc orig) {
 // 0x80022AF0 (menu, pad) -> item picked, -1 none, -2 back.
 extern "C" void hook_menu_input(CPU* c, RecompFunc orig) {
     uint32_t menu = c->r[4];
+    play_queued_se(c);
     if (menu != OS_ARCADE_MENU) { orig(c); return; }
     install_menu_item();
     if (g_phase == PANEL) {
@@ -739,7 +796,8 @@ bool custom_race_pad(uint16_t& pressed) {
     if (r && pressed) last_press = vblank();
     bool driving = g_phase == PRESSING || g_phase == START ||
                    (g_phase == PANEL && (g_nav == NAV_ENTER || g_nav == NAV_LEAVE));
-    spu_hush(driving || (r && vblank() - last_press < 12));
+    g_hush = driving || (r && vblank() - last_press < 12);
+    spu_hush(g_hush);
     spu_mute_voices(g_phase == PRESSING || g_phase == START);
     return r;
 }
@@ -949,41 +1007,119 @@ void custom_race_vblank() {
     }
 }
 
-// The player's pit stop, once a physics tick: standing still in the pit
-// lane (within 8 m of line 4: the lane and its boxes) for half a second starts the crew; after
-// PIT_TICKS more the tyres are new. Moving off before that cancels it.
-static void pit_service(uint32_t list) {
-    if (!g_cfg.open_pits) return;
+// The car's distance (m) along the course to its own pit box (line 4's node
+// at its grid slot), negative past it; false without a pit lane.
+static bool box_distance(uint32_t car, double& dist, bool& in_lane_span) {
+    uint32_t L = mem_r32(0x800BF54C);
+    if (L < 0x80010000u || L >= 0x80200000u || (int)mem_r32(L + 4) < 5) return false;
+    uint32_t l4 = mem_r32(L + 8 + 16), tab = mem_r32(0x800BC1D8);
+    if (l4 < 0x80010000u || l4 >= 0x80200000u || tab < 0x80010000u || tab >= 0x80200000u) return false;
+    int n = (int)mem_r32(l4), lap = (int)mem_r32(tab);
+    int slot = std::clamp((int)(int8_t)mem_r8(car + 1695), 0, std::max(0, n - 1));
+    if (n < 2 || n > 128 || lap <= 0) return false;
+    int32_t beg = (int32_t)mem_r32(l4 + 4 + 20), end = (int32_t)mem_r32(l4 + 4 + 40 * (uint32_t)(n - 1) + 20);
+    int32_t box = (int32_t)mem_r32(l4 + 4 + 40 * (uint32_t)slot + 20);
+    int64_t p = (int32_t)mem_r32(car + 1804) % lap;
+    if (p < 0) p += lap;
+    if (p < beg - lap / 2) p += lap;   // the lane runs on past the lap's end
+    dist = (double)(box - p) / 65536.0;
+    in_lane_span = p >= beg - 65536 * 4 && p <= end;
+    return true;
+}
+
+// Gas off, brakes on (0..4096), for the physics tick that follows.
+static void hold_car(uint32_t car, int brake) {
+    mem_w16(car + 16, 0);
+    mem_w16(car + 18, 0);
+    int b = std::max(brake, (int)mem_r16(car + 20));
+    mem_w16(car + 20, (uint32_t)b);
+    mem_w16(car + 22, (uint32_t)b);
+    mem_w16(car + 24, (uint32_t)b);
+}
+
+// The service a car needs (physics ticks): new tyres, a full tank.
+static int service_ticks(const Tyres& t) {
+    int k = 0;
+    if (tyres_on() && t.wear > 0.02) k += TYRE_TICKS;
+    if (fuel_on() && t.fuel < 0.98) k = std::max(k, (int)std::lround(FUEL_TICKS * (1.0 - t.fuel)) + 30);
+    return k;
+}
+
+// The player's pit stop, once a physics tick: in the pit lane (within 8 m of
+// line 4, the lane and its boxes, inside the game's pit-lane area) the car is
+// held to the pit speed and braked to a stop at its box; the crew then works
+// with the car on the brakes and releases it, new tyres on and the tank full.
+bool gt_line_point(CPU* c, int line, int32_t prog, int32_t& x, int32_t& z);   // gt_ai.cpp
+static void pit_service(CPU* c, uint32_t list) {
+    if (!g_cfg.open_pits || (!tyres_on() && !fuel_on())) return;
     uint32_t car = list + 40;
     if ((int8_t)mem_r8(car + 1689) != 0) return;   // the player's car only (not an AI-driven one)
     double v = std::fabs((double)(int32_t)mem_r32(car + 1724)) / 4096.0;
     double lane_d = pit_lane_distance((int32_t)mem_r32(car + 60), (int32_t)mem_r32(car + 64));
-    bool in_lane = lane_d < 8.0;   // the lane and its boxes beside line 4
+    double dist = 0;
+    bool span = false;
+    // in the lane: near line 4 within its stretch of the lap, and clearly nearer
+    // to it than to the racing line (line 0) at the same progress
+    bool in_lane = lane_d < 7.0 && box_distance(car, dist, span) && span;
+    double race_d = 1e9;
+    if (in_lane) {
+        int32_t rx, rz;
+        if (gt_line_point(c, 0, (int32_t)mem_r32(car + 1804), rx, rz))
+            race_d = std::hypot((double)(int32_t)mem_r32(car + 60) - rx, (double)(int32_t)mem_r32(car + 64) - rz) / 4096.0;
+        in_lane = lane_d + 4.0 < race_d;
+    }
     static const bool plog = getenv("GT_PITLOG") != nullptr;
-    if (plog && v < 1.0 && (mem_r32(RACE_CLOCK) / 100) % 15 == 0)
-        rt_log(0, "pit service: lane %.1f m, v %.2f, wear %.2f, still %d, service %d", lane_d, v, g_tyres[0].wear, g_pit.still, g_pit.service);
+    if (plog && (mem_r32(RACE_CLOCK) / 100) % 15 == 0)
+        rt_log(0, "pit service: lane %.1f m, race line %.1f m, box %.1f m, span %d, gas %d, v %.2f, wear %.2f, fuel %.2f, still %d, service %d/%d",
+               lane_d, race_d, dist, span, (int)mem_r16(car + 16), v, g_tyres[0].wear, g_tyres[0].fuel, g_pit.still, g_pit.service, g_pit.total);
     if (g_pit.done > 0) g_pit.done--;
-    if (!in_lane || v > 0.6) {
+    if (!in_lane) {
         g_pit.still = 0;
         g_pit.service = -1;
+        g_pit.served = false;
         return;
     }
-    if (g_pit.service < 0) {
-        if (++g_pit.still >= PIT_SETTLE && g_tyres[0].wear > 0.02) g_pit.service = 0;
+    if (g_pit.service >= 0) {   // the crew at work
+        hold_car(car, 4096);
+        if (++g_pit.service >= g_pit.total) {
+            if (tyres_on()) g_tyres[0].wear = 0;
+            if (fuel_on()) g_tyres[0].fuel = 1;
+            g_pit.service = -1;
+            g_pit.served = true;
+            g_pit.done = 3 * 30;
+            rt_log(0, "custom race: pit stop done");
+        }
         return;
     }
-    if (++g_pit.service >= PIT_TICKS) {
-        g_tyres[0] = Tyres{};
-        g_pit.service = -1;
-        g_pit.still = -100000;   // once per stop
-        g_pit.done = 3 * 30;
-        rt_log(0, "custom race: pit stop, fresh tyres");
+    int need = g_pit.served ? 0 : service_ticks(g_tyres[0]);
+    // to the box: stopping at 5 m/s^2, arriving a metre short
+    if (need > 0 && dist > -4.0) {
+        if (dist < 3.0) {   // at the box: stop, then the crew starts
+            hold_car(car, 4096);
+            if (v <= 0.5 && ++g_pit.still >= PIT_SETTLE) {
+                g_pit.service = 0;
+                g_pit.total = need;
+                rt_log(0, "custom race: pit stop (%d ticks), %.1f m from the box", need, dist);
+            }
+            return;
+        }
+        if (v > 0.5 && v * v / (2 * 5.0) + 1.0 >= dist - 3.0) {   // braking for the box
+            hold_car(car, 4096);
+            return;
+        }
+    }
+    g_pit.still = 0;
+    // the pit speed limit
+    if (v > PIT_SPEED) hold_car(car, std::clamp((int)((v - PIT_SPEED) * 1200.0), 600, 4096));
+    else if (v > PIT_SPEED - 1.5) {
+        mem_w16(car + 16, mem_r16(car + 16) / 3);
+        mem_w16(car + 18, mem_r16(car + 18) / 3);
     }
 }
 
-// Before each physics tick (gt_controls.cpp hook_car_dynamics): tyre wear.
-void custom_race_tyres(uint32_t list, int n) {
-    if (g_phase != RACING || g_set.wear == 0) return;
+// Before each physics tick (gt_controls.cpp hook_car_dynamics): tyre wear and fuel.
+void custom_race_tyres(CPU* c, uint32_t list, int n) {
+    if (g_phase != RACING || (!tyres_on() && !fuel_on())) return;
     uint32_t clk = mem_r32(RACE_CLOCK);
     if (clk < g_tyre_clock) {   // restart or replay
         for (Tyres& t : g_tyres) t = Tyres{};
@@ -991,51 +1127,95 @@ void custom_race_tyres(uint32_t list, int n) {
     }
     g_tyre_clock = clk;
     if (clk == 0) return;   // on the grid
-    pit_service(list);
-    double life = TYRE_LIFE_M[g_set.wear];
+    static const char* fs = getenv("GT_FUEL_START");   // debug: start with this much in the tank
+    static const char* ws = getenv("GT_WEAR_START");   // debug: and tyres this worn
+    if (clk <= 200) {
+        for (Tyres& t : g_tyres) {
+            if (fs) t.fuel = atof(fs);
+            if (ws) t.wear = atof(ws);
+        }
+    }
+    pit_service(c, list);
     n = std::clamp(n, 0, MAX_CARS);
     for (int i = 0; i < n; i++) {
         uint32_t car = list + CAR_STRIDE * (uint32_t)i + 40;
         Tyres& t = g_tyres[i];
         double v = std::fabs((double)(int32_t)mem_r32(car + 1724)) / 4096.0;   // m/s
-        double slip = 0;
-        for (int w = 0; w < 4; w++) slip += std::fabs((double)(int16_t)mem_r16(car + 180 + 68 * w)) / 4096.0;
-        double lat = std::fabs((double)(int32_t)mem_r32(car + 1928)) / 4096.0;   // lateral acceleration
-        // per physics tick (30 Hz): distance, worn faster by wheelspin / locking and cornering load
-        double m = v / 30.0 * (1.0 + 2.5 * std::min(1.0, slip) + 0.08 * std::min(lat, 15.0));
-        t.wear += m / life;
-        double k = grip_of(t);
-        for (int w = 0; w < 4; w++) {
-            uint32_t a = car + 156 + 68 * (uint32_t)w, b = car + 160 + 68 * (uint32_t)w;
-            mem_w32(a, (uint32_t)(int32_t)std::lround((int32_t)mem_r32(a) * k));
-            mem_w32(b, (uint32_t)(int32_t)std::lround((int32_t)mem_r32(b) * k));
+        if (tyres_on()) {
+            double slip = 0;
+            for (int w = 0; w < 4; w++) slip += std::fabs((double)(int16_t)mem_r16(car + 180 + 68 * w)) / 4096.0;
+            double lat = std::fabs((double)(int32_t)mem_r32(car + 1928)) / 4096.0;   // lateral acceleration
+            // per physics tick (30 Hz): distance, worn faster by wheelspin / locking and cornering load
+            double m = v / 30.0 * (1.0 + 2.5 * std::min(1.0, slip) + 0.08 * std::min(lat, 15.0));
+            t.wear = std::min(MAX_WEAR, t.wear + m / TYRE_LIFE_M[g_set.wear]);
+            double k = grip_of(t);
+            for (int w = 0; w < 4; w++) {
+                uint32_t a = car + 156 + 68 * (uint32_t)w, b = car + 160 + 68 * (uint32_t)w;
+                mem_w32(a, (uint32_t)(int32_t)std::lround((int32_t)mem_r32(a) * k));
+                mem_w32(b, (uint32_t)(int32_t)std::lround((int32_t)mem_r32(b) * k));
+            }
+        }
+        if (fuel_on()) {
+            int lap = (int16_t)mem_r16(car + 56);
+            if (lap != t.lap) {   // a lap's fuel, for the opponents' pit calls
+                if (t.lap >= 0 && t.lap_start_fuel > t.fuel) t.lap_fuel = t.lap_start_fuel - t.fuel;
+                t.lap = lap;
+                t.lap_start_fuel = t.fuel;
+            }
+            double gas = std::clamp((double)std::max(mem_r16(car + 16), mem_r16(car + 18)) / 4096.0, 0.0, 1.0);
+            t.fuel = std::max(0.0, t.fuel - v / 30.0 * (0.25 + 0.75 * gas) / FUEL_LIFE_M[g_set.fuel]);
+            if (t.fuel <= 0) {   // dry: the engine gives nothing
+                mem_w16(car + 16, 0);
+                mem_w16(car + 18, 0);
+            }
         }
     }
 }
 
-// Car i's tyre wear (0 new .. 1 worn out), -1 without tyre wear.
+// Car i's tyre wear (0 new .. 0.85 worn out), -1 without tyre wear.
 double custom_race_tyre_wear(int i) {
-    if (g_phase != RACING || g_set.wear == 0 || i < 0 || i >= MAX_CARS) return -1;
+    if (g_phase != RACING || !tyres_on() || i < 0 || i >= MAX_CARS) return -1;
     return g_tyres[i].wear;
 }
-// Car i's crew fitted new tyres (gt_pits.cpp, the opponents' stops).
+// Car i's grip from its tyres (1 without tyre wear).
+double custom_race_grip(int i) {
+    if (g_phase != RACING || !tyres_on() || i < 0 || i >= MAX_CARS) return 1;
+    return grip_of(g_tyres[i]);
+}
+// Car i's fuel (1 full .. 0 dry) and a lap's use, or -1 without fuel.
+double custom_race_fuel(int i, double* per_lap) {
+    if (g_phase != RACING || !fuel_on() || i < 0 || i >= MAX_CARS) return -1;
+    if (per_lap) *per_lap = g_tyres[i].lap_fuel;
+    return g_tyres[i].fuel;
+}
+// The crew's time for car i (physics ticks).
+int custom_race_service_ticks(int i) { return i >= 0 && i < MAX_CARS ? service_ticks(g_tyres[i]) : 0; }
+// Car i's crew fitted new tyres and filled the tank (gt_pits.cpp, the opponents' stops).
 void custom_race_new_tyres(int i) {
-    if (i >= 0 && i < MAX_CARS) g_tyres[i] = Tyres{};
+    if (i < 0 || i >= MAX_CARS) return;
+    if (tyres_on()) g_tyres[i].wear = 0;
+    if (fuel_on()) g_tyres[i].fuel = 1, g_tyres[i].lap_start_fuel = 1;
 }
 int custom_race_laps() { return g_phase == RACING ? g_set.laps : 0; }
 
-// The player's pit stop for the HUD: seconds left of the tyre change, 0 just
+// The player's pit stop for the HUD: seconds left of the service, 0 just
 // done (for a moment), -1 none.
 double custom_race_pit_status() {
-    if (g_phase != RACING || g_set.wear == 0) return -1;
-    if (g_pit.service >= 0) return (PIT_TICKS - g_pit.service) / 30.0;
+    if (g_phase != RACING || (!tyres_on() && !fuel_on())) return -1;
+    if (g_pit.service >= 0) return (g_pit.total - g_pit.service) / 30.0;
     return g_pit.done > 0 ? 0 : -1;
 }
 
-// The player's tyres in percent (100 new), or -1 without tyre wear.
+// The player's tyres in percent (100 new, 15 worn out), or -1 without tyre wear.
 int custom_race_tyre_percent() {
-    if (g_phase != RACING || g_set.wear == 0 || mem_r32(RACE_CLOCK) == 0) return -1;
-    return (int)std::lround(100.0 * (1.0 - std::clamp(g_tyres[0].wear, 0.0, 1.0)));
+    if (g_phase != RACING || !tyres_on() || mem_r32(RACE_CLOCK) == 0) return -1;
+    return (int)std::lround(100.0 * grip_of(g_tyres[0]));
+}
+
+// The player's fuel in percent, or -1 without fuel.
+int custom_race_fuel_percent() {
+    if (g_phase != RACING || !fuel_on() || mem_r32(RACE_CLOCK) == 0) return -1;
+    return (int)std::ceil(100.0 * std::clamp(g_tyres[0].fuel, 0.0, 1.0) - 0.001);
 }
 
 // The player's car in GTMAIN is a race car (the interior view's steering wheel).
@@ -1085,60 +1265,49 @@ std::vector<int> maker_cars(int m) {
     return v;
 }
 
-int g_row = 0;
-bool g_car_list = false;
+// The screens follow the Arcade's own order: difficulty (the rivals), car
+// (by maker), the car's set-up (transmission, tyre wear, fuel), course (and
+// laps), then the race. Back steps one screen back; from the difficulty to
+// the Arcade menu.
+enum Page { PG_DIFF, PG_CAR, PG_OPTS, PG_COURSE };
+Page g_page = PG_DIFF;
 int g_list_maker = 0, g_list_cur = 0, g_list_top = 0;
+int g_opt_row = 0, g_course_top = 0;
 
-enum Row { R_CAR, R_COURSE, R_LAPS, R_WEAR, R_DIFF, R_TRANS, R_START, R_BACK, N_ROWS };
-const char* kRowLabel[N_ROWS] = {"CAR", "COURSE", "LAPS", "TYRE WEAR", "RIVALS", "TRANSMISSION", "START RACE", "BACK"};
+enum Opt { O_TRANS, O_WEAR, O_FUEL, O_NEXT, N_OPTS };
+const char* kOptLabel[N_OPTS] = {"TRANSMISSION", "TYRE WEAR", "FUEL", "CHOOSE COURSE"};
 const char* kWear[3] = {"Off", "Normal", "Fast"};
+const char* kFuel[3] = {"Off", "Normal", "Fast"};
 const char* kDiff[3] = {"Easy", "Matched", "Hard"};
 const char* kTrans[2] = {"Automatic", "Manual"};
-const char* kHelp[N_ROWS] = {
-    "Any of the game's cars, race cars too. Select opens the full list.",
-    "Every circuit, forwards and reversed (II), the Test Course and Sunset Coast Road.",
-    "From a single lap to fifty.",
-    "Grip fades with distance and wheelspin. Fast wears a set out in a few laps.",
-    "Rivals are picked by power to weight: Easy slower, Matched equal, Hard quicker.",
+const char* kOptHelp[N_OPTS] = {
     "Shift for yourself, or let the car do it.",
-    "To the grid.",
-    "Back to the Arcade menu.",
+    "Grip falls as the tyres wear, down to 15% on a worn-out set. Pit for a fresh set.",
+    "Every car burns fuel by distance and throttle and coasts on an empty tank. Pit to fill up.",
+    "On to the course.",
 };
 
 std::string car_line(int id) { return car_ok(id) ? g_cars[(size_t)id].name : "-"; }
+std::string laps_line() { return std::to_string(g_set.laps) + (g_set.laps == 1 ? " lap" : " laps"); }
 
-std::string value(int row) {
+std::string opt_value(int row) {
     switch (row) {
-    case R_CAR: return car_line(g_set.car);
-    case R_COURSE: return kCourses[g_set.course].name;
-    case R_LAPS: return std::to_string(g_set.laps) + (g_set.laps == 1 ? " lap" : " laps");
-    case R_WEAR: return kWear[g_set.wear];
-    case R_DIFF: return kDiff[g_set.diff];
-    case R_TRANS: return kTrans[g_set.trans];
+    case O_TRANS: return kTrans[g_set.trans];
+    case O_WEAR: return kWear[g_set.wear];
+    case O_FUEL: return kFuel[g_set.fuel];
     }
     return "";
 }
 
-void step(int row, int d) {
+void opt_step(int row, int d) {
     switch (row) {
-    case R_CAR: {
-        std::vector<int> v = offered_cars();
-        if (v.empty()) break;
-        int i = (int)(std::find(v.begin(), v.end(), g_set.car) - v.begin());
-        if (i >= (int)v.size()) i = 0;
-        g_set.car = v[(size_t)((i + d + (int)v.size()) % (int)v.size())];
-        break;
-    }
-    case R_COURSE: g_set.course = (g_set.course + d + N_COURSES) % N_COURSES; break;
-    case R_LAPS: g_set.laps = std::clamp(g_set.laps + d, 1, 50); break;
-    case R_WEAR: g_set.wear = (g_set.wear + d + 3) % 3; break;
-    case R_DIFF: g_set.diff = (g_set.diff + d + 3) % 3; break;
-    case R_TRANS: g_set.trans ^= 1; break;
+    case O_TRANS: g_set.trans ^= 1; break;
+    case O_WEAR: g_set.wear = (g_set.wear + d + 3) % 3; break;
+    case O_FUEL: g_set.fuel = (g_set.fuel + d + 3) % 3; break;
     }
 }
 
 void open_list() {
-    g_car_list = true;
     g_list_maker = std::max(0, maker_of(g_set.car));
     std::vector<int> v = maker_cars(g_list_maker);
     g_list_cur = std::max(0, (int)(std::find(v.begin(), v.end(), g_set.car) - v.begin()));
@@ -1146,11 +1315,20 @@ void open_list() {
     g_list_top = 0;
 }
 
-}  // namespace
+// A menu sound (the game's own: 0 cursor, 4 select, 2 back), played from GTOS.
+void se(int id) { g_se_queue = id; }
 
-namespace {
 bool panel_input(const MenuInput& in) {
-    if (g_car_list) {
+    bool move = in.up || in.down || in.left || in.right;
+    switch (g_page) {
+    case PG_DIFF:
+        if (in.back || in.toggle) { se(2); close_panel(); return false; }
+        if (in.up) g_set.diff = (g_set.diff + 2) % 3;
+        if (in.down) g_set.diff = (g_set.diff + 1) % 3;
+        if (in.up || in.down) se(0);
+        if (in.accept) { se(4); g_page = PG_CAR; open_list(); }
+        return true;
+    case PG_CAR: {
         std::vector<int> v = maker_cars(g_list_maker);
         int n = (int)v.size();
         if (in.left || in.right) {
@@ -1160,30 +1338,41 @@ bool panel_input(const MenuInput& in) {
                 if (!maker_cars(g_list_maker).empty()) break;
             }
             g_list_cur = g_list_top = 0;
-            return true;
         }
         if (in.up && n) g_list_cur = (g_list_cur + n - 1) % n;
         if (in.down && n) g_list_cur = (g_list_cur + 1) % n;
-        if (in.accept && n) { g_set.car = v[(size_t)std::clamp(g_list_cur, 0, n - 1)]; g_car_list = false; }
-        if (in.back || in.toggle) g_car_list = false;
+        if (move) se(0);
+        if (in.accept && n) {
+            se(4);
+            g_set.car = v[(size_t)std::clamp(g_list_cur, 0, n - 1)];
+            g_page = PG_OPTS;
+            g_opt_row = 0;
+        }
+        if (in.back || in.toggle) { se(2); g_page = PG_DIFF; }
         return true;
     }
-    if (in.back || in.toggle) { close_panel(); return false; }
-    if (in.up) g_row = (g_row + N_ROWS - 1) % N_ROWS;
-    if (in.down) g_row = (g_row + 1) % N_ROWS;
-    if (in.left) step(g_row, -1);
-    if (in.right) step(g_row, 1);
-    if (in.accept) {
-        if (g_row == R_START) {
-            if (car_ok(g_set.car)) { start_race(); return false; }
-        } else if (g_row == R_BACK) {
-            close_panel();
-            return false;
-        } else if (g_row == R_CAR) {
-            if (!offered_cars().empty()) open_list();
-        } else {
-            step(g_row, 1);
+    case PG_OPTS:
+        if (in.back || in.toggle) { se(2); g_page = PG_CAR; open_list(); return true; }
+        if (in.up) g_opt_row = (g_opt_row + N_OPTS - 1) % N_OPTS;
+        if (in.down) g_opt_row = (g_opt_row + 1) % N_OPTS;
+        if (in.left) opt_step(g_opt_row, -1);
+        if (in.right) opt_step(g_opt_row, 1);
+        if (move) se(0);
+        if (in.accept) {
+            se(4);
+            if (g_opt_row == O_NEXT) g_page = PG_COURSE;
+            else opt_step(g_opt_row, 1);
         }
+        return true;
+    case PG_COURSE:
+        if (in.back || in.toggle) { se(2); g_page = PG_OPTS; g_opt_row = O_NEXT; return true; }
+        if (in.up) g_set.course = (g_set.course + N_COURSES - 1) % N_COURSES;
+        if (in.down) g_set.course = (g_set.course + 1) % N_COURSES;
+        if (in.left) g_set.laps = std::clamp(g_set.laps - 1, 1, 50);
+        if (in.right) g_set.laps = std::clamp(g_set.laps + 1, 1, 50);
+        if (move) se(0);
+        if (in.accept && car_ok(g_set.car)) { se(4); start_race(); return false; }
+        return true;
     }
     return true;
 }
@@ -1194,9 +1383,13 @@ bool panel_input(const MenuInput& in) {
 bool custom_race_panel_update(const MenuInput& in) {
     if (g_phase != PANEL) return false;
     if (g_nav == NAV_LEAVE) return true;   // on the way back to the Arcade menu
+    if (g_panel_fresh) {                   // just opened: from the difficulty
+        g_panel_fresh = false;
+        g_page = PG_DIFF;
+    }
     bool r = panel_input(in);
     int show = g_set.car;
-    if (g_phase == PANEL && g_car_list) {
+    if (g_phase == PANEL && g_page == PG_CAR) {
         std::vector<int> v = maker_cars(g_list_maker);
         if (!v.empty()) show = v[(size_t)std::clamp(g_list_cur, 0, (int)v.size() - 1)];
     }
@@ -1219,7 +1412,7 @@ void showroom(FeCanvas& c, int id, float x0, float y0, float x1) {
     c.game(20, 104, 300, 222, x0, y0, x1, y0 + h);
 }
 
-// The car summary panel (setup screen and car list), 250 units tall.
+// The car summary panel (car list and set-up), 250 units tall.
 void car_panel(FeCanvas& c, int id, float x0, float y0, float x1) {
     float u = c.u, h = 250 * u;
     c.slant(x0, y0, x1, y0 + h, 0, fe::PANEL, PANEL_D, 1.5f * u);
@@ -1248,55 +1441,41 @@ void car_panel(FeCanvas& c, int id, float x0, float y0, float x1) {
     c.stat(xm + 20 * u, x1 - 40 * u, y, "REDLINE", b, 24 * u);
 }
 
-void setup_screen(FeCanvas& c) {
+const char* kCrumb = "ARCADE  /  CUSTOM RACE";
+
+void diff_screen(FeCanvas& c) {
     float u = c.u;
-    c.backdrop("fe_garage");
-    c.quad(0, 0, c.X0 + 1100 * u, 0, c.X0 + 860 * u, c.H, 0, c.H, rgba(0, 0, 0, 150), rgba(0, 0, 0, 170), 160 * u);
-    c.header("ARCADE  /  CUSTOM RACE", "RACE SETUP", "Records are not kept");
-    float x0 = c.X0 + 96 * u, x1 = x0 + 920 * u, rh = 68 * u, gap = 10 * u, y = 220 * u;
-    for (int i = 0; i < N_ROWS; i++) {
-        if (i == R_START) y += 18 * u;
-        bool sel = i == g_row;
-        float shift = sel ? 22 * u : 0, cy = y + rh * 0.5f;
-        bool action = i >= R_START;
-        c.card(x0 + shift, y, x1 + shift, y + rh, sel, false, i == R_START ? ACCENT : action ? rgba(140, 140, 150) : rgba(255, 255, 255, 70));
-        uint32_t tc = sel ? rgba(16, 18, 24) : WHITE, vc = sel ? rgba(30, 34, 44) : SOFT;
-        c.text(kRowLabel[i], x0 + shift + 56 * u, cy, 26 * u, tc, tc, -1, 0);
-        if (!action) {
-            std::string v = value(i);
-            float vx = x1 + shift - 70 * u;
-            c.text(v, vx, cy, 26 * u, vc, vc, 1, 1);
-            if (sel) {
-                float w = c.text_w(v, 26 * u, 1);
-                uint32_t ac = rgba(16, 18, 24);
-                c.quad(vx - w - 34 * u, cy, vx - w - 20 * u, cy - 12 * u, vx - w - 20 * u, cy + 12 * u, vx - w - 34 * u, cy, ac, ac);
-                c.quad(vx + 26 * u, cy, vx + 12 * u, cy + 12 * u, vx + 12 * u, cy - 12 * u, vx + 26 * u, cy, ac, ac);
-            }
+    c.backdrop("fe_menu", 0.25f);
+    c.quad(0, 0, c.X0 + 1100 * u, 0, c.X0 + 820 * u, c.H, 0, c.H, rgba(0, 0, 0, 150), rgba(0, 0, 0, 170), 160 * u);
+    c.header(kCrumb, "DIFFICULTY", "Records are not kept");
+    static const struct { const char* name; uint32_t col; const char* desc; int dots; } kD[3] = {
+        {"EASY", rgba(40, 110, 255), "Rivals a step slower than your car, by power to weight.", 1},
+        {"MATCHED", rgba(255, 186, 0), "Rivals as quick as your car, by power to weight.", 2},
+        {"HARD", rgba(226, 28, 28), "Rivals a step quicker than your car. Race cars meet race cars.", 3},
+    };
+    float x0 = c.X0 + 96 * u, x1 = x0 + 760 * u, rh = 150 * u, gap = 24 * u, y = 300 * u;
+    for (int i = 0; i < 3; i++) {
+        bool sel = i == g_set.diff;
+        float shift = sel ? 26 * u : 0;
+        c.card(x0 + shift, y, x1 + shift, y + rh, sel, false, kD[i].col);
+        uint32_t tc = sel ? rgba(16, 18, 24) : WHITE, dc = sel ? rgba(60, 64, 76) : DIM;
+        c.text(kD[i].name, x0 + shift + 64 * u, y + 52 * u, 44 * u, tc, tc, -1, 0);
+        c.text(kD[i].desc, x0 + shift + 66 * u, y + 108 * u, 21 * u, dc, dc, -1, 1);
+        for (int k = 0; k < 3; k++) {
+            float cx = x1 + shift - 70 * u - (2 - k) * 34 * u;
+            uint32_t col = k < kD[i].dots ? (sel ? kD[i].col : rgba(255, 255, 255, 170)) : rgba(128, 128, 140, 90);
+            c.slant(cx, y + 36 * u, cx + 20 * u, y + 64 * u, 6 * u, col, col);
         }
         y += rh + gap;
     }
-    float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u;
-    showroom(c, g_set.car, px0, 196 * u, px1);
-    car_panel(c, g_set.car, px0, 476 * u, px1);
-    // course and race summary
-    float sy = 746 * u;
-    c.slant(px0, sy, px1, sy + 170 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
-    c.text("COURSE", px0 + 40 * u, sy + 40 * u, 18 * u, DIM, DIM, -1, 1);
-    c.text(kCourses[g_set.course].name, px0 + 40 * u, sy + 84 * u, 30 * u, WHITE, SOFT, -1, 0);
-    std::string sum = value(R_LAPS) + "  /  tyre wear " + kWear[g_set.wear] + "  /  " + kTrans[g_set.trans];
-    c.text(sum, px0 + 40 * u, sy + 130 * u, 20 * u, SOFT, SOFT, -1, 1);
-    c.text(kHelp[g_row], c.X0 + 96 * u, c.H - 120 * u, 22 * u, SOFT, SOFT, -1, 1);
-    if (g_row < R_START)
-        c.footer({{2, "Change"}, {3, "Choose"}, {0, g_row == R_CAR ? "Car list" : "Change"}, {1, "Back"}});
-    else
-        c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
+    c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
 }
 
 void list_screen(FeCanvas& c) {
     float u = c.u;
     c.backdrop("fe_garage");
     c.quad(0, 0, c.X0 + 1300 * u, 0, c.X0 + 1060 * u, c.H, 0, c.H, rgba(0, 0, 0, 150), rgba(0, 0, 0, 170), 160 * u);
-    c.header("ARCADE  /  CUSTOM RACE", "CAR");
+    c.header(kCrumb, "CAR", std::string("Rivals ") + kDiff[g_set.diff]);
     // makers: a tab strip
     float x = c.X0 + 96 * u, ty = 214 * u;
     for (int m = 0; m < N_MAKERS; m++) {
@@ -1335,25 +1514,82 @@ void list_screen(FeCanvas& c) {
     c.footer({{2, "Maker"}, {3, "Car"}, {0, "Select"}, {1, "Back"}});
 }
 
-void starting_screen(FeCanvas& c) {
-    fe_loading_screen(c, "CUSTOM RACE", kCourses[g_set.course].name, custom_race_subtitle());
+// A list of label / value rows with the selected one pushed out (set-up and course screens).
+void rows(FeCanvas& c, float x0, float x1, float y, float rh, int n, int sel_row, const char* const* labels,
+          std::string (*value)(int), int action_from) {
+    float u = c.u, gap = 10 * u;
+    for (int i = 0; i < n; i++) {
+        if (i == action_from) y += 18 * u;
+        bool sel = i == sel_row, action = i >= action_from;
+        float shift = sel ? 22 * u : 0, cy = y + rh * 0.5f;
+        c.card(x0 + shift, y, x1 + shift, y + rh, sel, false, action ? ACCENT : rgba(255, 255, 255, 70));
+        uint32_t tc = sel ? rgba(16, 18, 24) : WHITE, vc = sel ? rgba(30, 34, 44) : SOFT;
+        c.text(labels[i], x0 + shift + 56 * u, cy, 26 * u, tc, tc, -1, 0);
+        if (!action) {
+            std::string v = value(i);
+            float vx = x1 + shift - 70 * u;
+            c.text(v, vx, cy, 26 * u, vc, vc, 1, 1);
+            if (sel) c.arrows(vx - c.text_w(v, 26 * u, 1) * 0.5f, cy, c.text_w(v, 26 * u, 1) * 0.5f + 20 * u, 12 * u, true);
+        }
+        y += rh + gap;
+    }
 }
 
-[[maybe_unused]] void old_starting_screen(FeCanvas& c) {
+void opts_screen(FeCanvas& c) {
     float u = c.u;
-    c.backdrop("fe_menu", 0.55f);
-    float cx = c.X0 + 960 * u, cy = c.H * 0.46f;
-    c.slant(cx - 520 * u, cy - 150 * u, cx + 520 * u, cy + 190 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
-    c.rect(cx - 520 * u, cy - 150 * u, cx + 520 * u, cy - 144 * u, ACCENT, ACCENT_D);
-    c.text("CUSTOM RACE", cx, cy - 86 * u, 24 * u, ACCENT, ACCENT, 0, 1);
-    c.text(kCourses[g_set.course].name, cx, cy - 20 * u, 52 * u, WHITE, SOFT, 0, 0, 0, 3 * u);
-    std::string sub = car_line(g_set.car) + "   /   " + value(R_LAPS);
-    c.text(sub, cx, cy + 50 * u, 26 * u, SOFT, SOFT, 0, 1);
-    float t = (float)((c.t - g_phase_vblank) % 120) / 120.0f;
-    float bw = 640 * u, bx = cx - bw * 0.5f, by = cy + 120 * u;
-    c.rect(bx, by, bx + bw, by + 8 * u, rgba(255, 255, 255, 30), rgba(255, 255, 255, 30));
-    float a = bx + bw * std::max(0.0f, t * 1.3f - 0.3f), b = bx + bw * std::min(1.0f, t * 1.3f);
-    c.rect(a, by, b, by + 8 * u, ACCENT, ACCENT_D);
+    c.backdrop("fe_garage");
+    c.quad(0, 0, c.X0 + 1100 * u, 0, c.X0 + 860 * u, c.H, 0, c.H, rgba(0, 0, 0, 150), rgba(0, 0, 0, 170), 160 * u);
+    c.header(kCrumb, "CAR SET-UP", std::string("Rivals ") + kDiff[g_set.diff]);
+    float x0 = c.X0 + 96 * u, x1 = x0 + 920 * u;
+    c.text(car_line(g_set.car), x0, 236 * u, 34 * u, WHITE, SOFT, -1, 0);
+    rows(c, x0, x1, 300 * u, 76 * u, N_OPTS, g_opt_row, kOptLabel, opt_value, O_NEXT);
+    float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u;
+    showroom(c, g_set.car, px0, 256 * u, px1);
+    car_panel(c, g_set.car, px0, 536 * u, px1);
+    c.text(kOptHelp[g_opt_row], c.X0 + 96 * u, c.H - 120 * u, 22 * u, SOFT, SOFT, -1, 1);
+    if (g_opt_row < O_NEXT) c.footer({{2, "Change"}, {3, "Choose"}, {0, "Change"}, {1, "Back"}});
+    else c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
+}
+
+void course_screen(FeCanvas& c) {
+    float u = c.u;
+    c.backdrop("fe_course");
+    c.quad(0, 0, c.X0 + 1100 * u, 0, c.X0 + 860 * u, c.H, 0, c.H, rgba(0, 0, 0, 150), rgba(0, 0, 0, 170), 160 * u);
+    c.header(kCrumb, "COURSE", std::string("Rivals ") + kDiff[g_set.diff]);
+    const int shown = 10;
+    g_course_top = std::clamp(g_course_top, std::max(0, g_set.course - shown + 1), g_set.course);
+    float x0 = c.X0 + 96 * u, x1 = x0 + 860 * u, rh = 60 * u, gap = 8 * u, y = 236 * u;
+    for (int k = 0; k < shown && g_course_top + k < N_COURSES; k++) {
+        int i = g_course_top + k;
+        bool s = i == g_set.course;
+        float shift = s ? 22 * u : 0, cy = y + rh * 0.5f;
+        bool rev = strncmp(kCourses[i].file, "rev_", 4) == 0;
+        c.card(x0 + shift, y, x1 + shift, y + rh, s, false, rev ? rgba(112, 112, 214) : rgba(0, 168, 168));
+        uint32_t tc = s ? rgba(16, 18, 24) : WHITE;
+        c.text(kCourses[i].name, x0 + shift + 56 * u, cy, 24 * u, tc, tc, -1, 0);
+        y += rh + gap;
+    }
+    if (g_course_top > 0) c.text("...", x0 + 56 * u, 218 * u, 20 * u, DIM, DIM, -1, 1);
+    if (g_course_top + shown < N_COURSES) c.text("...", x0 + 56 * u, y + 10 * u, 20 * u, DIM, DIM, -1, 1);
+    // the race: course, laps (left / right), car and set-up
+    float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u, py = 256 * u;
+    c.slant(px0, py, px1, py + 420 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
+    c.rect(px0, py, px1, py + 6 * u, ACCENT, ACCENT_D);
+    c.text("COURSE", px0 + 40 * u, py + 46 * u, 18 * u, DIM, DIM, -1, 1);
+    c.text(kCourses[g_set.course].name, px0 + 40 * u, py + 92 * u, 32 * u, WHITE, SOFT, -1, 0);
+    c.text("LAPS", px0 + 40 * u, py + 160 * u, 18 * u, DIM, DIM, -1, 1);
+    float lx = px0 + 160 * u, ly = py + 214 * u;
+    c.text(laps_line(), lx, ly, 34 * u, WHITE, SOFT, 0, 0);
+    c.arrows(lx, ly, 120 * u, 14 * u, true);
+    c.text("CAR", px0 + 40 * u, py + 282 * u, 18 * u, DIM, DIM, -1, 1);
+    c.text(car_line(g_set.car), px0 + 40 * u, py + 322 * u, 26 * u, WHITE, SOFT, -1, 0);
+    std::string sum = std::string(kTrans[g_set.trans]) + "  /  tyre wear " + kWear[g_set.wear] + "  /  fuel " + kFuel[g_set.fuel];
+    c.text(sum, px0 + 40 * u, py + 372 * u, 20 * u, SOFT, SOFT, -1, 1);
+    c.footer({{2, "Laps"}, {3, "Course"}, {0, "Race"}, {1, "Back"}});
+}
+
+void starting_screen(FeCanvas& c) {
+    fe_loading_screen(c, "CUSTOM RACE", kCourses[g_set.course].name, custom_race_subtitle());
 }
 
 }  // namespace
@@ -1361,8 +1597,12 @@ void starting_screen(FeCanvas& c) {
 bool custom_race_fe_build(FeCanvas& c) {
     if (g_phase == START || g_phase == PRESSING) { starting_screen(c); return true; }
     if (g_phase != Phase::PANEL) return false;
-    if (g_car_list) list_screen(c);
-    else setup_screen(c);
+    switch (g_page) {
+    case PG_DIFF: diff_screen(c); break;
+    case PG_CAR: list_screen(c); break;
+    case PG_OPTS: opts_screen(c); break;
+    case PG_COURSE: course_screen(c); break;
+    }
     return true;
 }
 #endif

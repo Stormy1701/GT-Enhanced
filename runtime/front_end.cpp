@@ -173,9 +173,10 @@ int detect() {
     return FE_NONE;
 }
 
-// Debug: GT_FE_ALLMAKERS=1 offers all ten Arcade makers (locked ones too).
+// All ten Arcade makers (the bonus ones too) with everything unlocked
+// (game.unlock_all; debug: GT_FE_ALLMAKERS=1).
 void debug_makers() {
-    static const bool all = getenv("GT_FE_ALLMAKERS") != nullptr;
+    const bool all = g_cfg.unlock_all_tracks || getenv("GT_FE_ALLMAKERS") != nullptr;
     if (all && strcmp(module(), "gtos") == 0 && mem_r8(MENU_MAKER) >= 6 && mem_r8(MENU_MAKER) < 10) mem_w8(MENU_MAKER, 10);
 }
 
@@ -188,6 +189,12 @@ int fe_screen() {
         g_cached_screen = detect();
     }
     return g_cached_screen;
+}
+
+// A screen that shows the game's car showroom (the car screen, Custom Race).
+bool fe_showroom_screen() {
+    int s = fe_screen();
+    return s == FE_CAR || s == FE_CUSTOM;
 }
 
 void fe_vblank() {
@@ -566,7 +573,7 @@ void arcade_menu(FeCanvas& c) {
         {"Bonus Items", "BONUS ITEMS", "Rewards for clearing the Arcade: extra courses, cars and the Hi-Fi demo."},
         {"Load Game", "LOAD GAME", "Load your Arcade progress and records from a memory card."},
         {"Save Game", "SAVE GAME", "Save your Arcade progress and records to a memory card."},
-        {"Custom Race", "CUSTOM RACE", "Any of the game's cars, race cars too, on any circuit, forwards or reversed. Choose the laps, tyre wear, gearbox and how quick your rivals are; race cars meet race cars."},
+        {"Custom Race", "CUSTOM RACE", "Any of the game's cars, race cars too, on any circuit, forwards or reversed. Choose how quick your rivals are, the gearbox, tyre wear and fuel, then the course and laps; race cars meet race cars."},
     };
     if (cur >= 0 && cur < (int)items.size()) {
         const char* title = nullptr; const char* desc = "";

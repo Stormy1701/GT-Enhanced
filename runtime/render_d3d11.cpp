@@ -2008,7 +2008,8 @@ public:
             float steer = 0;
             if (!d.depth24 && frame3d && gt_interior_active(&steer)) {
                 cockpit_items.clear();
-                build_cockpit(cockpit_items, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, steer, gt_car_telemetry());
+                if (gt_interior_looking_back()) build_rear_window(cockpit_items, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, gt_player_race_car());
+                else build_cockpit(cockpit_items, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, steer, gt_car_telemetry());
                 D3D11_RECT full2{0, 0, out_w, out_h};
                 ctx->RSSetScissorRects(1, &full2);
                 overlay.draw_ui(ctx, cockpit_items, out_w, out_h);
@@ -2159,20 +2160,20 @@ public:
             d.c0 = d.c1 = on || frac >= 1.0f ? col : grey(40);
             out.push_back(d);
         }
-        // gear display
+        // a plain rotary dial in the middle of the plate (no gear counter: the HUD shows the gear)
         {
             std::vector<float> c;
             P(0, -0.05f, c);
-            float bw = 0.05f * H, bh = 0.045f * H;
-            quad(out, c[0] - bw, c[1] - bh, c[0] + bw, c[1] - bh, c[0] + bw, c[1] + bh, c[0] - bw, c[1] + bh, rgb(8, 14, 18), rgb(4, 6, 8), f);
-            UiItem t;
-            t.kind = UiItem::TEXT;
-            t.x0 = c[0]; t.y0 = c[1]; t.r = 0.05f * H; t.align = 0;
-            t.c0 = t.c1 = rgb(255, 150, 40);
-            t.text = tel.gear == 0 ? "R" : std::to_string(tel.gear);
-            out.push_back(t);
+            UiItem d;
+            d.kind = UiItem::DISC;
+            d.x0 = c[0]; d.y0 = c[1]; d.r = 0.028f * H;
+            d.c0 = grey(48); d.c1 = grey(12);
+            out.push_back(d);
+            std::vector<float> m;
+            P(0, -0.05f, m); P(0, -0.05f - 0.09f, m);
+            line(out, m, 0.005f * H, grey(150), f);
         }
-        // two buttons each side of the display
+        // two buttons each side of the dial
         for (float side : {-1.0f, 1.0f})
             for (int k = 0; k < 2; k++) {
                 std::vector<float> c;
@@ -2184,6 +2185,103 @@ public:
                 out.push_back(d);
             }
     }
+    // Looking back in the interior view (the game turns the camera round): the
+    // car's rear seen from the middle of the car, through the rear window: the
+    // headliner and roof over it, the C-pillars at both sides, the parcel shelf
+    // with the rear seat's headrests in front of it, faint heater lines on the
+    // glass; a race car has a bare shell and its roll cage instead of the seats.
+    void build_rear_window(std::vector<UiItem>& out, float X, float Y, float W, float H, bool race) {
+        auto px = [&](float u) { return X + u * W; };
+        auto py = [&](float v) { return Y + v * H; };
+        float f = std::max(1.0f, H / 1080.0f);
+        auto sq = [](float u) { float t = (u - 0.5f) / 0.5f; return t * t; };
+        auto top = [&](float u) { return 0.215f + 0.06f * sq(u); };     // the roof's edge over the glass
+        auto bot = [&](float u) { return 0.665f - 0.025f * sq(u); };    // the parcel shelf's edge
+        auto pil = [&](float v, bool right) {                          // the C-pillar's inner edge at v
+            float t = std::clamp((v - 0.2f) / 0.5f, 0.0f, 1.0f);
+            float u = 0.155f - 0.075f * t;
+            return right ? 1.0f - u : u;
+        };
+        const int N = 48;
+        // headliner, down to the roof's edge
+        for (int i = 0; i < N; i++) {
+            float a = (float)i / N, b = (float)(i + 1) / N;
+            quad(out, px(a), py(0), px(b), py(0), px(b), py(top(b)), px(a), py(top(a)), grey(8), grey(22), 0);
+        }
+        {
+            std::vector<float> e;
+            for (int i = 0; i <= N; i++) { float u = (float)i / N; e.push_back(px(u)); e.push_back(py(top(u))); }
+            line(out, e, 0.0035f * H, grey(30), f);
+        }
+        // high-level brake light on the headliner's edge
+        float bl = 0.06f;
+        quad(out, px(0.5f - bl), py(top(0.5f) - 0.022f), px(0.5f + bl), py(top(0.5f) - 0.022f), px(0.5f + bl), py(top(0.5f) - 0.004f),
+             px(0.5f - bl), py(top(0.5f) - 0.004f), rgb(70, 8, 8), rgb(40, 4, 4), f);
+        // parcel shelf, then the rear seat back below it
+        for (int i = 0; i < N; i++) {
+            float a = (float)i / N, b = (float)(i + 1) / N;
+            quad(out, px(a), py(bot(a)), px(b), py(bot(b)), px(b), py(0.80f), px(a), py(0.80f), grey(24), grey(14), 0);
+            quad(out, px(a), py(0.80f), px(b), py(0.80f), px(b), py(1.0f), px(a), py(1.0f), race ? grey(30) : grey(16),
+                 race ? grey(18) : grey(8), 0);
+        }
+        {
+            std::vector<float> e;
+            for (int i = 0; i <= N; i++) { float u = (float)i / N; e.push_back(px(u)); e.push_back(py(bot(u))); }
+            line(out, e, 0.003f * H, grey(34), f);
+        }
+        // C-pillars: from the edge of the picture in to their inner edge, roof to shelf
+        for (bool right : {false, true}) {
+            const int M = 24;
+            for (int i = 0; i < M; i++) {
+                float va = 0.0f + 0.9f * i / M, vb = 0.0f + 0.9f * (i + 1) / M;
+                float ea = right ? 1.0f : 0.0f;
+                float ia = pil(va, right), ib = pil(vb, right);
+                quad(out, px(ea), py(va), px(ia), py(va), px(ib), py(vb), px(ea), py(vb), grey(14 + i / 3), grey(14 + (i + 1) / 3), 0);
+            }
+            std::vector<float> e;
+            for (int i = 0; i <= 24; i++) { float v = 0.9f * i / 24; e.push_back(px(pil(v, right))); e.push_back(py(v)); }
+            line(out, e, 0.004f * H, grey(36), f);
+        }
+        // heater lines across the glass
+        for (int k = 1; k <= 7; k++) {
+            float v0 = top(0.5f) + 0.02f, v1 = bot(0.5f) - 0.03f, v = v0 + (v1 - v0) * k / 8.0f;
+            std::vector<float> e = {px(pil(v, false) + 0.02f), py(v), px(pil(v, true) - 0.02f), py(v)};
+            line(out, e, 0.0016f * H, rgb(120, 80, 60, 70), f);
+        }
+        if (!race) {
+            // two headrests standing up in front of the shelf
+            for (float cu : {0.31f, 0.69f}) {
+                float hw = 0.075f, v0 = 0.62f, v1 = 0.84f, r = 0.03f;
+                std::vector<float> o;
+                for (int i = 0; i <= 8; i++) {   // rounded top
+                    float a = 3.1416f + 1.5708f * i / 8;
+                    o.push_back(px(cu - hw + r + r * std::cos(a) * H / W)); o.push_back(py(v0 + r + r * std::sin(a)));
+                }
+                for (int i = 0; i <= 8; i++) {
+                    float a = -1.5708f + 1.5708f * i / 8;
+                    o.push_back(px(cu + hw - r + r * std::cos(a) * H / W)); o.push_back(py(v0 + r + r * std::sin(a)));
+                }
+                // fill as a fan of quads down to the bottom
+                for (size_t i = 0; i + 3 < o.size(); i += 2)
+                    quad(out, o[i], o[i + 1], o[i + 2], o[i + 3], o[i + 2], py(v1), o[i], py(v1), grey(30), grey(14), 0);
+                line(out, o, 0.003f * H, grey(40), f);
+                // the posts into the seat back
+                for (float s : {-0.03f, 0.03f})
+                    quad(out, px(cu + s - 0.004f), py(v1), px(cu + s + 0.004f), py(v1), px(cu + s + 0.004f), py(0.86f), px(cu + s - 0.004f),
+                         py(0.86f), grey(60), grey(40), 0);
+            }
+        } else {
+            // the roll cage: the main hoop just inside the pillars, its top bar under the roof, a diagonal
+            float tw = 0.018f * H;
+            std::vector<float> hoop = {px(0.17f), py(1.0f), px(0.19f), py(top(0.19f) + 0.03f), px(0.81f), py(top(0.81f) + 0.03f), px(0.83f), py(1.0f)};
+            line(out, hoop, tw, grey(52), f);
+            std::vector<float> diag = {px(0.19f), py(top(0.19f) + 0.04f), px(0.82f), py(0.92f)};
+            line(out, diag, tw * 0.85f, grey(46), f);
+            std::vector<float> hi = {px(0.19f) - tw * 0.2f, py(1.0f), px(0.205f) - tw * 0.2f, py(top(0.19f) + 0.05f)};
+            line(out, hi, tw * 0.25f, grey(110, 160), f);
+        }
+    }
+
     void build_cockpit(std::vector<UiItem>& out, float X, float Y, float W, float H, float steer, const CarTelemetry& tel) {
         auto px = [&](float u) { return X + u * W; };
         auto py = [&](float v) { return Y + v * H; };

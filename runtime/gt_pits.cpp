@@ -50,7 +50,9 @@ bool crosses(P p, P q, P a, P b) {
 
 // The pit path, line units (1/4096 m): line 3 from just before line 4
 // starts to its end, then line 4, every 2 m through the game's own line
-// interpolation (a chord between nodes would cut across corner walls).
+// interpolation (a chord between nodes would cut across corner walls; past
+// the lap's end, where a lane crosses the finish line, gt_line_point follows
+// the line's own nodes).
 std::vector<P> pit_path(CPU* c) {
     std::vector<P> path;
     uint32_t L = mem_r32(LINES);
@@ -139,17 +141,29 @@ void gt_pits_frame(CPU* c) {
             uint32_t a = ab & 0xFFFF, b = ab >> 16;
             if (a == b) continue;
             P pa = vtx(a), pb = vtx(b);
-            for (size_t j = 0; j + 1 < path.size(); j++) {
+            bool hit = false;
+            size_t leg = 0;
+            for (size_t j = 0; j + 1 < path.size() && !hit; j++) {
                 // samples are 2 m apart: a longer leg is a jump in the line (lap wrap), not road
-                if (std::hypot(path[j + 1].x - path[j].x, path[j + 1].z - path[j].z) > 6 * 4096.0) continue;
-                if (!crosses(path[j], path[j + 1], pa, pb)) continue;
+                double lx = path[j + 1].x - path[j].x, lz = path[j + 1].z - path[j].z, ll = std::hypot(lx, lz);
+                if (ll > 6 * 4096.0 || ll < 1) continue;
+                // the path itself, and a car's width either side of it (for walls that cut across the path)
+                double wx = pb.x - pa.x, wz = pb.z - pa.z, wl = std::hypot(wx, wz);
+                double across = wl > 0 ? std::fabs(lx * wz - lz * wx) / (ll * wl) : 0;   // sin of the angle between them
+                for (double off : {0.0, -1.1, 1.1}) {
+                    if (off != 0 && across < 0.55) continue;   // a wall along the lane stays
+                    double ox = -lz / ll * off * 4096.0, oz = lx / ll * off * 4096.0;
+                    if (crosses({path[j].x + ox, path[j].z + oz}, {path[j + 1].x + ox, path[j + 1].z + oz}, pa, pb)) { hit = true; leg = j; break; }
+                }
+            }
+            if (hit) {
+                size_t j = leg;
                 mem_w32(e, a | (a << 16));   // collapsed: no longer crossable
                 opened++;
                 flatten(sec, verts, a, b);
                 if (log)
                     rt_log(0, "pits: opened wall %d of section %d (%.0f,%.0f)-(%.0f,%.0f) on path leg %zu", k, i, pa.x, pa.z,
                            pb.x, pb.z, j);
-                break;
             }
         }
     }
@@ -169,8 +183,9 @@ void gt_pits_exec() { g_opened_for = 0; }
 // flag the player's car entering the pits ends the race into the GT mode pit
 // menu (0x800210A0). So the flag is set only around this call for an
 // opponent. An opponent is sent in when its tyres pass its own wear threshold
-// (0.45-0.65, by car), not on the last lap; its tyres are new once it stands
-// in the box. Deterministic: replays repeat the stops.
+// (0.40-0.60, by car) with two laps or more to go, or when its fuel will not
+// last to the finish; its tyres are new and its tank full once it stands in
+// the box. Deterministic: replays repeat the stops.
 
 extern "C" void gtmain_80054fac(CPU* c);
 void events_freeze(CPU* c);
@@ -179,6 +194,8 @@ bool custom_race_active();
 double custom_race_tyre_wear(int i);
 void custom_race_new_tyres(int i);
 int custom_race_laps();
+double custom_race_fuel(int i, double* per_lap);
+int custom_race_service_ticks(int i);
 
 namespace {
 constexpr uint32_t PIT_FLAG = 0x800B6340, PIT_WEAR = 0x80093E74, CAR_LIST = 0x800B6880, CAR_STRIDE = 3380;
@@ -223,13 +240,19 @@ extern "C" void hook_car_pit(CPU* c, RecompFunc orig) {
     double wear = custom_race_tyre_wear(i);
     if (state == 0) g_serviced[i] = false;
     if (state == 0 || state >= 3) g_requested[i] = state == 3 && g_requested[i];
-    if (state == 0 && wear >= 0) {
-        double limit = 0.45 + 0.05 * (double)((i * 7) % 5);
-        int laps_done = (int16_t)mem_r16(car + 56), laps = custom_race_laps();
-        if (wear > limit && laps_done < laps - 1) {
+    double per_lap = 0, fuel = custom_race_fuel(i, &per_lap);
+    if (state == 0 && (wear >= 0 || fuel >= 0)) {
+        // tyres: past the car's own limit (grip 60-40%), with two laps or more to go;
+        // fuel: not enough left to finish, and less than one and a half laps' worth
+        double limit = 0.40 + 0.05 * (double)((i * 7) % 5);
+        int laps_done = (int16_t)mem_r16(car + 56), laps = custom_race_laps(), to_go = laps - laps_done;
+        bool tyres = wear > limit && to_go >= 2;
+        bool dry = fuel >= 0 && per_lap > 0.001 && fuel < per_lap * (to_go - 0.2) && fuel < per_lap * 1.5;
+        if (tyres || dry) {
             request_pit(c, car);
             g_requested[i] = true;
-            if (log) rt_log(0, "pits: car %d in for tyres (wear %.2f, lap %d of %d)", i, wear, laps_done + 1, laps);
+            if (log) rt_log(0, "pits: car %d in for %s (wear %.2f, fuel %.2f / %.3f a lap, lap %d of %d)", i, tyres ? "tyres" : "fuel",
+                            wear, fuel, per_lap, laps_done + 1, laps);
         }
     }
     if (log && state == 1) {
@@ -255,9 +278,9 @@ extern "C" void hook_car_pit(CPU* c, RecompFunc orig) {
     state = mem_r8(car + 1696);
     if (state == 3 && !g_serviced[i]) {
         g_serviced[i] = true;
+        g_hold[i] = std::max(BOX_TICKS / 2, custom_race_service_ticks(i));   // as long as the player's crew takes
         custom_race_new_tyres(i);
         mem_w8(car + 1960, 0);   // served: the way out returns to racing (else it asks again)
-        g_hold[i] = BOX_TICKS;
         if (log) rt_log(0, "pits: car %d fitted new tyres", i);
     }
     if (log) {
@@ -306,7 +329,10 @@ void gt_pits_drive_after(uint32_t car) {
     }
     if (g_hold[i] <= 0) return;
     if (!custom_race_active() || mem_r32(0x80093DBC) == 0) { g_hold[i] = 0; return; }
-    g_hold[i]--;
+    // the crew's time runs once the car stands (the game calls it stopped from about 20 m out)
+    static int s_roll[MAX_PIT_CARS];
+    if (std::abs(r32(car + 1724)) < 4096 || ++s_roll[i] > 6 * 30) g_hold[i]--;
+    if (g_hold[i] <= 0) s_roll[i] = 0;
     mem_w16(car + 16, 0);
     mem_w16(car + 18, 0);
     mem_w16(car + 20, 4096);
