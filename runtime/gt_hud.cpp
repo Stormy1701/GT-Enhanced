@@ -36,6 +36,9 @@
 bool arcade_course_without_map();   // arcade_courses.cpp
 
 bool g_gt_hud_on = false;
+// Frame capture for the course previews (GT_CAPTURE, render_d3d11.cpp): races and
+// replays without any HUD (every element's packets are unlinked again).
+bool g_capture_clean = getenv("GT_CAPTURE") != nullptr;
 bool g_gt_hud_edges = false;
 
 namespace {
@@ -171,6 +174,13 @@ bool centred(Role r) { return r == R_TITLE || r == R_COUNT || r == R_LAPPOP || r
 void element(CPU* c, RecompFunc orig, Role r) {
     uint32_t pkt0 = mem_r32(PKT_PTR);
     bool popup = r == R_LAPPOP || r == R_SPLIT || r == R_REPLAY;
+    if (g_capture_clean) {
+        uint32_t ot = popup ? mem_r32(HUD_OT) : r == R_PAUSE ? mem_r32(MENU_OT) : c->r[4];
+        uint32_t head = ram_ptr(ot) ? mem_r32(ot) : 0;
+        orig(c);
+        if (ram_ptr(ot)) mem_w32(ot, head);
+        return;
+    }
     int shift = centred(r) ? 0 : edge_shift((int)c->r[5]);
     c->r[5] += (uint32_t)shift;
     // The position box is a fixed rectangle {x0, y0, x1, y1} (a3, drawn by
@@ -404,16 +414,27 @@ extern "C" void hook_hud_result_bars(CPU* c, RecompFunc orig) { element(c, orig,
 extern "C" void hook_hud_big_word(CPU* c, RecompFunc orig) { element(c, orig, R_BIG); }
 // 0x8002FA68 (ot, y, car): centred race message from car +2004 (WRONG WAY etc.), font 2, tinted
 // 0x80030470 () replay title: course name (font 3, white) and "Replay" into the HUD's entry
-extern "C" void hook_hud_replay_title(CPU* c, RecompFunc orig) { element(c, orig, R_REPLAY); }
+bool gt_photo_active();   // gt_photo.cpp: photo mode hides the HUD
+extern "C" void hook_hud_replay_title(CPU* c, RecompFunc orig) {
+    if (gt_photo_active()) return;
+    element(c, orig, R_REPLAY);
+}
 extern "C" void hook_hud_message(CPU* c, RecompFunc orig) { element(c, orig, R_MSG); }
 void pause_draw_names(bool on);   // gt_restart.cpp
 extern "C" void hook_pause_menu(CPU* c, RecompFunc orig) {
+    if (gt_photo_active()) return;
     pause_draw_names(true);
     element(c, orig, R_PAUSE);
     pause_draw_names(false);
 }
 
 extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
+    if (g_capture_clean && ram_ptr(c->r[4])) {
+        uint32_t head = mem_r32(c->r[4]);
+        orig(c);
+        mem_w32(c->r[4], head);
+        return;
+    }
     c->r[5] += (uint32_t)edge_shift((int)c->r[5]);
     uint32_t pkt0 = mem_r32(PKT_PTR), ot = c->r[4];
     float ox = (float)(int32_t)(c->r[5] - 16) + 48.0f, oy = (float)(int32_t)c->r[6] + 48.0f;

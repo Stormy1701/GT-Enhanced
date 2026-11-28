@@ -491,6 +491,20 @@ void polyline_word(uint32_t w) {
 
 }  // namespace
 
+// Debug: GT_PREVIEWDUMP=<file> appends each course-select preview video frame
+// (160x80 15-bit at VRAM 448,128) as {u32 vblank, u32 course cursor, pixels}
+// when its last slice lands (tools/course_preview.py reads it).
+void preview_dump(int x, int y, int w, int h) {
+    static FILE* f = [] { const char* e = getenv("GT_PREVIEWDUMP"); return e ? fopen(e, "wb") : nullptr; }();
+    if (!f || x + w != 608 || y + h != 208 || x < 448 || y < 128) return;
+    const uint16_t* v = g_renderer->vram();
+    if (!v) return;
+    uint32_t hdr[2] = {(uint32_t)(g_cpu.cycles / CYCLES_PER_FRAME), mem_r8(0x8004E2C5)};
+    fwrite(hdr, 4, 2, f);
+    for (int r = 0; r < 80; r++) fwrite(v + (128 + r) * 1024 + 448, 2, 160, f);
+    fflush(f);
+}
+
 void gpu_init() {
     if (const char* e = getenv("GT_PRIMLOG")) primlog_frame = strtoull(e, nullptr, 10);
     if (!g_renderer) g_renderer = make_soft_renderer();
@@ -505,6 +519,7 @@ void gpu_gp0(uint32_t w) {
             // split at VRAM wrap boundaries handled by renderer
             if (cur_frame >= primlog_frame && cur_frame <= primlog_frame + 3) fprintf(primlog_file(), "f=%llu WRITE %d,%d %dx%d sm=%d\n", (unsigned long long)cur_frame, xfer_x, xfer_y, xfer_w, xfer_h, (int)set_mask);
             g_renderer->vram_write(xfer_x, xfer_y, xfer_w, xfer_h, xfer.data(), set_mask, check_mask);
+            preview_dump(xfer_x, xfer_y, xfer_w, xfer_h);
             mode = CMD;
         }
         return;

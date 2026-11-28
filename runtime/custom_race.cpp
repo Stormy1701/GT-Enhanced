@@ -1451,7 +1451,7 @@ void diff_screen(FeCanvas& c) {
     static const struct { const char* name; uint32_t col; const char* desc; int dots; } kD[3] = {
         {"EASY", rgba(40, 110, 255), "Rivals a step slower than your car, by power to weight.", 1},
         {"MATCHED", rgba(255, 186, 0), "Rivals as quick as your car, by power to weight.", 2},
-        {"HARD", rgba(226, 28, 28), "Rivals a step quicker than your car. Race cars meet race cars.", 3},
+        {"HARD", rgba(226, 28, 28), "Rivals a step quicker. Race cars meet race cars.", 3},
     };
     float x0 = c.X0 + 96 * u, x1 = x0 + 760 * u, rh = 150 * u, gap = 24 * u, y = 300 * u;
     for (int i = 0; i < 3; i++) {
@@ -1460,7 +1460,11 @@ void diff_screen(FeCanvas& c) {
         c.card(x0 + shift, y, x1 + shift, y + rh, sel, false, kD[i].col);
         uint32_t tc = sel ? rgba(16, 18, 24) : WHITE, dc = sel ? rgba(60, 64, 76) : DIM;
         c.text(kD[i].name, x0 + shift + 64 * u, y + 52 * u, 44 * u, tc, tc, -1, 0);
-        c.text(kD[i].desc, x0 + shift + 66 * u, y + 108 * u, 21 * u, dc, dc, -1, 1);
+        {   // the line fits the card (its right edge leans in at the bottom)
+            float avail = x1 - x0 - 66 * u - 40 * u, cap = 21 * u, w = c.text_w(kD[i].desc, cap, 1);
+            if (w > avail) cap *= avail / w;
+            c.text(kD[i].desc, x0 + shift + 66 * u, y + 108 * u, cap, dc, dc, -1, 1);
+        }
         for (int k = 0; k < 3; k++) {
             float cx = x1 + shift - 70 * u - (2 - k) * 34 * u;
             uint32_t col = k < kD[i].dots ? (sel ? kD[i].col : rgba(255, 255, 255, 170)) : rgba(128, 128, 140, 90);
@@ -1572,19 +1576,24 @@ void course_screen(FeCanvas& c) {
     if (g_course_top > 0) c.text("...", x0 + 56 * u, 218 * u, 20 * u, DIM, DIM, -1, 1);
     if (g_course_top + shown < N_COURSES) c.text("...", x0 + 56 * u, y + 10 * u, 20 * u, DIM, DIM, -1, 1);
     // the race: course, laps (left / right), car and set-up
-    float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u, py = 256 * u;
-    c.slant(px0, py, px1, py + 420 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
+    float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u, py = 236 * u;
+    c.slant(px0, py, px1, py + 660 * u, 0, fe::PANEL, PANEL_D, 1.5f * u);
     c.rect(px0, py, px1, py + 6 * u, ACCENT, ACCENT_D);
-    c.text("COURSE", px0 + 40 * u, py + 46 * u, 18 * u, DIM, DIM, -1, 1);
-    c.text(kCourses[g_set.course].name, px0 + 40 * u, py + 92 * u, 32 * u, WHITE, SOFT, -1, 0);
-    c.text("LAPS", px0 + 40 * u, py + 160 * u, 18 * u, DIM, DIM, -1, 1);
-    float lx = px0 + 160 * u, ly = py + 214 * u;
+    c.text("COURSE", px0 + 40 * u, py + 44 * u, 18 * u, DIM, DIM, -1, 1);
+    c.text(kCourses[g_set.course].name, px0 + 40 * u, py + 86 * u, 32 * u, WHITE, SOFT, -1, 0);
+    {   // the course's map (the direction of the lap shows a reversed course)
+        float mx0 = px0 + 30 * u, mx1 = px1 - 30 * u, my0 = py + 116 * u, my1 = py + 396 * u;
+        c.rect(mx0, my0, mx1, my1, rgba(0, 0, 0, 90), rgba(0, 0, 0, 120));
+        fe_course_map(c, kCourses[g_set.course].file, mx0, my0, mx1, my1);
+    }
+    c.text("LAPS", px0 + 40 * u, py + 434 * u, 18 * u, DIM, DIM, -1, 1);
+    float lx = px0 + 160 * u, ly = py + 482 * u;
     c.text(laps_line(), lx, ly, 34 * u, WHITE, SOFT, 0, 0);
     c.arrows(lx, ly, 120 * u, 14 * u, true);
-    c.text("CAR", px0 + 40 * u, py + 282 * u, 18 * u, DIM, DIM, -1, 1);
-    c.text(car_line(g_set.car), px0 + 40 * u, py + 322 * u, 26 * u, WHITE, SOFT, -1, 0);
+    c.text("CAR", px0 + 40 * u, py + 540 * u, 18 * u, DIM, DIM, -1, 1);
+    c.text(car_line(g_set.car), px0 + 40 * u, py + 578 * u, 26 * u, WHITE, SOFT, -1, 0);
     std::string sum = std::string(kTrans[g_set.trans]) + "  /  tyre wear " + kWear[g_set.wear] + "  /  fuel " + kFuel[g_set.fuel];
-    c.text(sum, px0 + 40 * u, py + 372 * u, 20 * u, SOFT, SOFT, -1, 1);
+    c.text(sum, px0 + 40 * u, py + 622 * u, 20 * u, SOFT, SOFT, -1, 1);
     c.footer({{2, "Laps"}, {3, "Course"}, {0, "Race"}, {1, "Back"}});
 }
 

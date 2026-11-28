@@ -86,6 +86,16 @@ void headless_frame() {
         snprintf(name, sizeof name, "vram_%05llu.bmp", (unsigned long long)frame_no);
         soft_dump_bmp(name, true);
     }
+    // photo mode (gt_photo.cpp) without a window: the software picture, as a BMP
+    bool gt_photo_take(std::string& path);
+    void gt_photo_saved(const std::string& path, bool ok);
+    std::string photo;
+    if (g_cfg.headless && gt_photo_take(photo)) {
+        size_t dot = photo.rfind('.');
+        if (dot != std::string::npos) photo = photo.substr(0, dot) + ".bmp";
+        soft_dump_bmp(photo.c_str(), false);
+        gt_photo_saved(photo, true);
+    }
 }
 
 void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {

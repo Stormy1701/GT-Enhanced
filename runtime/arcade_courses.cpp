@@ -593,6 +593,25 @@ extern "C" void hook_course_preview(CPU* c, RecompFunc orig) {
     orig(c);
 }
 
+// COURSE.DAT name (without "arcade_") of the Arcade course menu entry `index`
+// (testline, mountain, ..., outbahn, mini, end), or "" (Hi-Fi menu / none).
+std::string arcade_course_file(int index) {
+    if (index < 0 || os_mode() == 6) return {};
+    if (index < BASE_COURSES) {
+        uint32_t s = mem_r32(OS_NAMES + 4 * (uint32_t)index);
+        std::string r;
+        if (s < 0x80010000u || s >= 0x80200000u) return r;
+        for (uint32_t k = 0; k < 24; k++) {
+            char ch = (char)mem_r8(s + k);
+            if (!ch) break;
+            r += ch;
+        }
+        return r;
+    }
+    const Extra* e = os_extra((uint32_t)index);
+    return e ? e->file : "";
+}
+
 // 0x8001E500 (sprite, ot, x, y): draw a 16-byte sprite; course maps are 0x80078800 + 16 * course.
 extern "C" void hook_menu_sprite(CPU* c, RecompFunc orig) {
     uint32_t s = c->r[4];

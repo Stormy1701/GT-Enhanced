@@ -10,6 +10,8 @@ from scratch and written to the HD asset folder as ui_fe_<name>.png (16:9):
              trails down the track, bokeh lamps along the horizon
   fe_course  course select: a slate "map table" with terrain contours, a
              grid and a faint circuit trace
+  gt_town    GT mode's town map at night (4:3, under the redrawn icons):
+             blocks, parks, a bay and avenues joining its sixteen places
 
     py -3.12 tools/hd_fe.py build/bin/hd [--only fe_garage,fe_course] [--size 2560x1440]
 
@@ -209,6 +211,130 @@ def course_table(W, H):
     return np.clip(img, 0, 1) ** (1 / 1.0)
 
 
+# ------------------------------------------------------------------ GT mode town
+
+
+# GT mode's sixteen places, centres in the game's 640x480 map space (GTMENU
+# location table *(0x800A7600)): home, exit, go race, car wash, Toyota,
+# Nissan, Honda, Mazda, Subaru, Aston Martin, Dodge, TVR, Mitsubishi,
+# Chevrolet, machine test, licence. front_end.cpp puts the icons on them.
+TOWN = [(298, 211), (579, 429), (330, 332), (91, 311), (391, 126), (198, 259), (477, 248), (169, 154), (202, 377),
+        (119, 66), (302, 49), (488, 60), (519, 160), (419, 404), (84, 198), (445, 322)]
+AVENUES = [(9, 10), (10, 11), (11, 12), (12, 6), (6, 15), (15, 13), (13, 1), (13, 2), (2, 8), (8, 3), (3, 14),
+           (14, 9), (14, 7), (7, 0), (0, 4), (4, 10), (4, 12), (0, 5), (5, 2), (2, 15), (0, 6), (7, 9), (5, 3), (5, 8)]
+
+
+def town(W, H):
+    """GT mode's town at night seen from above (4:3, the game's map space):
+    a bay and a river on the east side, blocks between a skewed street grid,
+    parks, lit windows, and avenues joining the sixteen places."""
+    from PIL import ImageDraw
+    S = 2                                   # masks drawn at twice the size, then box-filtered
+    k = W * S / 640.0                       # mask px per map unit
+
+    def P(x, y):
+        return (x * k, y * k)
+
+    def mask(draw):
+        m = Image.new('L', (W * S, H * S), 0)
+        draw(ImageDraw.Draw(m))
+        return np.asarray(m.resize((W, H), Image.BOX), F32) / 255.0
+
+    def bez(a, b, bend):
+        (x0, y0), (x1, y1) = a, b
+        mx, my = (x0 + x1) / 2 - (y1 - y0) * bend, (y0 + y1) / 2 + (x1 - x0) * bend
+        return [((1 - t) ** 2 * x0 + 2 * (1 - t) * t * mx + t * t * x1, (1 - t) ** 2 * y0 + 2 * (1 - t) * t * my + t * t * y1)
+                for t in np.linspace(0, 1, 40)]
+
+    def water_draw(d):
+        coast = [P(600 + 22 * math.sin(y / 55.0) - 50 * math.exp(-((y - 250) / 70.0) ** 2), y) for y in range(-8, 497, 6)]
+        d.polygon(coast + [P(700, 500), P(700, -10)], fill=255)
+        river = bez((540, -12), (650, 170), 0.16)
+        d.line([P(*p) for p in river], fill=255, width=int(26 * k), joint='curve')
+        canal = bez((-10, 432), (250, 500), -0.10)   # a canal along the south edge
+        d.line([P(*p) for p in canal], fill=255, width=int(16 * k), joint='curve')
+    water = mask(water_draw)
+    land = 1.0 - water
+
+    ang = math.radians(14)
+    ca, sa = math.cos(ang), math.sin(ang)
+    ys, xs = np.mgrid[0:H, 0:W].astype(F32)
+    X, Y = xs * 640.0 / W, ys * 640.0 / W   # map units
+    gu = X * ca + Y * sa
+    gv = -X * sa + Y * ca
+    cell = 24.0
+    su = np.abs(np.mod(gu, cell) - cell / 2)
+    sv = np.abs(np.mod(gv, cell * 1.3) - cell * 0.65)
+    px = 640.0 / W                          # one output px in map units
+    street = np.maximum(smooth((su - (cell / 2 - 1.6)) / px), smooth((sv - (cell * 0.65 - 1.6)) / px))
+    blocks = land * (1 - street)
+    # every block its own shade; some are open squares
+    iu = np.floor(gu / cell).astype(np.int64)
+    iv = np.floor(gv / (cell * 1.3)).astype(np.int64)
+    hb = ((iu * 73856093) ^ (iv * 19349663)) & 0xFFFF
+    shade = 0.82 + 0.40 * (hb % 97) / 96.0
+    plaza = (hb % 13 == 0).astype(F32)
+    lit_block = (hb % 5 < 2).astype(F32)
+
+    n1 = hs.fbm(X * 3, Y * 3, 220.0, 41)
+    park = smooth((hs.fbm(X * 3, Y * 3, 420.0, 42) - 0.55) / 0.10) * land
+
+    def avenue_draw(width):
+        def f(d):
+            for i, (a, b) in enumerate(AVENUES):
+                bend = 0.10 * (1 if (a * 7 + b * 3) % 2 else -1)
+                pts = [P(*p) for p in bez(TOWN[a], TOWN[b], bend)]
+                d.line(pts, fill=255, width=int(width * k), joint='curve')
+                for p in (pts[0], pts[-1]):
+                    r = width * k / 2
+                    d.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=255)
+        return f
+    def expressway(d):   # along the waterfront, warm lit
+        pts = [P(*p) for p in bez((520, -12), (560, 470), -0.06)]
+        d.line(pts, fill=255, width=int(7 * k), joint='curve')
+        pts = [P(*p) for p in bez((-12, 236), (300, 270), 0.05)] + [P(*p) for p in bez((300, 270), (556, 300), -0.05)]
+        d.line(pts, fill=255, width=int(7 * k), joint='curve')
+    xway = mask(expressway)
+    casing = mask(avenue_draw(9.0))
+    road = mask(avenue_draw(5.6))
+    centre = mask(avenue_draw(0.7))
+
+    img = np.zeros((H, W, 3), F32)
+    ground = np.array([0.050, 0.060, 0.078], F32)
+    blockc = np.array([0.094, 0.110, 0.140], F32) * ((1 + 0.10 * n1) * shade * (1 - 0.35 * plaza))[..., None]
+    img[:] = ground
+    img = img * (1 - blocks[..., None]) + blockc * blocks[..., None]
+    img = img * (1 - park[..., None] * 0.85) + np.array([0.070, 0.165, 0.150], F32) * park[..., None] * 0.85
+    # lit windows: sparse warm dots on the blocks
+    rng = np.random.default_rng(7)
+    lights = (rng.random((H, W)) > 0.9975).astype(F32) * blocks * (1 - park) * lit_block * (1 - plaza)
+    lights = hs.blur(lights[..., None], 1)[..., 0] * 9.0
+    img += lights[..., None] * np.array([1.0, 0.72, 0.38], F32) * 0.35
+    # water: deep, with a lit shoreline
+    wcol = np.array([0.018, 0.034, 0.060], F32) * (1 + 0.25 * hs.fbm(X * 3, Y * 3, 90.0, 43))[..., None]
+    img = img * (1 - water[..., None]) + wcol * water[..., None]
+    shore = hs.blur(land[..., None], max(2, W // 400))[..., 0]
+    edge = np.clip(shore * water * 2.2, 0, 1)
+    img += edge[..., None] * np.array([0.25, 0.55, 0.75], F32) * 0.22
+    # avenues: dark casing, a grey surface with a faint glow, a centre line
+    glow = hs.blur(road[..., None], max(2, W // 160))[..., 0]
+    img += glow[..., None] * np.array([1.0, 0.55, 0.22], F32) * 0.10
+    xglow = hs.blur(xway[..., None], max(2, W // 120))[..., 0]
+    img += xglow[..., None] * np.array([1.0, 0.50, 0.15], F32) * 0.16
+    img = img * (1 - xway[..., None]) + np.array([0.20, 0.13, 0.08], F32) * xway[..., None]
+    img = img * (1 - casing[..., None]) + np.array([0.030, 0.034, 0.044], F32) * casing[..., None]
+    img = img * (1 - road[..., None]) + np.array([0.250, 0.272, 0.315], F32) * road[..., None]
+    img += centre[..., None] * np.array([0.10, 0.10, 0.11], F32)
+    # a faint survey grid and a vignette
+    g = (np.abs(np.mod(X, 40) - 20) > 19.6) | (np.abs(np.mod(Y, 40) - 20) > 19.6)
+    img += (g * 0.018)[..., None] * np.array([0.7, 0.85, 1.0], F32)
+    vx, vy = xs / W, ys / H
+    rr = np.hypot((vx - 0.5) * 1.4, (vy - 0.5) * 1.4)
+    img *= (1 - 0.40 * smooth((rr - 0.45) / 0.55))[..., None]
+    img += rng.standard_normal((H, W, 1)).astype(F32) * 0.005
+    return np.clip(img, 0, 1)
+
+
 # ------------------------------------------------------------------ loading
 
 
@@ -306,7 +432,7 @@ def main():
     a = ap.parse_args()
     W, H = map(int, a.size.split('x'))
     os.makedirs(a.out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['fe_garage', 'fe_course', 'fe_menu', 'fe_loading']
+    names = a.only.split(',') if a.only else ['fe_garage', 'fe_course', 'fe_menu', 'fe_loading', 'gt_town']
     for n in names:
         t0 = time.time()
         if n == 'fe_garage':
@@ -317,6 +443,8 @@ def main():
             img = light_trails(W, H)
         elif n == 'fe_menu':
             img = hs.render('arcade', W, H, 1.25)
+        elif n == 'gt_town':
+            img = town(H * 4 // 3, H)   # 4:3, the game's map space
         else:
             print('unknown', n)
             continue

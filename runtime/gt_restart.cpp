@@ -26,6 +26,7 @@
 // after the table belongs to other data).
 #include "rt.h"
 #include "trophies.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -35,7 +36,8 @@ constexpr uint32_t MENU_CURSOR = 0x8008FC35u;
 constexpr uint32_t EXIT_CODE = 0x800B63F0u;
 constexpr uint32_t EXT_PAUSE = 0x809F8000u;            // list copy (16 bytes) + name
 constexpr uint32_t EXT_PAUSE_NAME = EXT_PAUSE + 0x20;
-constexpr uint8_t ID_PIT = 2, ID_EXIT = 3, ID_RESTART = 8;
+constexpr uint32_t EXT_PHOTO_NAME = EXT_PAUSE + 0x30;  // "Photo mode" (replays, gt_photo.cpp)
+constexpr uint8_t ID_CONTINUE = 1, ID_PIT = 2, ID_EXIT = 3, ID_RESTART = 8, ID_PHOTO = 9;
 bool restart_pending;
 int restart_full = -1;   // saved mode byte while the pit path is steered to the full set-up
 constexpr uint32_t RACE_MODE = 0x800CB825u;
@@ -45,13 +47,22 @@ bool g_pause_restart = true;   // option (input.cpp: game.restart_option)
 namespace {
 
 struct NamePatch {
-    uint32_t saved;
+    uint32_t saved, saved_photo;
     NamePatch() {
         saved = mem_r32(MENU_NAMES + 4 * ID_RESTART);
+        saved_photo = mem_r32(MENU_NAMES + 4 * ID_PHOTO);
         mem_w32(MENU_NAMES + 4 * ID_RESTART, EXT_PAUSE_NAME);
+        mem_w32(MENU_NAMES + 4 * ID_PHOTO, EXT_PHOTO_NAME);
     }
-    ~NamePatch() { mem_w32(MENU_NAMES + 4 * ID_RESTART, saved); }
+    ~NamePatch() {
+        mem_w32(MENU_NAMES + 4 * ID_PHOTO, saved_photo);
+        mem_w32(MENU_NAMES + 4 * ID_RESTART, saved);
+    }
 };
+
+void put_name(uint32_t at, const char* name) {
+    for (size_t i = 0; i <= strlen(name); i++) mem_w8(at + (uint32_t)i, (uint8_t)name[i]);
+}
 
 bool list_has(uint32_t list, uint8_t id) {
     for (int i = 0; i < 16; i++) {
@@ -64,19 +75,36 @@ bool list_has(uint32_t list, uint8_t id) {
 }  // namespace
 
 
-// Insert Restart before Exit in the current item list (a copy in extension RAM).
+bool gt_photo_replay();   // gt_photo.cpp: replay playback
+
+// Insert Restart before Exit in the current item list (a copy in extension
+// RAM). A replay gets Continue / Photo mode / Exit instead (gt_photo.cpp).
 void add_restart() {
-    if (!g_pause_restart) return;
     uint32_t list = mem_r32(MENU_LIST_PTR);
-    if (list < 0x80010000u || list >= 0x80200000u || !list_has(list, ID_EXIT) || list_has(list, ID_RESTART)) return;
-    const char* name = "Restart";
-    for (size_t i = 0; i <= strlen(name); i++) mem_w8(EXT_PAUSE_NAME + (uint32_t)i, (uint8_t)name[i]);
-    int n = 0;
+    if ((list < 0x80010000u || list >= 0x80200000u) && list != EXT_PAUSE) return;
+    put_name(EXT_PAUSE_NAME, "Restart");
+    put_name(EXT_PHOTO_NAME, "Photo mode");
+    if (gt_photo_replay()) {
+        if (list == EXT_PAUSE && mem_r8(list) == ID_CONTINUE && mem_r8(list + 1) == ID_PHOTO) return;
+        const uint8_t items[] = {ID_CONTINUE, ID_PHOTO, ID_EXIT, 0};
+        for (int i = 0; i < 4; i++) mem_w8(EXT_PAUSE + i, items[i]);
+        mem_w32(MENU_LIST_PTR, EXT_PAUSE);
+        return;
+    }
+    // the race's own items (the copy may still hold the last replay's or race's extras)
+    uint8_t ids[16];
+    int k = 0;
     for (int i = 0; i < 15; i++) {
         uint8_t v = (uint8_t)mem_r8(list + i);
         if (!v) break;
-        if (v == ID_EXIT) mem_w8(EXT_PAUSE + n++, ID_RESTART);
-        mem_w8(EXT_PAUSE + n++, v);
+        if (v != ID_RESTART && v != ID_PHOTO) ids[k++] = v;
+    }
+    bool want = g_pause_restart && std::find(ids, ids + k, ID_EXIT) != ids + k;
+    if (list != EXT_PAUSE && (!want || list_has(list, ID_RESTART))) return;
+    int n = 0;
+    for (int i = 0; i < k; i++) {
+        if (want && ids[i] == ID_EXIT) mem_w8(EXT_PAUSE + n++, ID_RESTART);
+        mem_w8(EXT_PAUSE + n++, ids[i]);
     }
     mem_w8(EXT_PAUSE + n, 0);
     mem_w32(MENU_LIST_PTR, EXT_PAUSE);
@@ -97,16 +125,41 @@ extern "C" void hook_pause_layout(CPU* c, RecompFunc orig) {
     orig(c);
 }
 
+// Lay the box out again for the current items (the replay's menu opening).
+extern "C" void gtmain_8002ce30(CPU* c);
+void events_freeze(CPU* c);
+void events_thaw(CPU* c);
+void gt_pause_relayout(CPU* c) {
+    uint32_t r[32];
+    std::copy(c->r, c->r + 32, r);
+    uint32_t hi = c->hi, lo = c->lo;
+    uint64_t cyc = c->cycles;
+    events_freeze(c);
+    uint8_t open = (uint8_t)mem_r8(0x800B6408u), cur = (uint8_t)mem_r8(MENU_CURSOR);
+    gtmain_8002ce30(c);   // through hook_pause_layout (it also closes the menu: put back)
+    mem_w8(0x800B6408u, open);
+    mem_w8(MENU_CURSOR, cur);
+    std::copy(r, r + 32, c->r);
+    c->hi = hi, c->lo = lo;
+    c->cycles = cyc;
+    events_thaw(c);
+}
+
 // For 0x8002D198 (the menu drawer, gt_hud.cpp's hook): names in place while it prints.
 void pause_draw_names(bool on) {
-    static uint32_t saved;
+    static uint32_t saved, saved_photo;
     if (on) {
         saved = mem_r32(MENU_NAMES + 4 * ID_RESTART);
+        saved_photo = mem_r32(MENU_NAMES + 4 * ID_PHOTO);
         mem_w32(MENU_NAMES + 4 * ID_RESTART, EXT_PAUSE_NAME);
+        mem_w32(MENU_NAMES + 4 * ID_PHOTO, EXT_PHOTO_NAME);
     } else {
+        mem_w32(MENU_NAMES + 4 * ID_PHOTO, saved_photo);
         mem_w32(MENU_NAMES + 4 * ID_RESTART, saved);
     }
 }
+
+bool gt_photo_pause_input(CPU* c, RecompFunc orig);   // gt_photo.cpp: replay pause + photo mode
 
 // 0x8002CF4C () pause / menu input, once per frame of the race.
 extern "C" void hook_pause_input(CPU* c, RecompFunc orig) {
@@ -121,6 +174,7 @@ extern "C" void hook_pause_input(CPU* c, RecompFunc orig) {
                    mem_r8(list + 2), mem_r8(list + 3), mem_r8(list + 4));
         last = open * 100 + cur;
     }
+    if (gt_photo_pause_input(c, orig)) return;
     bool on_restart = list == EXT_PAUSE && cur >= 0 && cur < 16 && mem_r8(list + cur) == ID_RESTART;
     if (!on_restart) { orig(c); return; }
     uint8_t code0 = (uint8_t)mem_r8(EXIT_CODE);

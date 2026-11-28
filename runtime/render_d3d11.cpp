@@ -12,6 +12,11 @@
 #include <functional>
 #include <vector>
 #include "gameplay.h"
+bool hd_write_png(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h);
+bool gt_photo_take(std::string& path);                        // gt_photo.cpp: a photo-mode picture is due
+void gt_photo_saved(const std::string& path, bool ok);
+bool write_jpeg_scaled(const std::string& path, const uint8_t* bgra, int w, int h, int pitch, int ow, int oh, float quality);
+#include "preview_video.h"
 #include "hd_assets.h"
 #include "hud_hd.h"
 #include "gt_sky.h"
@@ -335,6 +340,7 @@ public:
     HudOverlay race_font;        // upright face for the race HUD (gt_hud.cpp)
     bool race_font_ok = false;
     HdAssets hd;                 // HD menu / loading screen artwork
+    PreviewVideo previews;       // remade course preview videos (course screen)
     RECT hd_area{-1, -1, -1, -1};   // last drawing area checked against HD regions
     ID3D11ShaderResourceView* font_srv = nullptr;
     uint32_t last_glyph_pkt = 0, last_glyph_list = 0;
@@ -402,6 +408,7 @@ public:
             hd_dir = hd_dir.substr(0, hd_dir.find_last_of("\\/") + 1) + "hd";
         }
         if (ok && config_int("video.menu_art", 1)) hd.init(dev, ctx, hd_dir);
+        if (ok) previews.init(dev, ctx, hd_dir);
         if (ok) {   // 1x1 white: flat bars continued into the widescreen sides
             D3D11_TEXTURE2D_DESC td{};
             td.Width = td.Height = 1;
@@ -1586,6 +1593,11 @@ public:
                 if (srv) fe_quad(srv, op.d[0], op.d[1], op.d[2], op.d[3], op.s[0], op.s[1], op.s[2], op.s[3], op.tint);
                 break;
             }
+            case FeOp::VIDEO: {
+                if (ID3D11ShaderResourceView* srv = previews.frame(op.image))
+                    fe_quad(srv, op.d[0], op.d[1], op.d[2], op.d[3], 0, 0, 1, 1, 0xFFFFFFFF);
+                break;
+            }
             case FeOp::GAME: {
                 struct { float src[4]; int disp[4]; float scale[4]; } c;
                 float W = 1024.0f * sx, H = 512.0f * sy;
@@ -1909,6 +1921,7 @@ public:
         // the side strips that belong to that image.
         note_display(d);
         bool is3d = gte_prims > 30;
+        cap_new = all_prims > 0 && is3d;
         if (all_prims > 0) {
             if (is3d) { frame3d = true; flat_frames = 0; wiped = false; img_ws = (float)pgxp_ws_scale(); }
             else if (wiped && (picture_now || ++flat_frames > 20)) frame3d = false;
@@ -1927,6 +1940,8 @@ public:
         last_d = d;
         have_last = true;
         compose(d);
+        std::string photo;
+        if (gt_photo_take(photo)) photo_shot(d, photo);
     }
 
     // Present the last frame again (paused in-game menu): no emulation ran.
@@ -2002,6 +2017,7 @@ public:
             ctx->PSSetShaderResources(0, 2, none);
             if (!d.depth24) draw_sides(vp, wide ? img_ws : 1.0f, d);
             else draw_hd24(vp, d);
+            if (!again && cap_new && !d.depth24 && frame3d) capture_frame(vp);
             if (!d.depth24 && !frame3d) draw_menu_glyphs(vp, d);
             // Interior view (gt_controls.cpp): the car's interior around the
             // picture, under the HUD.
@@ -2032,14 +2048,14 @@ public:
             ctx->RSSetScissorRects(1, &full);
             overlay.draw_ui(ctx, g_ui, out_w, out_h);
         }
-        if (g_capture_next) {
+        if (g_capture_next && !photo_pass) {
             capture(g_capture_path);
             g_capture_next = false;
             if (g_capture_path.rfind("shot_", 0) == 0) {   // --shots: native-resolution reference too
                 soft_dump_bmp(("native_" + g_capture_path.substr(5)).c_str(), false);
             }
         }
-        swap->Present(0, 0);
+        if (!photo_pass) swap->Present(0, 0);
     }
 
     // ---- cockpit for the interior view -------------------------------------
@@ -2561,6 +2577,118 @@ public:
             }
             line(out, m, rim * 0.55f, grey(78, 200), f * 1.2f);
         }
+    }
+
+    // Debug / tools: GT_CAPTURE=<dir>,<from>,<to>[,<w>,<h>] writes every new 3D
+    // frame between those vblanks, the game's picture only (before the HUD,
+    // cockpit and overlays), scaled to w x h (default 1280 x 960), as
+    // <dir>/<vblank>.jpg (tools/course_preview.py).
+    bool cap_new = false;
+    void capture_frame(const D3D11_VIEWPORT& vp) {
+        struct Cfg { std::string dir; uint64_t from = 0, to = 0; int w = 1280, h = 960; bool on = false; };
+        static Cfg cfg = [] {
+            Cfg c;
+            const char* e = getenv("GT_CAPTURE");
+            if (!e) return c;
+            std::string s = e;
+            std::vector<std::string> f;
+            for (size_t p = 0; p <= s.size();) {
+                size_t q = s.find(',', p);
+                if (q == std::string::npos) q = s.size();
+                f.push_back(s.substr(p, q - p));
+                p = q + 1;
+            }
+            if (f.size() < 3) return c;
+            c.dir = f[0];
+            c.from = strtoull(f[1].c_str(), nullptr, 10);
+            c.to = strtoull(f[2].c_str(), nullptr, 10);
+            if (f.size() >= 5) { c.w = atoi(f[3].c_str()); c.h = atoi(f[4].c_str()); }
+            CreateDirectoryA(c.dir.c_str(), nullptr);
+            c.on = c.w > 0 && c.h > 0;
+            return c;
+        }();
+        if (!cfg.on) return;
+        uint64_t vb = g_cpu.cycles / CYCLES_PER_FRAME;
+        if (vb < cfg.from || vb > cfg.to) return;
+        int x0 = std::max(0, (int)std::lround(vp.TopLeftX)), y0 = std::max(0, (int)std::lround(vp.TopLeftY));
+        int w = std::min(out_w - x0, (int)std::lround(vp.Width)), h = std::min(out_h - y0, (int)std::lround(vp.Height));
+        if (w <= 0 || h <= 0) return;
+        ID3D11Texture2D* bb = nullptr;
+        swap->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb);
+        if (!bb) return;
+        D3D11_TEXTURE2D_DESC td;
+        bb->GetDesc(&td);
+        td.Width = (UINT)w; td.Height = (UINT)h;
+        td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
+        ID3D11Texture2D* st = nullptr;
+        if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &st))) {
+            D3D11_BOX box{(UINT)x0, (UINT)y0, 0, (UINT)(x0 + w), (UINT)(y0 + h), 1};
+            ctx->CopySubresourceRegion(st, 0, 0, 0, 0, bb, 0, &box);
+            D3D11_MAPPED_SUBRESOURCE m;
+            if (SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+                char name[64];
+                snprintf(name, sizeof name, "/%06llu.jpg", (unsigned long long)vb);
+                std::vector<uint8_t> px((size_t)w * h * 4);   // RGBA back buffer -> BGRA
+                for (int y = 0; y < h; y++) {
+                    const uint8_t* s = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
+                    uint8_t* o = px.data() + (size_t)y * w * 4;
+                    for (int x = 0; x < w; x++) { o[4 * x] = s[4 * x + 2]; o[4 * x + 1] = s[4 * x + 1]; o[4 * x + 2] = s[4 * x]; o[4 * x + 3] = 255; }
+                }
+                write_jpeg_scaled(cfg.dir + name, px.data(), w, h, w * 4, cfg.w, cfg.h, 0.93f);
+                ctx->Unmap(st, 0);
+            }
+            st->Release();
+        }
+        bb->Release();
+    }
+
+    // Photo mode (gt_photo.cpp): the frame composed again into a picture of
+    // the internal render size (render_width x render_height), without the
+    // runtime's own overlays (toasts, menus), saved as a PNG.
+    bool photo_pass = false;
+    void photo_shot(const DisplayInfo& d, const std::string& path) {
+        int w = std::clamp(g_cfg.render_width, 320, 16384), h = std::clamp(g_cfg.render_height, 240, 16384);
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ID3D11Texture2D* tex = nullptr;
+        ID3D11RenderTargetView* rtv = nullptr;
+        bool saved = false;
+        if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex)) && SUCCEEDED(dev->CreateRenderTargetView(tex, nullptr, &rtv))) {
+            std::swap(bb_rtv, rtv);
+            int ow = out_w, oh = out_h;
+            out_w = w, out_h = h;
+            std::vector<UiItem> ui;
+            ui.swap(g_ui);
+            photo_pass = true;
+            compose(d, true);
+            photo_pass = false;
+            ui.swap(g_ui);
+            out_w = ow, out_h = oh;
+            std::swap(bb_rtv, rtv);
+            td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            ID3D11Texture2D* st = nullptr;
+            if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &st))) {
+                ctx->CopyResource(st, tex);
+                D3D11_MAPPED_SUBRESOURCE m;
+                if (SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+                    std::vector<uint8_t> px((size_t)w * h * 4);
+                    for (int y = 0; y < h; y++) {
+                        const uint8_t* s = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
+                        uint8_t* o = px.data() + (size_t)y * w * 4;
+                        memcpy(o, s, (size_t)w * 4);
+                        for (int x = 0; x < w; x++) o[4 * x + 3] = 255;
+                    }
+                    ctx->Unmap(st, 0);
+                    saved = hd_write_png(path, px, w, h);
+                }
+                st->Release();
+            }
+        }
+        if (rtv) rtv->Release();
+        if (tex) tex->Release();
+        gt_photo_saved(path, saved);
     }
 
     void capture(const std::string& path) {

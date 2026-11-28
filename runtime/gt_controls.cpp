@@ -226,6 +226,10 @@ extern "C" void hook_race_camera(CPU* c, RecompFunc orig) {
     // debug: GT_LOOKBACK=F looks back from vblank F on
     static const long long lb = [] { const char* e = getenv("GT_LOOKBACK"); return e ? atoll(e) : -1LL; }();
     if (lb >= 0 && (long long)(c->cycles / CYCLES_PER_FRAME) >= lb && mem_r32(view + 180) == PLAYER_CAR) mem_w8(view + 255, 1);
+    // frame capture for the course previews (GT_CAPTURE, gt_hud.cpp): no rear-view mirror
+    // (option byte 0x800B63F8, read only by the mirror test 0x8002B9E4), the game's own in-car camera
+    extern bool g_capture_clean;
+    if (g_capture_clean) { mem_w8(0x800B63F8u, 0); orig(c); return; }
     bool inside = g_cfg.interior_view && (int16_t)mem_r16(view + 260) == 0 && (int16_t)mem_r16(view + 258) == 0 &&
                   mem_r32(view + 180) == PLAYER_CAR;
     if (!inside) { orig(c); return; }
@@ -242,7 +246,9 @@ extern "C" void hook_race_camera(CPU* c, RecompFunc orig) {
 }
 
 // The interior camera is on screen (the player driving, mode 0 settled).
+bool gt_photo_active();   // gt_photo.cpp: a free camera, no cockpit
 bool gt_interior_active(float* steer) {
+    if (gt_photo_active()) return false;
     uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
     if (interior_vblank == ~0ull || now - interior_vblank > 8) return false;
     CarTelemetry t = gt_car_telemetry();

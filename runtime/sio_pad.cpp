@@ -13,7 +13,8 @@
 #include <algorithm>
 
 void input_pad_motors(uint8_t small, uint8_t large);
-bool custom_race_pad(uint16_t& pressed);              // custom_race.cpp   // host rumble (input.cpp / host_headless.cpp)
+bool custom_race_pad(uint16_t& pressed);              // custom_race.cpp
+bool fe_circle_is_back();                             // front_end.cpp   // host rumble (input.cpp / host_headless.cpp)
 
 namespace {
 
@@ -57,6 +58,8 @@ void pad_begin_command() {
         lo = (uint8_t)~pr;
         hi = (uint8_t)(~pr >> 8);
         n = 4;
+    } else if (n >= 4 && !(hi & 0x20) && fe_circle_is_back()) {
+        hi = (uint8_t)((hi | 0x20) & ~0x10);   // Circle -> Triangle (Back) on the redrawn menus
     }
     // sticks: host reports 0x73 + rx, ry, lx, ly when it has them
     uint8_t rx = 0x80, ry = 0x80, lx = 0x80, ly = 0x80;

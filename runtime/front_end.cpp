@@ -4,7 +4,7 @@
 // 4 * depth the descriptor on top ({0x200, ?, update, draw, init, exit, ?},
 // pushed by 0x80013C00, popped by 0x80013C50):
 //   0x8004E3F4 Arcade menu     menu 0x8004E1A4 {count, cursor, .., +4 items: 8 bytes {flags, label}}
-//   0x8004E410 difficulty      menu 0x8004E224 {count 3, cursor}
+//   0x8004E410 difficulty      menu 0x8004E22C {count 3, cursor}
 //   0x8004E42C manufacturer    menu 0x8004E204 {count, cursor}; its cursor is the maker (0x80078883)
 //   0x8004E448 car             menu 0x8004E4CC {count, cursor = car}; step 0x80079360: 1 car,
 //                              2 driving style (0x8004E51C +12 choice), 24 transmission (0x8004E52C +12);
@@ -31,6 +31,7 @@ bool custom_race_active();
 const char* custom_race_title();
 std::string custom_race_subtitle();
 uint64_t gt_track_last_vblank();
+std::string arcade_course_file(int index);   // arcade_courses.cpp
 
 // The renderer saw one of the title screen's item uploads (336 x 40).
 uint64_t g_title_items_vblank = ~0ull;
@@ -43,10 +44,20 @@ namespace {
 constexpr uint32_t OS_CTX_PTR = 0x80078638;
 constexpr uint32_t SCR_ARCADE = 0x8004E3F4, SCR_DIFF = 0x8004E410, SCR_MAKER = 0x8004E42C, SCR_CAR = 0x8004E448,
                    SCR_COURSE = 0x8004E464;
-constexpr uint32_t MENU_ARCADE = 0x8004E1A4, MENU_DIFF = 0x8004E224, MENU_MAKER = 0x8004E204, MENU_CAR = 0x8004E4CC,
+constexpr uint32_t MENU_ARCADE = 0x8004E1A4, MENU_DIFF = 0x8004E22C, MENU_MAKER = 0x8004E204, MENU_CAR = 0x8004E4CC,
                    MENU_COURSE = 0x8004E2C4, MENU_STYLE = 0x8004E51C, MENU_TRANS = 0x8004E52C;
 constexpr uint32_t ARC_MODE = 0x80078881, ARC_DIFF = 0x80078882, ARC_MAKER = 0x80078883, ARC_CAR = 0x80078885;
 constexpr uint32_t CAR_STEP = 0x80079360, CAR_COLOUR = 0x80079320, CAR_COLOURS = 0x80079328, CAR_TABLE = 0x8004DFE4;
+
+// GT mode (GTMENU) town map: location table *(0x800A7600) of {x, y, w, h}
+// (u16, 640 x 480 map space), count 0x800A75F4 (16), cursor (the location)
+// 0x800A75FC, the arrow gliding to it 0x800A75F0 / 0x800A75F8; credits
+// 0x8009B8F4, day 0x8009B8F8. 0x80028B18 (hooked) is the map's input, run every frame the
+// map has the pad.
+constexpr uint32_t GT_LOC_TABLE = 0x800A7600, GT_LOC_COUNT = 0x800A75F4, GT_LOC_CUR = 0x800A75FC,
+                   GT_ARROW_X = 0x800A75F0, GT_ARROW_Y = 0x800A75F8, GT_CREDITS = 0x8009B8F4,
+                   GT_DAYS = 0x8009B8F8;
+uint64_t g_gt_map_vblank = ~0ull;
 
 const char* module() {
     const char* m = nullptr;
@@ -155,6 +166,11 @@ int detect() {
     // the title screen: its four items are uploaded over the movie every frame
     if (g_title_items_vblank != ~0ull && vblank() - g_title_items_vblank <= 8 && strcmp(module(), "gtos") == 0)
         return FE_TITLE;
+    if (strcmp(module(), "gtmenu") == 0) {
+        bool map = g_gt_map_vblank != ~0ull && vblank() - g_gt_map_vblank <= 4 && mem_r32(GT_LOC_COUNT) == 16 &&
+                   ram_ptr(mem_r32(GT_LOC_TABLE));
+        return map ? FE_GT_HOME : FE_NONE;
+    }
     if (strcmp(module(), "gtos") != 0) return FE_NONE;
     uint32_t ctx = mem_r32(OS_CTX_PTR);
     if (!ram_ptr(ctx)) return FE_NONE;
@@ -191,6 +207,14 @@ int fe_screen() {
     return g_cached_screen;
 }
 
+// GTOS takes Circle as well as Cross for OK on its menus; the redrawn screens
+// show B (Circle) as Back, so the pad hands it to the game as Triangle (its
+// Back) there.
+bool fe_circle_is_back() {
+    int s = fe_screen();
+    return s == FE_ARCADE || s == FE_DIFFICULTY || s == FE_MAKER || s == FE_CAR || s == FE_COURSE;
+}
+
 // A screen that shows the game's car showroom (the car screen, Custom Race).
 bool fe_showroom_screen() {
     int s = fe_screen();
@@ -211,6 +235,12 @@ void fe_vblank() {
 // screen takes its place).
 extern "C" void hook_loading_text(CPU* c, RecompFunc orig) {
     g_load_vblank = vblank();
+    orig(c);
+}
+
+// 0x80028B18 (pad, ?): GT mode's town map takes the pad this frame.
+extern "C" void hook_gt_map_input(CPU* c, RecompFunc orig) {
+    g_gt_map_vblank = vblank();
     orig(c);
 }
 
@@ -337,6 +367,15 @@ void FeCanvas::game(float sx0, float sy0, float sx1, float sy1, float dx0, float
     ops->push_back(std::move(op));
     layer();
 }
+void FeCanvas::video(const std::string& course, float x0, float y0, float x1, float y1) {
+    FeOp op;
+    op.kind = FeOp::VIDEO;
+    op.image = course;
+    op.d[0] = x0; op.d[1] = y0; op.d[2] = x1; op.d[3] = y1;
+    ops->push_back(std::move(op));
+    layer();
+}
+
 void FeCanvas::sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1) {
     FeOp op;
     op.kind = FeOp::SPRITE;
@@ -417,7 +456,7 @@ void FeCanvas::footer(const std::vector<std::pair<int, std::string>>& prompts) {
     for (int i = 0; i < 3; i++)
         slant(bx + i * 26 * u, H - 74 * u, bx + i * 26 * u + 14 * u, H - 50 * u, 10 * u,
               i == 0 ? ACCENT : rgba(255, 255, 255, 110 - 40 * i), i == 0 ? ACCENT_D : rgba(255, 255, 255, 110 - 40 * i));
-    text("GRAN TURISMO  ARCADE", bx + 96 * u, H - 62 * u, 18 * u, DIM, DIM, -1, 1);
+    text(brand, bx + 96 * u, H - 62 * u, 18 * u, DIM, DIM, -1, 1);
 }
 
 void FeCanvas::card(float x0, float y0, float x1, float y1, bool sel, bool locked, uint32_t accent) {
@@ -602,16 +641,20 @@ void difficulty(FeCanvas& c) {
     static const struct { const char* name; uint32_t col; const char* desc; int dots; } kD[3] = {
         {"EASY", rgba(40, 110, 255), "Rivals give you room to learn the courses.", 1},
         {"NORMAL", rgba(255, 186, 0), "The standard field: quick, but beatable.", 2},
-        {"DIFFICULT", rgba(226, 28, 28), "The fastest rivals. Clear every course here for the best rewards.", 3},
+        {"DIFFICULT", rgba(226, 28, 28), "The fastest rivals, and the best rewards.", 3},
     };
-    float u = c.u, x0 = c.X0 + 96 * u, x1 = x0 + 760 * u, rh = 150 * u, gap = 24 * u, y = 300 * u;
+    float u = c.u, x0 = c.X0 + 96 * u, x1 = x0 + 800 * u, rh = 150 * u, gap = 24 * u, y = 300 * u;
     for (int i = 0; i < 3; i++) {
         bool sel = i == cur;
         float shift = sel ? 26 * u : 0;
         c.card(x0 + shift, y, x1 + shift, y + rh, sel, false, kD[i].col);
         uint32_t tc = sel ? rgba(16, 18, 24) : WHITE, dc = sel ? rgba(60, 64, 76) : DIM;
         c.text(kD[i].name, x0 + shift + 64 * u, y + 52 * u, 44 * u, tc, tc, -1, 0);
-        c.text(kD[i].desc, x0 + shift + 66 * u, y + 108 * u, 21 * u, dc, dc, -1, 1);
+        {   // the line fits the card (its right edge leans in at the bottom)
+            float avail = x1 - x0 - 66 * u - 40 * u, cap = 21 * u, w = c.text_w(kD[i].desc, cap, 1);
+            if (w > avail) cap *= avail / w;
+            c.text(kD[i].desc, x0 + shift + 66 * u, y + 108 * u, cap, dc, dc, -1, 1);
+        }
         for (int k = 0; k < 3; k++) {
             float cx = x1 + shift - 70 * u - (2 - k) * 34 * u;
             uint32_t col = k < kD[i].dots ? (sel ? kD[i].col : rgba(255, 255, 255, 170)) : rgba(128, 128, 140, 90);
@@ -703,7 +746,8 @@ void car_screen(FeCanvas& c) {
     float px1 = c.X1 - 96 * u, px0 = px1 - 520 * u, py0 = 250 * u;
     int ps = 0, kg = 0;
     bool have_kg = custom_race_car_info(ac.id, ps, kg) && kg > 0;
-    float ph = 60 * u + 80 * u + (have_kg ? 124 * u : 0) + 20 * u + 3 * 74 * u + 20 * u;
+    // class row, power, (weight, weight / power), gap, three bars, margin
+    float ph = 60 * u + 80 * u + 62 * u + (have_kg ? 124 * u : 0) + 20 * u + 2 * 74 * u + 40 * u + 40 * u;
     c.slant(px0, py0, px1, py0 + ph, 0, PANEL, PANEL_D, 1.5f * u);
     c.rect(px0, py0, px1, py0 + 6 * u, ACCENT, ACCENT_D);
     float y = py0 + 60 * u, cap = 26 * u;
@@ -810,7 +854,8 @@ void course_screen(FeCanvas& c) {
     mx0 += shift; mx1 += shift; vx0 += shift; vx1 += shift;
     c.slant(mx0, top, mx1, top + vh, 0, PANEL, PANEL_D, 1.5f * u);
     c.text("LAYOUT", mx0 + 30 * u, top + 34 * u, 18 * u, DIM, DIM, -1, 1);
-    {   // the map sprite is about 110 x 70 native at (20, 80): keep its proportions
+    if (!fe_course_map(c, arcade_course_file(cur), mx0, top + 40 * u, mx1, top + vh - 10 * u, locked)) {
+        // no outline for it: the game's map sprite (about 110 x 70 native at (20, 80)), proportions kept
         float bh = vh - 90 * u, bw = bh * 110.0f / 70.0f;
         if (bw > mx1 - mx0 - 60 * u) { bw = mx1 - mx0 - 60 * u; bh = bw * 70.0f / 110.0f; }
         float bx = (mx0 + mx1 - bw) * 0.5f, by = top + 60 * u + (vh - 60 * u - bh) * 0.5f;
@@ -819,6 +864,7 @@ void course_screen(FeCanvas& c) {
     c.layer();
     c.rect(vx0 - 8 * u, top - 8 * u, vx1 + 8 * u, top + vh + 8 * u, PANEL, PANEL_D);
     c.sprite(144, 86, 306, 170, vx0, top, vx1, top + vh);
+    c.video(arcade_course_file(cur), vx0, top, vx1, top + vh);   // a remade preview over the game's, if there is one
     c.layer();
     if (locked) {
         c.rect(vx0, top, vx1, top + vh, rgba(0, 0, 0, 170), rgba(0, 0, 0, 170));
@@ -1043,6 +1089,208 @@ void title_screen(FeCanvas& c) {
     }
 }
 
+// ---- GT mode home: the town map ---------------------------------------------------------
+//
+// GTMENU's town map redrawn: the town at night (tools/hd_fe.py gt_town, laid
+// out in the game's 640 x 480 map space), every place as a new icon where the
+// game keeps it, the game's arrow gliding between them, and a panel for the
+// place under the arrow with the player's credits.
+
+enum PlaceKind { P_HOME, P_EXIT, P_RACE, P_WASH, P_DEALER, P_TEST, P_LICENCE };
+struct Place { const char* name; PlaceKind kind; const char* country; };
+// GTMENU's location order (table *(0x800A7600))
+const Place kPlaces[16] = {
+    {"HOME", P_HOME, nullptr},          {"EXIT", P_EXIT, nullptr},        {"GO RACE", P_RACE, nullptr},
+    {"CAR WASH", P_WASH, nullptr},      {"TOYOTA", P_DEALER, "Japan"},    {"NISSAN", P_DEALER, "Japan"},
+    {"HONDA / ACURA", P_DEALER, "Japan"}, {"MAZDA", P_DEALER, "Japan"},   {"SUBARU", P_DEALER, "Japan"},
+    {"ASTON MARTIN", P_DEALER, "England"}, {"DODGE", P_DEALER, "U.S.A."}, {"TVR", P_DEALER, "England"},
+    {"MITSUBISHI", P_DEALER, "Japan"},  {"CHEVROLET", P_DEALER, "U.S.A."}, {"MACHINE TEST", P_TEST, nullptr},
+    {"LICENSE", P_LICENCE, nullptr},
+};
+
+uint32_t place_colour(PlaceKind k) {
+    switch (k) {
+    case P_HOME: return rgba(40, 110, 255);
+    case P_EXIT: return rgba(110, 116, 132);
+    case P_RACE: return rgba(30, 32, 40);
+    case P_WASH: return rgba(0, 168, 196);
+    case P_DEALER: return rgba(255, 156, 0);
+    case P_TEST: return rgba(140, 92, 230);
+    case P_LICENCE: return rgba(226, 28, 28);
+    }
+    return WHITE;
+}
+
+// A place's icon: a round badge in its colour with a white glyph.
+void place_icon(FeCanvas& c, PlaceKind k, float x, float y, float r, int a) {
+    uint32_t col = place_colour(k), w = rgba(255, 255, 255, a), dark = rgba(10, 11, 15, a);
+    c.disc(x, y + r * 0.12f, r * 1.12f, rgba(0, 0, 0, a * 120 / 255), rgba(0, 0, 0, 0));   // shadow
+    c.disc(x, y, r, (col & 0x00FFFFFFu) | ((uint32_t)a << 24), (col & 0x00FFFFFFu) | ((uint32_t)(a * 220 / 255) << 24));
+    float s = r * 0.5f, lw = r * 0.13f;
+    switch (k) {
+    case P_HOME:   // a house
+        c.quad(x, y - s * 1.05f, x + s * 1.05f, y - s * 0.05f, x - s * 1.05f, y - s * 0.05f, x, y - s * 1.05f, w, w);
+        c.rect(x - s * 0.72f, y - s * 0.1f, x + s * 0.72f, y + s * 0.85f, w, w);
+        c.rect(x - s * 0.2f, y + s * 0.25f, x + s * 0.2f, y + s * 0.85f, (col & 0x00FFFFFFu) | ((uint32_t)a << 24),
+               (col & 0x00FFFFFFu) | ((uint32_t)a << 24));
+        break;
+    case P_EXIT:   // a door with an arrow out of it
+        c.line(x - s * 0.8f, y - s * 0.9f, x - s * 0.8f, y + s * 0.9f, lw, w);
+        c.line(x - s * 0.8f, y - s * 0.9f, x + s * 0.1f, y - s * 0.9f, lw, w);
+        c.line(x - s * 0.8f, y + s * 0.9f, x + s * 0.1f, y + s * 0.9f, lw, w);
+        c.line(x - s * 0.3f, y, x + s * 0.75f, y, lw, w);
+        c.quad(x + s * 1.05f, y, x + s * 0.55f, y + s * 0.42f, x + s * 0.55f, y - s * 0.42f, x + s * 1.05f, y, w, w);
+        break;
+    case P_RACE: {   // chequered flag, 4 x 4
+        float q = s * 0.5f;
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                uint32_t cc = ((i + j) & 1) ? dark : w;
+                c.rect(x - 2 * q + j * q, y - 2 * q + i * q, x - q + j * q, y - q + i * q, cc, cc);
+            }
+        break;
+    }
+    case P_WASH:   // three drops
+        for (int i = 0; i < 3; i++) {
+            float dx = (i - 1) * s * 0.72f, dy = (i == 1 ? -0.25f : 0.2f) * s;
+            c.disc(x + dx, y + dy + s * 0.22f, s * 0.3f, w, w);
+            c.quad(x + dx, y + dy - s * 0.42f, x + dx + s * 0.29f, y + dy + s * 0.16f, x + dx - s * 0.29f, y + dy + s * 0.16f,
+                   x + dx, y + dy - s * 0.42f, w, w);
+        }
+        break;
+    case P_DEALER: {   // a steering wheel
+        c.disc(x, y, s * 1.02f, w, w);
+        uint32_t cb = (col & 0x00FFFFFFu) | ((uint32_t)a << 24);
+        c.disc(x, y, s * 0.78f, cb, cb);
+        c.disc(x, y, s * 0.24f, w, w);
+        c.line(x - s * 0.8f, y - s * 0.05f, x + s * 0.8f, y - s * 0.05f, lw * 1.1f, w);
+        c.line(x, y, x, y + s * 0.8f, lw * 1.1f, w);
+        break;
+    }
+    case P_TEST: {   // a gauge
+        for (int i = 0; i <= 6; i++) {
+            float an = 3.6652f + i * (2.618f / 6.0f);
+            c.line(x + std::cos(an) * s * 0.72f, y + 0.15f * s + std::sin(an) * s * 0.72f, x + std::cos(an) * s * 0.98f,
+                   y + 0.15f * s + std::sin(an) * s * 0.98f, lw * 0.8f, w);
+        }
+        float an = 3.6652f + 0.75f * 2.618f;
+        c.line(x, y + 0.15f * s, x + std::cos(an) * s * 0.85f, y + 0.15f * s + std::sin(an) * s * 0.85f, lw, w);
+        c.disc(x, y + 0.15f * s, s * 0.17f, w, w);
+        break;
+    }
+    case P_LICENCE:   // the letter L, as on a licence card
+        c.text("L", x, y + s * 0.04f, s * 1.5f, w, w, 0, 1);
+        break;
+    }
+}
+
+std::string credits_text(uint32_t cr) {
+    std::string d = std::to_string(cr), o;
+    for (size_t i = 0; i < d.size(); i++) {
+        if (i && (d.size() - i) % 3 == 0) o += ',';
+        o += d[i];
+    }
+    return o + " Cr.";
+}
+
+void gt_home(FeCanvas& c) {
+    float u = c.u;
+    c.brand = "GRAN TURISMO  SIMULATION";
+    c.backdrop("fe_course", 0.2f);
+    c.header("GRAN TURISMO", "SIMULATION MODE");
+    // the map: 4:3 at the left, in the game's 640 x 480 space
+    float mx0 = c.X0 + 96 * u, my0 = 200 * u, mh = 716 * u, mw = mh * 4.0f / 3.0f, mx1 = mx0 + mw, my1 = my0 + mh;
+    float k = mw / 640.0f;
+    c.rect(mx0 - 6 * u, my0 - 6 * u, mx1 + 6 * u, my1 + 6 * u, rgba(0, 0, 0, 140), rgba(0, 0, 0, 170));
+    c.image("gt_town", mx0, my0, mx1, my1);
+    c.layer();
+    c.rect(mx0, my0, mx1, my0 + 4 * u, ACCENT, ACCENT_D);
+    int cur = (int)mem_r32(GT_LOC_CUR);
+    uint32_t tab = mem_r32(GT_LOC_TABLE);
+    auto centre = [&](int i, float& x, float& y) {
+        uint32_t e = tab + 8u * (uint32_t)i;
+        x = mx0 + ((float)mem_r16(e) + (float)mem_r16(e + 4) * 0.5f) * k;
+        y = my0 + ((float)mem_r16(e + 2) + (float)mem_r16(e + 6) * 0.5f) * k;
+    };
+    double t = (double)c.t / 60.0;
+    float pulse = 0.5f + 0.5f * (float)std::sin(t * 4.0);
+    // every place: icon and label (the selected one on top, larger)
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < 16; i++) {
+            bool sel = i == cur;
+            if (sel != (pass == 1)) continue;
+            float x, y;
+            centre(i, x, y);
+            const Place& p = kPlaces[i];
+            float r = (p.kind == P_DEALER || p.kind == P_WASH || p.kind == P_TEST ? 21 : 25) * u * (sel ? 1.22f : 1.0f);
+            if (sel) {
+                c.disc(x, y, r * 2.1f, rgba(255, 112, 28, (int)(70 + 60 * pulse)), rgba(255, 112, 28, 0));
+                c.disc(x, y, r + 5 * u, ACCENT, ACCENT);
+            } else {
+                c.disc(x, y, r + 2.5f * u, rgba(10, 11, 15, 220), rgba(10, 11, 15, 220));
+            }
+            place_icon(c, p.kind, x, y, r, 255);
+            float ly = y + r + 18 * u, cap = sel ? 19 * u : 15 * u;
+            if (sel) {
+                float w = c.text_w(p.name, cap, 1) + 28 * u;
+                c.slant(x - w * 0.5f, ly - 15 * u, x + w * 0.5f, ly + 15 * u, 6 * u, rgba(250, 251, 255, 245), rgba(212, 218, 232, 245));
+                c.text(p.name, x, ly, cap, rgba(16, 18, 24), rgba(16, 18, 24), 0, 1);
+            } else {
+                c.text(p.name, x, ly, cap, WHITE, SOFT, 0, 1, 2.5f * u);
+            }
+        }
+    {   // the game's arrow, gliding to the place: a pointer leaning in from the lower right
+        float ax = mx0 + (float)(int32_t)mem_r32(GT_ARROW_X) * k, ay = my0 + (float)(int32_t)mem_r32(GT_ARROW_Y) * k;
+        if (ax >= mx0 && ax <= mx1 && ay >= my0 && ay <= my1) {
+            float s = 30 * u, ox = ax + 8 * u, oy = ay + 8 * u;
+            c.quad(ox, oy, ox + s * 0.95f, oy + s * 0.42f, ox + s * 0.5f, oy + s * 0.5f, ox + s * 0.42f, oy + s * 0.95f,
+                   rgba(0, 0, 0, 120), rgba(0, 0, 0, 120), 4 * u);
+            c.quad(ox - 2 * u, oy - 2 * u, ox + s * 0.9f, oy + s * 0.36f, ox + s * 0.46f, oy + s * 0.46f, ox + s * 0.36f,
+                   oy + s * 0.9f, rgba(255, 255, 255), rgba(214, 220, 232), 1.2f * u);
+            c.quad(ox + 3 * u, oy + 3 * u, ox + s * 0.72f, oy + s * 0.34f, ox + s * 0.44f, oy + s * 0.44f, ox + s * 0.34f,
+                   oy + s * 0.72f, ACCENT, ACCENT_D, 1.0f * u);
+        }
+    }
+    // right: credits, then the place under the arrow
+    float px0 = mx1 + 48 * u, px1 = c.X1 - 96 * u;
+    c.slant(px0, my0, px1, my0 + 130 * u, 0, PANEL, PANEL_D, 1.5f * u);
+    c.rect(px0, my0, px0 + 8 * u, my0 + 130 * u, ACCENT, ACCENT_D);
+    c.text("CREDITS", px0 + 40 * u, my0 + 40 * u, 18 * u, DIM, DIM, -1, 1);
+    c.text(credits_text(mem_r32(GT_CREDITS)), px0 + 40 * u, my0 + 88 * u, 44 * u, WHITE, SOFT, -1, 0, 0, 3 * u);
+    c.text("DAY", px1 - 40 * u, my0 + 40 * u, 18 * u, DIM, DIM, 1, 1);
+    c.text(std::to_string(mem_r32(GT_DAYS)), px1 - 40 * u, my0 + 88 * u, 44 * u, WHITE, SOFT, 1, 0, 0, 3 * u);
+    if (cur >= 0 && cur < 16) {
+        const Place& p = kPlaces[cur];
+        static const char* kKind[] = {"YOUR GARAGE", "GRAN TURISMO", "RACES", "SERVICE", "DEALER", "TEST TRACK", "LICENSE CENTRE"};
+        static const char* kDesc[] = {
+            "Your garage: choose the car you drive, look at your records, save and load your game.",
+            "Leave Gran Turismo mode for the title screen.",
+            "The race series, from the Sunday Cup up. Your licences decide which you can enter.",
+            "A wash and wax for the car you drive.",
+            "",
+            "Take the car you drive to the test course and measure it: acceleration, top speed and more.",
+            "Pass the tests for the B, A and International C, B and A licences: each opens more of the races.",
+        };
+        float py0 = my0 + 160 * u, py1 = my1;
+        uint32_t col = place_colour(p.kind);
+        c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
+        c.rect(px0, py0, px1, py0 + 6 * u, col == place_colour(P_RACE) ? ACCENT : col, col == place_colour(P_RACE) ? ACCENT_D : col);
+        place_icon(c, p.kind, px1 - 80 * u, py0 + 84 * u, 40 * u, 255);
+        std::string kick = kKind[p.kind];
+        if (p.country) kick += std::string("  /  ") + upper(p.country);
+        c.text(kick, px0 + 40 * u, py0 + 50 * u, 20 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+        c.text(p.name, px0 + 38 * u, py0 + 104 * u, 46 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 3 * u);
+        float ty = py0 + 178 * u;
+        std::string desc = kDesc[p.kind];
+        if (p.kind == P_DEALER) desc = std::string("The ") + title_case(p.name) + " showroom: look over the line-up and buy.";
+        for (const std::string& l : wrap(desc, 24 * u, px1 - px0 - 80 * u)) {
+            c.text(l, px0 + 40 * u, ty, 24 * u, SOFT, SOFT, -1, 1);
+            ty += 42 * u;
+        }
+    }
+    c.footer({{3, "Move"}, {0, "Enter"}});
+}
+
 }  // namespace
 
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
@@ -1058,6 +1306,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_CUSTOM: return custom_race_fe_build(c);
     case FE_LOADING: game_loading(c); break;
     case FE_TITLE: title_screen(c); break;
+    case FE_GT_HOME: gt_home(c); break;
     default: return false;
     }
     return true;

@@ -17,10 +17,11 @@
 #include "hud_hd.h"
 
 struct FeOp {
-    enum Kind : uint8_t { UI, IMAGE, GAME, SPRITE } kind = UI;
+    enum Kind : uint8_t { UI, IMAGE, GAME, SPRITE, VIDEO } kind = UI;
     std::vector<UiItem> ui;      // UI: shapes / text, all in one font
     int font = 0;                // UI: 0 bold italic, 1 bold upright
-    std::string image;           // IMAGE: hd/ui_<image>.png (skipped when missing)
+    std::string image;           // IMAGE: hd/ui_<image>.png (skipped when missing); VIDEO: course name
+                                 //   (hd/preview_<name>.mp4, preview_video.h; skipped when missing)
     uint32_t tint = 0xFFFFFFFF;  // IMAGE: colour multiplier (0xAABBGGRR, alpha = opacity)
     float s[4] = {0, 0, 1, 1};   // IMAGE: uv rect; GAME / SPRITE: source rect in native display px
     float d[4] = {};             // destination rect, output px
@@ -28,8 +29,11 @@ struct FeOp {
 
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
-enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE };
+enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
+                FE_GT_HOME };
 int fe_screen();
+// Circle should reach the game as Triangle (Back) on this screen.
+bool fe_circle_is_back();
 // The frame's layers, for an output of out_w x out_h. False: draw the game as usual.
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h);
 // A front-end string the game printed (GTOS string printer, gt_hud.cpp): font, native x, y.
@@ -45,6 +49,7 @@ struct FeCanvas {
     float W, H, u;               // output size, unit
     float X0, X1;                // the 16:9 area across the output (bars outside on ultrawide)
     uint64_t t;                  // vblanks, for animation
+    const char* brand = "GRAN TURISMO  ARCADE";   // footer, bottom left
     explicit FeCanvas(std::vector<FeOp>& o, int w, int h);
 
     // layers: shapes, then italic text, then upright text (each a separate op)
@@ -66,6 +71,7 @@ struct FeCanvas {
                float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
     void game(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1);
     void sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1);
+    void video(const std::string& course, float x0, float y0, float x1, float y1);   // remade course preview
 
     // components shared by every redrawn screen
     void backdrop(const char* image, float dim = 0);                 // full-output art (or a gradient)
@@ -95,6 +101,11 @@ constexpr uint32_t WHITE = rgba(255, 255, 255), SOFT = rgba(214, 220, 232), DIM 
 // Custom Race in the redrawn style (custom_race.cpp): its screens, and the
 // card shown while the race starts through the game's own screens.
 bool custom_race_fe_build(FeCanvas& c);
+
+// An HD course map (course_maps.cpp) fitted into the box: course = COURSE.DAT
+// name ("arcade_" / "2p_" / "rev_" prefixes allowed); dim for a locked course.
+// False when there is no outline for it.
+bool fe_course_map(FeCanvas& c, const std::string& course, float x0, float y0, float x1, float y1, bool dim = false);
 
 // The animated HD loading screen (GTMAIN's loading, Custom Race's set-up).
 void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string& title, const std::string& sub);

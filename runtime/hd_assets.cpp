@@ -112,6 +112,57 @@ inline void c15_rgba(uint16_t c, uint8_t* o) {
 
 }  // namespace
 
+// An RGBA image written as a PNG (photo mode, render_d3d11.cpp).
+bool hd_write_png(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h) { return write_png(path, rgba, w, h); }
+
+// A BGRA image (any pitch) scaled to ow x oh and written as a JPEG (frame
+// capture for tools/course_preview.py).
+bool write_jpeg_scaled(const std::string& path, const uint8_t* bgra, int w, int h, int pitch, int ow, int oh, float quality) {
+    IWICImagingFactory* f = wic();
+    if (!f) return false;
+    IWICBitmap* bm = nullptr;
+    IWICBitmapScaler* sc = nullptr;
+    IWICStream* st = nullptr;
+    IWICBitmapEncoder* enc = nullptr;
+    IWICBitmapFrameEncode* fr = nullptr;
+    IPropertyBag2* props = nullptr;
+    bool ok = false;
+    std::wstring wp = std::filesystem::path(path).wstring();
+    if (SUCCEEDED(f->CreateBitmapFromMemory((UINT)w, (UINT)h, GUID_WICPixelFormat32bppBGR, (UINT)pitch, (UINT)(pitch * h),
+                                           (BYTE*)bgra, &bm)) &&
+        SUCCEEDED(f->CreateBitmapScaler(&sc)) &&
+        SUCCEEDED(sc->Initialize(bm, (UINT)ow, (UINT)oh, WICBitmapInterpolationModeFant)) &&
+        SUCCEEDED(f->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(wp.c_str(), GENERIC_WRITE)) &&
+        SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc)) &&
+        SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, &props))) {
+        PROPBAG2 opt{};
+        opt.pstrName = (LPOLESTR)L"ImageQuality";
+        VARIANT v;
+        VariantInit(&v);
+        v.vt = VT_R4;
+        v.fltVal = quality;
+        props->Write(1, &opt, &v);
+        WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+        ok = SUCCEEDED(fr->Initialize(props)) && SUCCEEDED(fr->SetSize((UINT)ow, (UINT)oh)) &&
+             SUCCEEDED(fr->SetPixelFormat(&fmt));
+        if (ok) {
+            IWICFormatConverter* cv = nullptr;
+            ok = SUCCEEDED(f->CreateFormatConverter(&cv)) &&
+                 SUCCEEDED(cv->Initialize(sc, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0,
+                                          WICBitmapPaletteTypeCustom)) &&
+                 SUCCEEDED(fr->WriteSource(cv, nullptr)) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
+            if (cv) cv->Release();
+        }
+    }
+    if (props) props->Release();
+    if (fr) fr->Release();
+    if (enc) enc->Release();
+    if (st) st->Release();
+    if (sc) sc->Release();
+    if (bm) bm->Release();
+    return ok;
+}
+
 bool HdAssets::init(ID3D11Device* d, ID3D11DeviceContext* c, const std::string& folder) {
     dev = d;
     ctx = c;

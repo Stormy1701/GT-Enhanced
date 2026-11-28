@@ -48,7 +48,9 @@ HOOKS = {
         0x8001F178: "hook_fe_small_text",      # (ot, x, y, string, ?) small-font string (course records panel)
         0x8001E338: "hook_fe_time_text",       # (ot, x, y, string) a record time
     },
-    "gtmenu": {},
+    "gtmenu": {
+        0x80028B18: "hook_gt_map_input",       # (pad, ?) GT mode town map: per-frame input (front_end.cpp HD town map)
+    },
     "gtmain": {
         0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one
         0x800288BC: "hook_loading_text",    # () the loading task's draw: "Loading..." centred (front_end.cpp HD loading screen)
@@ -97,6 +99,7 @@ HOOKS = {
         0x8003A168: "hook_pit_settings",    # (car) pit car-settings screen ("Pit in"); 0 = set the race up again
         0x8002E3E4: "hook_pit_resetup",     # () race set-up step (last before the pit path's race-type test)
         0x800205D0: "hook_race_teardown",   # () race teardown before the full set-up again
+        0x8002B8A0: "hook_race_scene",      # (player) 3D scene from the view at *(0x800B6668) (gt_photo.cpp)
         0x8001D8A0: "hook_race_camera",     # (view) race camera from the car + per-mode offset (0x8008F268)
         0x8002D198: "hook_pause_menu",      # () in-race pause menu: box + centred items (Continue / Exit ...)
         0x8001F5C8: "hook_pick_opponents",  # (pools, count, player car - 1, ?) opponents: codes into 0x800B6680 (custom_race.cpp)
