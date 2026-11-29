@@ -110,6 +110,16 @@ HOOKS = {
         0x8006C644: "hook_text_cursor",     # (x, y) place the text cursor
         0x8006C55C: "hook_text_putc",       # (ch) print one character at the cursor
         0x800723F8: "hook_text_string",     # (font, ot, x, y, str) print a proportional string
+        # GT mode's post-test screen (runtime/gt_screens.cpp)
+        0x8003B9F8: "hook_gen_menu",        # (ot, menu, x, y) the general list menu: items, cursor
+        0x8003A874: "hook_big_text",        # (ot, x, y, str, ?) GTMAIN's menu-screen string (headings, names)
+        0x8003F66C: "hook_card_dialog",     # (ot, x, y, ?, alpha) the memory card dialog (Save Replay), state 0x801F24B0
+        0x80046B84: "hook_card_choices",    # (ot, choices, x, y, alpha, ...) its two-choice bar
+        0x80049624: "hook_card_files",      # (ot, x, y, ?, alpha, ...) the memory card's file list
+        0x80048B5C: "hook_card_file_row",   # (ot, x, y, alpha, item, selected, ...) one row of it
+        0x8003C958: "hook_card_keyboard",   # (ot, keyboard, x, y, alpha) the name entry
+        0x800395B4: "hook_records",         # (ot, x, y, alpha, session, list, records) the post-test records screen
+        0x80038FF8: "hook_post_test",       # (ot, x, y, ?, alpha) licence post-test screen
     },
     "gtend": {},
 }

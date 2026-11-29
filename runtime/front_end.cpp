@@ -63,6 +63,11 @@ constexpr uint32_t GT_LOC_TABLE = 0x800A7600, GT_LOC_COUNT = 0x800A75F4, GT_LOC_
                    GT_ARROW_X = 0x800A75F0, GT_ARROW_Y = 0x800A75F8, GT_CREDITS = 0x8009B8F4,
                    GT_DAYS = 0x8009B8F8;
 uint64_t g_gt_map_vblank = ~0ull;
+// Every GTMENU screen works like the map: its buttons are the same table of
+// {x, y, w, h} (640 x 480), the cursor the button under the pointer, the
+// pointer gliding at 0x800A75F0 / F8. The screen shown is 0x800A7854 (the one
+// before it 0x800A7850): 1 the town map, 8 the licence classes, ...
+constexpr uint32_t GT_SCR_ID = 0x800A7854, GT_SCR_PREV = 0x800A7850;
 
 const char* module() {
     const char* m = nullptr;
@@ -142,11 +147,11 @@ ArcRec arc_rec(int maker, int car) {
 struct Str { int font, x, y; std::string s; };
 std::vector<Str> g_str_pending, g_str_shown;
 // with their drawn box and colour, and the game's untextured boxes (redrawn text screens)
-struct PStr { std::string s; int x0, y0, x1, y1, cap; uint32_t bgr; };
-struct PBox { float x0, y0, x1, y1; uint32_t bgr; bool semi; };
+using PStr = FeString;
+using PBox = FeBox;
+using PSpr = FeSprite;
 std::vector<PStr> g_pstr_pending, g_pstr_shown;
 std::vector<PBox> g_box_pending, g_box_shown;
-struct PSpr { std::string key; float x0, y0, x1, y1; int u, v, w, h; uint32_t bgr; };
 std::vector<PSpr> g_spr_pending, g_spr_shown;
 
 // ---- screen state ---------------------------------------------------------------
@@ -175,13 +180,49 @@ int detect_base() {
     if (custom_race_panel_open() || custom_race_starting()) return FE_CUSTOM;   // always in the new style
     if (loading_now() && (on || custom_race_active())) return FE_LOADING;
     if (!on) return FE_NONE;
+    if (strcmp(module(), "gtmain") == 0) {
+        if (gt_brief_active()) return FE_GTBRIEF;
+        if (gt_keyboard_active()) return FE_GTKEYS;
+        if (gt_files_active()) return FE_GTFILES;
+        if (gt_card_active()) return FE_GTCARD;
+        if (gt_records_active()) return FE_GTRECORDS;
+        return gt_post_active() ? FE_GTPOST : FE_NONE;
+    }
     // the title screen: its four items are uploaded over the movie every frame
     if (g_title_items_vblank != ~0ull && vblank() - g_title_items_vblank <= 8 && strcmp(module(), "gtos") == 0)
         return FE_TITLE;
     if (strcmp(module(), "gtmenu") == 0) {
         bool map = g_gt_map_vblank != ~0ull && vblank() - g_gt_map_vblank <= 4 && mem_r32(GT_LOC_COUNT) == 16 &&
                    ram_ptr(mem_r32(GT_LOC_TABLE));
-        return map ? FE_GT_HOME : FE_NONE;
+        if (map) return FE_GT_HOME;
+        uint32_t id = mem_r32(GT_SCR_ID);
+        {   // debug: GT_SCRLOG=1 logs the GTMENU screen as it changes
+            static const bool slog = getenv("GT_SCRLOG") != nullptr;
+            static uint32_t last = ~0u;
+            if (slog && id != last) {
+                rt_log(0, "gtmenu screen %x (from %x) buttons %d at %llu", id, mem_r32(GT_SCR_PREV), (int)mem_r32(GT_LOC_COUNT),
+                       (unsigned long long)vblank());
+                last = id;
+            }
+            static uint32_t last_sig = 0;   // the button table as it changes
+            uint32_t n = mem_r32(GT_LOC_COUNT), t = mem_r32(GT_LOC_TABLE), sig = n * 2654435761u ^ t ^ id;
+            if (slog && n <= 32 && ram_ptr(t)) {
+                for (uint32_t i = 0; i < n; i++) sig = sig * 31 + mem_r32(t + 8 * i) + mem_r32(t + 8 * i + 4) * 7;
+                if (sig != last_sig) {
+                    std::string b;
+                    char tmp[48];
+                    for (uint32_t i = 0; i < n; i++) {
+                        snprintf(tmp, sizeof tmp, " [%d %d %d %d]", mem_r16(t + 8 * i), mem_r16(t + 8 * i + 2), mem_r16(t + 8 * i + 4),
+                                 mem_r16(t + 8 * i + 6));
+                        b += tmp;
+                    }
+                    rt_log(0, "gtmenu buttons %x cur %d:%s", id, (int)mem_r32(0x800A75FC), b.c_str());
+                    last_sig = sig;
+                }
+            }
+        }
+        if (gt_screen_redrawn(id)) return FE_GTSCR;
+        return FE_NONE;
     }
     if (strcmp(module(), "gtos") != 0) return FE_NONE;
     uint32_t ctx = mem_r32(OS_CTX_PTR);
@@ -276,7 +317,10 @@ int fe_screen() {
     uint64_t now = vblank();
     if (now != g_cached_at) {
         g_cached_at = now;
+        int was = g_cached_screen;
         g_cached_screen = detect();
+        static const bool slog = getenv("GT_SCRLOG") != nullptr;   // debug: the redrawn screen as it changes
+        if (slog && was != g_cached_screen) rt_log(0, "fe screen %d -> %d at %llu (%s)", was, g_cached_screen, (unsigned long long)now, module());
     }
     return g_cached_screen;
 }
@@ -286,17 +330,19 @@ int fe_screen() {
 // Back) there.
 bool fe_circle_is_back() {
     int s = fe_screen();
-    return s == FE_ARCADE || s == FE_DIFFICULTY || s == FE_MAKER || s == FE_CAR || s == FE_COURSE || s == FE_TEXTSCR;
+    return s == FE_ARCADE || s == FE_DIFFICULTY || s == FE_MAKER || s == FE_CAR || s == FE_COURSE || s == FE_TEXTSCR ||
+           s == FE_GTSCR;
 }
 
 // A screen that shows the game's car showroom (the car screen, Custom Race).
 bool fe_showroom_screen() {
     int s = fe_screen();
-    return s == FE_CAR || s == FE_CUSTOM;
+    return s == FE_CAR || s == FE_CUSTOM || (s == FE_GTSCR && gt_dealer_showroom());
 }
 
 void fe_vblank() {
     debug_makers();
+    if (strcmp(module(), "gtmenu") == 0) gt_screens_vblank();
     static std::string last;
     if (last != module()) {
         last = module();
@@ -355,9 +401,14 @@ namespace {
 // every frame never pass its string printer, so their sprites are turned back
 // into characters by their texel rectangle.
 constexpr uint32_t GLYPH_TABLES[2] = {0x8005B704u, 0x80061004u};
+// GTMENU's four fonts (0x8001AC3C selects one: the table goes to the text state's +0)
+constexpr uint32_t GTMENU_GLYPHS[4] = {0x80058D30u, 0x8005E630u, 0x80068FBCu, 0x8006AD7Cu};
 char glyph_char(int u, int v, int w, int h) {
-    if (strcmp(module(), "gtos") != 0) return 0;
-    for (uint32_t tab : GLYPH_TABLES)
+    bool menu = strcmp(module(), "gtmenu") == 0;
+    if (!menu && strcmp(module(), "gtos") != 0) return 0;
+    std::vector<uint32_t> tabs = menu ? std::vector<uint32_t>(GTMENU_GLYPHS, GTMENU_GLYPHS + 4)
+                                      : std::vector<uint32_t>(GLYPH_TABLES, GLYPH_TABLES + 2);
+    for (uint32_t tab : tabs)
         for (int ch = 33; ch < 127; ch++) {
             uint32_t e = mem_r32(tab + 8 * (uint32_t)ch);
             if (!(e >> 24)) continue;
@@ -408,12 +459,13 @@ void fe_frame_done() {
     {   // debug: GT_SPRLOG=1 logs each new sprite key on the redrawn text screens
         static const bool sl = getenv("GT_SPRLOG") != nullptr;
         static std::vector<std::string> seen;
-        if (sl && fe_screen() == FE_TEXTSCR)
+        if (sl && (fe_screen() == FE_TEXTSCR || fe_screen() == FE_GTSCR))
             for (const PSpr& p : g_spr_pending) {
                 bool glyph = false;
                 for (const PStr& t : g_pstr_pending)
                     glyph |= p.x0 >= t.x0 - 1 && p.x1 <= t.x1 + 1 && p.y0 >= t.y0 - 1 && p.y1 <= t.y1 + 1;
-                std::string k = p.key + (glyph ? "" : "");
+                std::string k = p.key;
+                glyph |= p.w <= 32 && p.h <= 32 && glyph_char(p.u, p.v, p.w, p.h);
                 if (glyph || std::find(seen.begin(), seen.end(), k) != seen.end()) continue;
                 seen.push_back(k);
                 rt_log(0, "fe sprite %s at %.0f,%.0f-%.0f,%.0f v%llu", p.key.c_str(), p.x0, p.y0, p.x1, p.y1, (unsigned long long)vblank());
@@ -424,14 +476,17 @@ void fe_frame_done() {
         for (const Str& s : g_str_pending) rt_log(0, "fe text f%d (%d,%d) '%s'", s.font, s.x, s.y, s.s.c_str());
     if (!g_str_pending.empty() || fe_screen() == FE_NONE) g_str_shown.swap(g_str_pending);
     g_str_pending.clear();
-    if (!g_pstr_pending.empty() || fe_screen() == FE_NONE) {
+    if (!g_pstr_pending.empty() || fe_screen() == FE_NONE || fe_screen() == FE_GTSCR) {
         g_pstr_shown.swap(g_pstr_pending);
         g_box_shown.swap(g_box_pending);
         g_spr_shown.swap(g_spr_pending);
-        if (fe_screen() == FE_TEXTSCR) glyph_strings(g_spr_shown, g_pstr_shown);
+        if (fe_screen() == FE_TEXTSCR || fe_screen() == FE_GTSCR) glyph_strings(g_spr_shown, g_pstr_shown);
         static const bool gl = getenv("GT_GLYPHLOG") != nullptr;   // debug: the strings of the redrawn text screens
-        if (gl && fe_screen() == FE_TEXTSCR && vblank() % 120 < 2)
+        if (gl && (fe_screen() == FE_TEXTSCR || fe_screen() == FE_GTSCR) && vblank() % 120 < 2)
+        {
             for (const PStr& p : g_pstr_shown) rt_log(0, "fe str '%s' %d,%d-%d,%d cap %d col %06x", p.s.c_str(), p.x0, p.y0, p.x1, p.y1, p.cap, p.bgr);
+            for (const FeBox& b : g_box_shown) rt_log(0, "fe box %.0f,%.0f-%.0f,%.0f col %06x%s", b.x0, b.y0, b.x1, b.y1, b.bgr, b.semi ? " semi" : "");
+        }
     }
     g_pstr_pending.clear();
     g_box_pending.clear();
@@ -448,6 +503,73 @@ const char* fe_maker_logo(const char* name) {
     for (const auto& l : kLogos)
         if (strncmp(name, l.name, strlen(l.name)) == 0) return l.key;
     return nullptr;
+}
+
+// ---- GT mode's car data (GTMENU) ----------------------------------------------------
+namespace {
+// Car `id` of GTMENU's car data (0..177); r.ok false when it is not loaded.
+// Also +388 u32 the new price x 100, +408 u16 PS.
+FeGtCar gt_car(int id) {
+    FeGtCar r;
+    uint32_t base = mem_r32(0x800805F8);
+    if (id < 0 || id >= 178 || !ram_ptr(base)) return r;
+    uint32_t res = base + mem_r32(base + 12 * 13 + 16), rec = res + 24 + 424u * (uint32_t)id, tab = mem_r32(res + 16);
+    if (!ram_ptr(res) || !ram_ptr(rec + 424) || !ram_ptr(tab)) return r;
+    auto str = [&](uint32_t v) {
+        uint32_t p = mem_r32(tab + (v >> 16) * 4 + 4);
+        if (!ram_ptr(p)) return std::string();
+        p += 2;
+        for (uint32_t k = 0; k < (v & 0xFFFF) && k < 4096; k++) p += mem_r8(p) + 2u;
+        std::string o;
+        for (int k = 0, len = mem_r8(p); k < len && k < 48; k++) o += (char)mem_r8(p + 1 + (uint32_t)k);
+        return o;
+    };
+    r.id = id;
+    r.name = str(mem_r32(rec + 392));
+    r.grade = str(mem_r32(rec + 396));
+    for (int k = 0; k < 5; k++) r.code += (char)mem_r8(rec + (uint32_t)k);
+    r.kg = mem_r16(rec + 90);
+    r.ps = mem_r16(rec + 408);
+    r.price = mem_r32(rec + 388) / 100;
+    switch (mem_r8(rec)) {
+    case 't': r.logo = "toyota"; break;
+    case 'n': r.logo = "nissan"; break;
+    case 'm': r.logo = "mitsubishi"; break;
+    case 'h': r.logo = "honda"; break;
+    case 'a': r.logo = "mazda"; break;
+    case 's': r.logo = "subaru"; break;
+    case 'l': r.logo = "aston"; break;
+    case 'd': r.logo = "dodge"; break;
+    case 'c': r.logo = "chevrolet"; break;
+    case 'v': r.logo = "tvr"; break;
+    }
+    r.ok = !r.name.empty();
+    return r;
+}
+
+FeGtCar gt_current_car() {
+    int n = mem_r16(0x8009B90A), cur = (int16_t)mem_r16(0x8009B908);
+    int count = n >= 0 && n <= 100 ? n : 0;
+    FeGtCar r;
+    if (cur >= 0 && cur < 100 && count) r = gt_car(mem_r16(0x8009BA9Cu + 96u * (uint32_t)cur) & 0xFFF);
+    r.count = count;
+    return r;
+}
+}  // namespace
+FeGtCar fe_gt_car(int id) { return gt_car(id); }
+FeGtCar fe_gt_current_car() { return gt_current_car(); }
+int fe_gt_car_id(const std::string& code) {
+    uint32_t base = mem_r32(0x800805F8);
+    if (!ram_ptr(base) || code.size() != 5) return -1;
+    uint32_t res = base + mem_r32(base + 12 * 13 + 16);
+    if (!ram_ptr(res + 24 + 424 * 178)) return -1;
+    for (int i = 0; i < 178; i++) {
+        uint32_t rec = res + 24 + 424u * (uint32_t)i;
+        int k = 0;
+        while (k < 5 && mem_r8(rec + (uint32_t)k) == (uint8_t)code[k]) k++;
+        if (k == 5) return i;
+    }
+    return -1;
 }
 
 #ifdef GT_HEADLESS_ONLY
@@ -559,10 +681,12 @@ void FeCanvas::video(const std::string& course, float x0, float y0, float x1, fl
     layer();
 }
 
-void FeCanvas::sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page) {
+void FeCanvas::sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page,
+                      bool clip) {
     FeOp op;
     op.kind = FeOp::SPRITE;
     op.page = page;
+    op.clip = clip;
     op.s[0] = sx0; op.s[1] = sy0; op.s[2] = sx1; op.s[3] = sy1;
     op.d[0] = dx0; op.d[1] = dy0; op.d[2] = dx1; op.d[3] = dy1;
     ops->push_back(std::move(op));
@@ -1427,43 +1551,7 @@ void place_badge(FeCanvas& c, const Place& p, float x, float y, float r) {
 // from +24 {+0 code (first letter the maker), +90 u16 kg, +392 / +396 name /
 // grade as {group << 16 | index} into the strings at *(res + 16)}; a group
 // is 2 bytes then {len, chars, 0} strings (0x80031FD4 walks them).
-struct GtCar { bool ok = false; std::string name, grade; const char* logo = nullptr; int count = 0; };
-GtCar gt_current_car() {
-    GtCar r;
-    int n = mem_r16(0x8009B90A), cur = (int16_t)mem_r16(0x8009B908);
-    r.count = n >= 0 && n <= 100 ? n : 0;
-    if (cur < 0 || cur >= 100 || r.count == 0) return r;
-    int id = mem_r16(0x8009BA9Cu + 96u * (uint32_t)cur) & 0xFFF;
-    uint32_t base = mem_r32(0x800805F8);
-    if (id >= 178 || !ram_ptr(base)) return r;
-    uint32_t res = base + mem_r32(base + 12 * 13 + 16), rec = res + 24 + 424u * (uint32_t)id, tab = mem_r32(res + 16);
-    if (!ram_ptr(res) || !ram_ptr(rec + 424) || !ram_ptr(tab)) return r;
-    auto str = [&](uint32_t v) {
-        uint32_t p = mem_r32(tab + (v >> 16) * 4 + 4);
-        if (!ram_ptr(p)) return std::string();
-        p += 2;
-        for (uint32_t k = 0; k < (v & 0xFFFF) && k < 4096; k++) p += mem_r8(p) + 2u;
-        std::string o;
-        for (int k = 0, len = mem_r8(p); k < len && k < 48; k++) o += (char)mem_r8(p + 1 + (uint32_t)k);
-        return o;
-    };
-    r.name = str(mem_r32(rec + 392));
-    r.grade = str(mem_r32(rec + 396));
-    switch (mem_r8(rec)) {
-    case 't': r.logo = "toyota"; break;
-    case 'n': r.logo = "nissan"; break;
-    case 'm': r.logo = "mitsubishi"; break;
-    case 'h': r.logo = "honda"; break;
-    case 'a': r.logo = "mazda"; break;
-    case 's': r.logo = "subaru"; break;
-    case 'l': r.logo = "aston"; break;
-    case 'd': r.logo = "dodge"; break;
-    case 'c': r.logo = "chevrolet"; break;
-    case 'v': r.logo = "tvr"; break;
-    }
-    r.ok = !r.name.empty();
-    return r;
-}
+using GtCar = FeGtCar;
 
 std::string credits_text(uint32_t cr) {
     std::string d = std::to_string(cr), o;
@@ -1571,7 +1659,7 @@ void gt_home(FeCanvas& c) {
     }
     if (cur >= 0 && cur < 16) {
         const Place& p = kPlaces[cur];
-        static const char* kKind[] = {"YOUR GARAGE", "GRAN TURISMO", "RACES", "SERVICE", "DEALER", "TEST TRACK", "LICENSE CENTRE"};
+        static const char* kKind[] = {"YOUR GARAGE", "GRAN TURISMO", "RACES", "SERVICE", "DEALER", "TEST TRACK", "LICENSE CENTER"};
         static const char* kDesc[] = {
             "Your garage: choose the car you drive, look at your records, save and load your game.",
             "Leave Gran Turismo mode for the title screen.",
@@ -1579,7 +1667,7 @@ void gt_home(FeCanvas& c) {
             "A wash and wax for the car you drive.",
             "",
             "Take the car you drive to the test course and measure it: acceleration, top speed and more.",
-            "Pass the tests for the B, A and International C, B and A licences: each opens more of the races.",
+            "Pass the tests for the B, A and International A licenses: each opens more of the races.",
         };
         float py0 = my0 + 370 * u, py1 = my1;
         uint32_t col = place_colour(p.kind);
@@ -1732,6 +1820,14 @@ void text_screen(FeCanvas& c) {
 
 }  // namespace
 
+const std::vector<FeString>& fe_strings() { return g_pstr_shown; }
+const std::vector<FeBox>& fe_boxes() { return g_box_shown; }
+const std::vector<FeSprite>& fe_sprites() { return g_spr_shown; }
+char fe_glyph_char(int u, int v, int w, int h) { return glyph_char(u, v, w, h); }
+std::vector<std::string> fe_wrap(const std::string& s, float cap, float width) { return wrap(s, cap, width); }
+std::string fe_upper(std::string s) { return upper(std::move(s)); }
+std::string fe_credits_text(uint32_t cr) { return credits_text(cr); }
+
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     int s = fe_screen();
     if (s == FE_NONE) return false;
@@ -1748,6 +1844,13 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_GT_HOME: gt_home(c); break;
     case FE_HOLD: hold_screen(c); break;
     case FE_TEXTSCR: text_screen(c); break;
+    case FE_GTSCR: gt_screen_build(c); break;
+    case FE_GTBRIEF: gt_brief_build(c); break;
+    case FE_GTPOST: gt_post_build(c); break;
+    case FE_GTRECORDS: gt_records_build(c); break;
+    case FE_GTCARD: gt_card_build(c); break;
+    case FE_GTFILES: gt_files_build(c); break;
+    case FE_GTKEYS: gt_keyboard_build(c); break;
     default: return false;
     }
     return true;

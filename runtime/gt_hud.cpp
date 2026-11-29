@@ -357,6 +357,10 @@ void gt_hud_commit(uint64_t) {
 
 // ---- text capture -------------------------------------------------------------
 
+void gt_brief_text(uint32_t ra, int x, int y, const std::string& s);   // gt_screens.cpp: the licence test briefing
+bool gt_card_drawing();                                                 // gt_screens.cpp: the memory card dialog
+void gt_card_string(uint32_t ra, int x, int y, const std::string& s);
+
 extern "C" void hook_font_size(CPU* c, RecompFunc orig) {
     font_size = (uint8_t)(c->r[4] & 3);
     orig(c);
@@ -384,6 +388,13 @@ extern "C" void hook_text_string(CPU* c, RecompFunc orig) {
         snprintf(b, sizeof b, "text: ra=%08x x=%d y=%d '%s'", ra, (int)c->r[6], (int)c->r[7], t.c_str());
         if (last != b) rt_log(0, "%s", b);
         last = b;
+    }
+    {   // the licence test briefing's strings (gt_screens.cpp redraws it)
+        uint32_t ra = c->r[31] == 0x8006CA20u ? mem_r32(c->r[29] + 24) : c->r[31];
+        if (ra == 0x80029560u || ra == 0x800295C8u || ra == 0x800291A4u || ra == 0x800292C0u || ra == 0x800296C4u) {
+            gt_brief_text(ra, (int)c->r[6], (int)c->r[7], read_str(mem_r32(c->r[29] + 16)));
+        }
+        if (gt_card_drawing()) gt_card_string(ra, (int)c->r[6], (int)c->r[7], read_str(mem_r32(c->r[29] + 16)));
     }
     if (!role) { orig(c); return; }
     std::string s = read_str(mem_r32(c->r[29] + 16));

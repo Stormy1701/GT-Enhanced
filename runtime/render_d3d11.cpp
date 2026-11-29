@@ -1542,6 +1542,13 @@ public:
             fe_clear(clip.clip_x0, clip.clip_y0, (int)cw, (int)ch);
             return;
         }
+        // GTMENU paints its screens' pictures in 256-texel tiles and never fills
+        // the frame: each opaque tile clears its rectangle instead (so only the
+        // 3D car drawn after it stays in the game's layer).
+        if (draw.textured && !draw.semi && fe_screen() == FE_GTSCR && x1 - x0 >= 120 && y1 - y0 >= 120) {
+            flush();
+            fe_clear((int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
+        }
         if (!draw.textured && n >= 3) {   // boxes, for the redrawn text screens
             uint32_t col = v[0].color & 0xFFFFFF;
             fe_note_box(x0 - clip.clip_x0, y0 - clip.clip_y0, x1 - clip.clip_x0, y1 - clip.clip_y0, col, draw.semi);
@@ -1573,6 +1580,8 @@ public:
             fe_note_sprite(key, f.x0, f.y0, f.x1, f.y1, (int)u0, (int)w0, (int)(u1 - u0), (int)(w1 - w0), v[0].color & 0xFFFFFF);
         }
     }
+    bool fe_clip = false;      // a clipped SPRITE op: draws stay inside fe_clip_rc
+    D3D11_RECT fe_clip_rc{};
     void fe_draw(const HwVtx* q, int n, ID3D11ShaderResourceView* srv, int blend_mode) {
         D3D11_MAPPED_SUBRESOURCE m;
         if (FAILED(ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
@@ -1591,6 +1600,7 @@ public:
         D3D11_VIEWPORT full{0, 0, (float)out_w, (float)out_h, 0, 1};
         ctx->RSSetViewports(1, &full);
         D3D11_RECT sc{0, 0, out_w, out_h};
+        if (fe_clip) sc = fe_clip_rc;
         ctx->RSSetScissorRects(1, &sc);
         float bf[4] = {0.5f, 0.5f, 0.5f, 0.5f};
         if (blend_mode == 4) bf[0] = bf[1] = bf[2] = bf[3] = 0.25f;
@@ -1670,9 +1680,15 @@ public:
                 float sx0 = op.s[0] * nx, sy0 = op.s[1] * ny, sx1 = op.s[2] * nx, sy1 = op.s[3] * ny;
                 float kx = (op.d[2] - op.d[0]) / std::max(1.0f, sx1 - sx0), ky = (op.d[3] - op.d[1]) / std::max(1.0f, sy1 - sy0);
                 float vx = 1024.0f / (float)out_w, vy = 512.0f / (float)out_h;
+                // clipped: every sprite over the source rect, cut to the destination
+                fe_clip = op.clip;
+                if (fe_clip)
+                    fe_clip_rc = {std::max(0, (int)std::floor(op.d[0])), std::max(0, (int)std::floor(op.d[1])),
+                                  std::min(out_w, (int)std::ceil(op.d[2])), std::min(out_h, (int)std::ceil(op.d[3]))};
                 for (const FeSpr& f : fe_spr_shown) {
                     float cx = (f.x0 + f.x1) * 0.5f, cy = (f.y0 + f.y1) * 0.5f;
-                    if (cx < sx0 || cx > sx1 || cy < sy0 || cy > sy1) continue;
+                    if (op.clip ? (f.x1 <= sx0 || f.x0 >= sx1 || f.y1 <= sy0 || f.y0 >= sy1)
+                                : (cx < sx0 || cx > sx1 || cy < sy0 || cy > sy1)) continue;
                     if (op.page >= 0 && (int)((f.v[0].tex & 15) | 0) != op.page) continue;
                     HwVtx q[6];
                     for (int i = 0; i < f.n; i++) {
@@ -1689,6 +1705,7 @@ public:
                         fe_draw(q, f.n, nullptr, 0);
                     }
                 }
+                fe_clip = false;
                 break;
             }
             }

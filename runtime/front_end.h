@@ -26,12 +26,14 @@ struct FeOp {
     float s[4] = {0, 0, 1, 1};   // IMAGE: uv rect; GAME / SPRITE: source rect in native display px
     float d[4] = {};             // destination rect, output px
     int page = -1;               // SPRITE: only sprites textured from this VRAM texture page x (x / 64)
+    bool clip = false;           // SPRITE: every sprite over the source rect, cut to the destination
+                                 //   (else only sprites centred in it, drawn whole)
 };
 
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD, FE_TEXTSCR };
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS };
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();
@@ -81,7 +83,8 @@ struct FeCanvas {
     void image(const std::string& name, float x0, float y0, float x1, float y1, uint32_t tint = 0xFFFFFFFF,
                float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
     void game(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1);
-    void sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page = -1);
+    void sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page = -1,
+                bool clip = false);
     void video(const std::string& course, float x0, float y0, float x1, float y1);   // remade course preview
 
     // components shared by every redrawn screen
@@ -119,6 +122,61 @@ bool custom_race_fe_build(FeCanvas& c);
 // name ("arcade_" / "2p_" / "rev_" prefixes allowed); dim for a locked course.
 // False when there is no outline for it.
 bool fe_course_map(FeCanvas& c, const std::string& course, float x0, float y0, float x1, float y1, bool dim = false);
+
+// ---- what the game drew on a redrawn screen (front_end.cpp) ----------------
+// Native display px (GTOS 320 x 240, GTMENU 640 x 480), colours 0xBBGGRR.
+struct FeString { std::string s; int x0, y0, x1, y1, cap; uint32_t bgr; };   // a string: glyph box, cap height
+struct FeBox { float x0, y0, x1, y1; uint32_t bgr; bool semi; };            // an untextured box
+struct FeSprite { std::string key; float x0, y0, x1, y1; int u, v, w, h; uint32_t bgr; };   // a textured sprite
+const std::vector<FeString>& fe_strings();
+const std::vector<FeBox>& fe_boxes();
+const std::vector<FeSprite>& fe_sprites();
+// The character a sprite of this texel rect is in the running program's fonts, 0 if none.
+char fe_glyph_char(int u, int v, int w, int h);
+// Word wrap to a width (upright face); upper case.
+std::vector<std::string> fe_wrap(const std::string& s, float cap, float width);
+std::string fe_upper(std::string s);
+// GT mode: the car in use (GTMENU garage), credits as the game writes them ("12,345 Cr.").
+struct FeGtCar {
+    bool ok = false;
+    std::string name, grade, code;   // code: 5 letters, the first the maker ("n18sn")
+    const char* logo = nullptr;
+    int count = 0;                   // fe_gt_current_car: cars in the garage
+    int id = -1, kg = 0, ps = 0;
+    uint32_t price = 0;              // new, credits
+};
+FeGtCar fe_gt_current_car();
+FeGtCar fe_gt_car(int id);                  // GTMENU car data, 0..177
+int fe_gt_car_id(const std::string& code);  // by code, -1 if none
+std::string fe_credits_text(uint32_t cr);
+
+// GT mode's own screens redrawn (gt_screens.cpp): the licence centre, machine
+// test and car wash. gt_screen_redrawn: the GTMENU screen id (0x800A7854) is one of them.
+bool gt_screen_redrawn(uint32_t id);
+// The dealers (gt_dealer.cpp): GTMENU's page now is a dealer page that is redrawn.
+bool gt_dealer_page();
+bool gt_dealer_showroom();   // ... and one with the game's 3D car (a car's info page)
+bool gt_dealer_build(FeCanvas& c);
+// The licence screens' parts (gt_screens.cpp): backdrop + header + credits / day /
+// car in use, and the EXIT (button `first`) + shortcut rail down the left.
+void gt_frame(FeCanvas& c, const char* art, float dim, const std::string& crumb, const std::string& title);
+void gt_rail(FeCanvas& c, int first, bool shortcuts);
+void gt_screen_build(FeCanvas& c);
+void gt_screens_vblank();
+// The licence test briefing GTMAIN shows before each test (its strings come
+// through gt_hud.cpp's string hook): up now, and drawn the new way.
+bool gt_brief_active();
+void gt_brief_build(FeCanvas& c);
+bool gt_post_active();             // GTMAIN: the menu after a licence test
+void gt_post_build(FeCanvas& c);
+bool gt_records_active();          // GTMAIN: the records after a licence test
+void gt_records_build(FeCanvas& c);
+bool gt_card_active();             // GTMAIN: the memory card dialog (Save Replay)
+void gt_card_build(FeCanvas& c);
+bool gt_files_active();            // GTMAIN: its file list
+void gt_files_build(FeCanvas& c);
+bool gt_keyboard_active();         // GTMAIN: its name entry
+void gt_keyboard_build(FeCanvas& c);
 
 // The animated HD loading screen (GTMAIN's loading, Custom Race's set-up).
 void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string& title, const std::string& sub);
