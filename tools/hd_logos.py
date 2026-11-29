@@ -6,6 +6,10 @@ and fitted to the square, made to read on the front end's dark panels.
   nissan honda acura mazda mitsubishi aston chevrolet toyota subaru dodge tvr
 
     py -3.12 tools/hd_logos.py build/bin/hd [--only nissan,tvr] [--size 512] [--sheet sheet.png]
+                                            [--src tools/logos] [--vector]
+
+A picture tools/logos/<maker>.png (any size, transparent background) takes the
+place of that maker's drawn emblem; --vector ignores the pictures.
 
 runtime/front_end.cpp shows them on the Arcade maker / car screens, Custom
 Race, GT mode's town map (dealers) and its current-car box.
@@ -366,7 +370,8 @@ EMBLEMS = {
 
 def fit(im, size, margin=0.06):
     """Crop to the drawing and centre it in the square with a margin."""
-    bb = im.getbbox()
+    a = im.getchannel('A').point(lambda v: 255 if v > 8 else 0)
+    bb = a.getbbox()
     if not bb:
         return im
     im = im.crop(bb)
@@ -384,14 +389,20 @@ def main():
     ap.add_argument('--only', default='')
     ap.add_argument('--size', type=int, default=512)
     ap.add_argument('--sheet', default='')
+    ap.add_argument('--src', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logos'))
+    ap.add_argument('--vector', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     names = [n for n in a.only.split(',') if n] or list(EMBLEMS)
     made = []
     for n in names:
-        c = Canvas(a.size)
-        EMBLEMS[n](c)
-        im = fit(c.image(a.size), a.size)
+        pic = os.path.join(a.src, n + '.png')
+        if not a.vector and os.path.exists(pic):
+            im = fit(Image.open(pic).convert('RGBA'), a.size)
+        else:
+            c = Canvas(a.size)
+            EMBLEMS[n](c)
+            im = fit(c.image(a.size), a.size)
         im.save(os.path.join(a.out, 'ui_logo_%s.png' % n))
         made.append((n, im))
         print('logo', n)
