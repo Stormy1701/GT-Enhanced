@@ -46,6 +46,9 @@ namespace {
 constexpr uint32_t OS_CTX_PTR = 0x80078638;
 constexpr uint32_t SCR_ARCADE = 0x8004E3F4, SCR_DIFF = 0x8004E410, SCR_MAKER = 0x8004E42C, SCR_CAR = 0x8004E448,
                    SCR_COURSE = 0x8004E464;
+// screens of text and buttons, redrawn from what they print (text_screen)
+constexpr uint32_t SCR_OPTIONS = 0x8004E82C, SCR_REPLAY_THEATER = 0x8004E894, SCR_MEMCARD = 0x8004DD3C;
+constexpr uint32_t SCR_2P_CARS = 0x8004E480;   // 2 player battle: both players' maker, car, style (split screen)
 constexpr uint32_t MENU_ARCADE = 0x8004E1A4, MENU_DIFF = 0x8004E22C, MENU_MAKER = 0x8004E204, MENU_CAR = 0x8004E4CC,
                    MENU_COURSE = 0x8004E2C4, MENU_STYLE = 0x8004E51C, MENU_TRANS = 0x8004E52C;
 constexpr uint32_t ARC_MODE = 0x80078881, ARC_DIFF = 0x80078882, ARC_MAKER = 0x80078883, ARC_CAR = 0x80078885;
@@ -138,6 +141,13 @@ ArcRec arc_rec(int maker, int car) {
 
 struct Str { int font, x, y; std::string s; };
 std::vector<Str> g_str_pending, g_str_shown;
+// with their drawn box and colour, and the game's untextured boxes (redrawn text screens)
+struct PStr { std::string s; int x0, y0, x1, y1, cap; uint32_t bgr; };
+struct PBox { float x0, y0, x1, y1; uint32_t bgr; bool semi; };
+std::vector<PStr> g_pstr_pending, g_pstr_shown;
+std::vector<PBox> g_box_pending, g_box_shown;
+struct PSpr { std::string key; float x0, y0, x1, y1; int u, v, w, h; uint32_t bgr; };
+std::vector<PSpr> g_spr_pending, g_spr_shown;
 
 // ---- screen state ---------------------------------------------------------------
 
@@ -179,9 +189,19 @@ int detect_base() {
     int depth = (int8_t)mem_r8(ctx + 256);
     if (depth < 1 || depth > 15) return FE_NONE;
     uint32_t top = mem_r32(ctx + 192 + 4 * (uint32_t)depth);
+    {   // debug: GT_SCRLOG=1 logs the GTOS screen stack's top as it changes
+        static const bool slog = getenv("GT_SCRLOG") != nullptr;
+        static uint32_t last_top = 0;
+        if (slog && top != last_top) {
+            rt_log(0, "gtos screen %08x depth %d (mode %d) at %llu", top, depth, mem_r8(ARC_MODE), (unsigned long long)vblank());
+            last_top = top;
+        }
+    }
     if (top == SCR_ARCADE) return FE_ARCADE;
+    if (top == SCR_OPTIONS || top == SCR_REPLAY_THEATER || top == SCR_MEMCARD || top == SCR_2P_CARS) return FE_TEXTSCR;
     int mode = mem_r8(ARC_MODE);
-    if (mode != 0 && mode != 1) return FE_NONE;   // two players and Hi-Fi keep the game's own screens
+    if (mode == 2 && top == SCR_COURSE) return FE_COURSE;   // 2 player battle's course select is the same screen
+    if (mode != 0 && mode != 1) return FE_NONE;   // Hi-Fi keeps the game's own screens   // two players and Hi-Fi keep the game's own screens
     switch (top) {
     case SCR_DIFF: return FE_DIFFICULTY;
     case SCR_MAKER: return FE_MAKER;
@@ -266,7 +286,7 @@ int fe_screen() {
 // Back) there.
 bool fe_circle_is_back() {
     int s = fe_screen();
-    return s == FE_ARCADE || s == FE_DIFFICULTY || s == FE_MAKER || s == FE_CAR || s == FE_COURSE;
+    return s == FE_ARCADE || s == FE_DIFFICULTY || s == FE_MAKER || s == FE_CAR || s == FE_COURSE || s == FE_TEXTSCR;
 }
 
 // A screen that shows the game's car showroom (the car screen, Custom Race).
@@ -313,12 +333,109 @@ void fe_note_text(int font, int x, int y, const char* s) {
     if (g_str_pending.size() < 256) g_str_pending.push_back({font, x, y, s});
 }
 
+void fe_note_string(const char* s, int x0, int y0, int x1, int y1, int cap, uint32_t bgr) {
+    if (g_pstr_pending.size() < 256 && s && *s) g_pstr_pending.push_back({s, x0, y0, x1, y1, cap, bgr});
+}
+void fe_note_box(float x0, float y0, float x1, float y1, uint32_t bgr, bool semi) {
+    if (g_box_pending.size() >= 256) return;
+    if (!g_box_pending.empty()) {   // a quad arrives as two triangles
+        const PBox& b = g_box_pending.back();
+        if (b.x0 == x0 && b.y0 == y0 && b.x1 == x1 && b.y1 == y1 && b.bgr == bgr) return;
+    }
+    g_box_pending.push_back({x0, y0, x1, y1, bgr, semi});
+}
+
+void fe_note_sprite(const char* key, float x0, float y0, float x1, float y1, int u, int v, int w, int h, uint32_t bgr) {
+    if (g_spr_pending.size() < 512) g_spr_pending.push_back({key, x0, y0, x1, y1, u, v, w, h, bgr});
+}
+
+namespace {
+// GTOS's glyph tables (8 bytes per character code: u, v, w, h, then the
+// layout word): letters the game lays out once into packets and re-links
+// every frame never pass its string printer, so their sprites are turned back
+// into characters by their texel rectangle.
+constexpr uint32_t GLYPH_TABLES[2] = {0x8005B704u, 0x80061004u};
+char glyph_char(int u, int v, int w, int h) {
+    if (strcmp(module(), "gtos") != 0) return 0;
+    for (uint32_t tab : GLYPH_TABLES)
+        for (int ch = 33; ch < 127; ch++) {
+            uint32_t e = mem_r32(tab + 8 * (uint32_t)ch);
+            if (!(e >> 24)) continue;
+            int eu = e & 255, ev = (e >> 8) & 255, ew = (e >> 16) & 255, eh = (int)(e >> 24);
+            if (std::abs(eu - u) <= 1 && std::abs(ev - v) <= 1 && std::abs(ew - w) <= 1 && std::abs(eh - h) <= 1) return (char)ch;
+        }
+    return 0;
+}
+}  // namespace
+
+// The frame's untagged glyph sprites as strings (letters on one line, in order, gaps
+// of more than a letter's height start a new word group): appended to g_pstr_*.
+static void glyph_strings(const std::vector<PSpr>& spr, std::vector<PStr>& out) {
+    struct G { float x0, y0, x1, y1; char ch; uint32_t bgr; };
+    std::vector<G> g;
+    for (const PSpr& p : spr) {
+        bool tagged = false;
+        for (const PStr& t : out) tagged |= p.x0 >= t.x0 - 1 && p.x1 <= t.x1 + 1 && p.y0 >= t.y0 - 1 && p.y1 <= t.y1 + 1;
+        if (tagged || p.h > 32 || p.w > 32) continue;
+        char ch = glyph_char(p.u, p.v, p.w, p.h);
+        if (ch) g.push_back({p.x0, p.y0, p.x1, p.y1, ch, p.bgr});
+    }
+    std::sort(g.begin(), g.end(), [](const G& a, const G& b) {
+        float ya = (a.y0 + a.y1) * 0.5f, yb = (b.y0 + b.y1) * 0.5f;
+        if (std::fabs(ya - yb) > 4) return ya < yb;
+        return a.x0 < b.x0;
+    });
+    for (size_t i = 0; i < g.size();) {
+        size_t j = i + 1;
+        float h = g[i].y1 - g[i].y0;
+        PStr s{std::string(1, g[i].ch), (int)g[i].x0, (int)g[i].y0, (int)g[i].x1, (int)g[i].y1, (int)(h * 0.72f), g[i].bgr};
+        float last = g[i].x1;
+        while (j < g.size() && std::fabs((g[j].y0 + g[j].y1) - (g[i].y0 + g[i].y1)) * 0.5f <= 4 && g[j].x0 - last < h * 1.6f) {
+            if (g[j].x0 - last > std::max(2.5f, h * 0.16f)) s.s += ' ';
+            s.s += g[j].ch;
+            last = g[j].x1;
+            s.x1 = std::max(s.x1, (int)g[j].x1);
+            s.y0 = std::min(s.y0, (int)g[j].y0);
+            s.y1 = std::max(s.y1, (int)g[j].y1);
+            j++;
+        }
+        out.push_back(s);
+        i = j;
+    }
+}
+
 void fe_frame_done() {
+    {   // debug: GT_SPRLOG=1 logs each new sprite key on the redrawn text screens
+        static const bool sl = getenv("GT_SPRLOG") != nullptr;
+        static std::vector<std::string> seen;
+        if (sl && fe_screen() == FE_TEXTSCR)
+            for (const PSpr& p : g_spr_pending) {
+                bool glyph = false;
+                for (const PStr& t : g_pstr_pending)
+                    glyph |= p.x0 >= t.x0 - 1 && p.x1 <= t.x1 + 1 && p.y0 >= t.y0 - 1 && p.y1 <= t.y1 + 1;
+                std::string k = p.key + (glyph ? "" : "");
+                if (glyph || std::find(seen.begin(), seen.end(), k) != seen.end()) continue;
+                seen.push_back(k);
+                rt_log(0, "fe sprite %s at %.0f,%.0f-%.0f,%.0f v%llu", p.key.c_str(), p.x0, p.y0, p.x1, p.y1, (unsigned long long)vblank());
+            }
+    }
     static const bool log = getenv("GT_FELOG") != nullptr;
     if (log && vblank() % 120 < 2)
         for (const Str& s : g_str_pending) rt_log(0, "fe text f%d (%d,%d) '%s'", s.font, s.x, s.y, s.s.c_str());
     if (!g_str_pending.empty() || fe_screen() == FE_NONE) g_str_shown.swap(g_str_pending);
     g_str_pending.clear();
+    if (!g_pstr_pending.empty() || fe_screen() == FE_NONE) {
+        g_pstr_shown.swap(g_pstr_pending);
+        g_box_shown.swap(g_box_pending);
+        g_spr_shown.swap(g_spr_pending);
+        if (fe_screen() == FE_TEXTSCR) glyph_strings(g_spr_shown, g_pstr_shown);
+        static const bool gl = getenv("GT_GLYPHLOG") != nullptr;   // debug: the strings of the redrawn text screens
+        if (gl && fe_screen() == FE_TEXTSCR && vblank() % 120 < 2)
+            for (const PStr& p : g_pstr_shown) rt_log(0, "fe str '%s' %d,%d-%d,%d cap %d col %06x", p.s.c_str(), p.x0, p.y0, p.x1, p.y1, p.cap, p.bgr);
+    }
+    g_pstr_pending.clear();
+    g_box_pending.clear();
+    g_spr_pending.clear();
 }
 
 const char* fe_maker_logo(const char* name) {
@@ -442,9 +559,10 @@ void FeCanvas::video(const std::string& course, float x0, float y0, float x1, fl
     layer();
 }
 
-void FeCanvas::sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1) {
+void FeCanvas::sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page) {
     FeOp op;
     op.kind = FeOp::SPRITE;
+    op.page = page;
     op.s[0] = sx0; op.s[1] = sy0; op.s[2] = sx1; op.s[3] = sy1;
     op.d[0] = dx0; op.d[1] = dy0; op.d[2] = dx1; op.d[3] = dy1;
     ops->push_back(std::move(op));
@@ -610,6 +728,7 @@ const char* mode_name() {
     switch (mem_r8(ARC_MODE)) {
     case 0: return "SINGLE RACE";
     case 1: return "TIME TRIAL";
+    case 2: return "2 PLAYER BATTLE";
     }
     return "ARCADE";
 }
@@ -690,12 +809,18 @@ void arcade_menu(FeCanvas& c) {
         const char* title = nullptr; const char* desc = "";
         for (auto& d : kDesc)
             if (items[(size_t)cur].label == d.key) { title = d.title; desc = d.desc; }
+        // everything is open with unlock_all: no bonus courses left to win
+        std::string desc_s = desc;
+        if (g_cfg.unlock_all_tracks) {
+            size_t w = desc_s.find(" Win at every difficulty");
+            if (w != std::string::npos) desc_s.erase(w);
+        }
         float px1 = c.X1 - 96 * u, px0 = px1 - 600 * u, py0 = c.H - 420 * u;
         c.slant(px0, py0, px1, py0 + 250 * u, 0, PANEL, PANEL_D, 1.5f * u);
         c.rect(px0, py0, px0 + 8 * u, py0 + 250 * u, accent((size_t)cur), accent((size_t)cur));
         c.text(title ? title : upper(items[(size_t)cur].label), px0 + 40 * u, py0 + 52 * u, 30 * u, WHITE, SOFT, -1, 0);
         float ty = py0 + 108 * u;
-        for (const std::string& l : wrap(desc, 22 * u, px1 - px0 - 80 * u)) {
+        for (const std::string& l : wrap(desc_s, 22 * u, px1 - px0 - 80 * u)) {
             c.text(l, px0 + 40 * u, ty, 22 * u, SOFT, SOFT, -1, 1);
             ty += 40 * u;
         }
@@ -911,6 +1036,20 @@ void course_screen(FeCanvas& c) {
         if (rec[r][0] == "No Records") return std::string("No record");
         return rec[r][0] + (rec[r][1].empty() ? "" : "   " + rec[r][1]);
     };
+    // the game prints the old course's name and length for a few frames after a change
+    static int last_cur = -1;
+    static uint64_t changed_at = 0;
+    if (cur != last_cur) { last_cur = cur; changed_at = c.t; }
+    static std::string known_name[16], known_len[16];   // as the game printed them once settled
+    if (cur >= 0 && cur < 16) {
+        if (c.t - changed_at >= 16) {
+            if (!name.empty()) known_name[cur] = name;
+            if (!len.empty()) known_len[cur] = len;
+        } else {
+            name = known_name[cur];
+            len = known_len[cur];
+        }
+    }
     if (name.empty() && cur >= 0 && cur < (int)items.size()) name = upper(items[(size_t)cur].label);
     // title strip: number, name, length, arrows
     float cy = 262 * u, cx = c.X0 + 960 * u;
@@ -941,7 +1080,9 @@ void course_screen(FeCanvas& c) {
     }
     c.layer();
     c.rect(vx0 - 8 * u, top - 8 * u, vx1 + 8 * u, top + vh + 8 * u, PANEL, PANEL_D);
-    c.sprite(144, 86, 306, 170, vx0, top, vx1, top + vh);
+    // the preview stream's frame only (VRAM x 448, page 7): while the stream restarts the game draws
+    // its course map sprite there
+    c.sprite(144, 86, 306, 170, vx0, top, vx1, top + vh, 7);
     c.video(arcade_course_file(cur), vx0, top, vx1, top + vh);   // a remade preview over the game's, if there is one
     c.layer();
     if (locked) {
@@ -1001,10 +1142,11 @@ void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string
     c.rect(0, 0, c.W, 120 * u, rgba(0, 0, 0, 140), rgba(0, 0, 0, 0));
     // title block, bottom left
     float x = c.X0 + 120 * u, y = c.H - 300 * u;
-    c.slant(x - 40 * u, y - 46 * u, x - 26 * u, y + 110 * u, 18 * u, ACCENT, ACCENT_D);
+    // (the title's descenders reach ~0.35 cap below it: the sub-title sits clear of them)
+    c.slant(x - 40 * u, y - 46 * u, x - 26 * u, y + 130 * u, 18 * u, ACCENT, ACCENT_D);
     c.text(kicker, x, y - 22 * u, 24 * u, rgba(255, 112, 28, fa), rgba(255, 150, 80, fa), -1, 1);
     c.text(title, x - 4 * u, y + 34 * u, 64 * u, rgba(255, 255, 255, fa), rgba(206, 214, 230, fa), -1, 0, 0, 4 * u);
-    if (!sub.empty()) c.text(sub, x, y + 96 * u, 26 * u, rgba(214, 220, 232, fa), rgba(214, 220, 232, fa), -1, 1);
+    if (!sub.empty()) c.text(sub, x, y + 116 * u, 26 * u, rgba(214, 220, 232, fa), rgba(214, 220, 232, fa), -1, 1);
     // driving tips, changing every 7 s with a short fade
     static const char* kTips[] = {
         "Brake in a straight line, then turn in: tyres have only so much grip to share.",
@@ -1459,6 +1601,135 @@ void gt_home(FeCanvas& c) {
     c.footer({{3, "Move"}, {0, "Enter"}});
 }
 
+// ---- screens of text and buttons: Options, Replay Theater, memory card ----------------
+//
+// The game runs these screens as they are; what they print (gt_hud.cpp
+// hook_front_text: each string with its glyph box, cap height and colour,
+// which also carries the highlight) and the untextured boxes they draw
+// (buttons, the selected slot, value bars: render_d3d11.cpp fe_2d) are laid
+// out again over the new backdrop: the native 320 x 240 picture is mapped
+// into a 4:3 panel, the title becomes the header, colours keep their role.
+
+uint32_t role_colour(uint32_t bgr, bool text) {
+    int r = bgr & 255, g = (bgr >> 8) & 255, b = (bgr >> 16) & 255;
+    if (text && std::max({r, g, b}) <= 0x80) r = std::min(255, r * 2), g = std::min(255, g * 2), b = std::min(255, b * 2);   // 0x80 = as drawn
+    int mx = std::max({r, g, b}), mn = std::min({r, g, b});
+    if (mx < 40) return text ? FAINT : rgba(10, 12, 16, 230);
+    if (mx - mn < 40) return text ? (mx > 150 ? WHITE : SOFT) : rgba(255, 255, 255, 40);   // white / grey
+    if (b > r && b > g) return text ? rgba(120, 170, 255) : ACCENT;                     // blue: the selection
+    if (r > g * 2 && r > b * 2) return text ? ACCENT : rgba(214, 34, 34);                 // red
+    if (r > b * 2 && g > b) return text ? rgba(255, 186, 0) : rgba(255, 186, 0);          // orange / yellow
+    if (g > r && g > b) return text ? rgba(70, 210, 140) : rgba(40, 170, 110);            // green
+    return text ? SOFT : rgba(255, 255, 255, 40);
+}
+
+// 2 player battle's car screen: both players choose on one screen, player 1
+// above, player 2 below. Laid out the same way, over the showroom: the game's
+// 3D cars, its maker emblems and car-name pictures (sprites that are not
+// letters) re-placed with the picture, the letters in the HD font.
+void two_player_screen(FeCanvas& c) {
+    float u = c.u;
+    c.backdrop("fe_garage", 0.25f);
+    c.header("ARCADE  /  2 PLAYER BATTLE", "CARS");
+    float k = 3.0f * u, cx = c.X0 + 960 * u, top = 205 * u;
+    auto X = [&](float x) { return cx + (x - 160.0f) * k; };
+    auto Y = [&](float y) { return top + y * k; };
+    // a panel per player
+    for (int pl = 0; pl < 2; pl++) {
+        float y0 = Y(pl * 120.0f) + (pl ? 8 * u : 0), y1 = Y(pl * 120.0f + 120.0f) - (pl ? 0 : 8 * u);
+        c.slant(X(0) - 30 * u, y0, X(320) + 30 * u, y1, 0, rgba(14, 16, 22, 150), rgba(6, 7, 10, 190), 1.5f * u);
+        uint32_t col = pl ? rgba(40, 110, 255) : ACCENT;
+        c.rect(X(0) - 30 * u, y0, X(0) - 22 * u, y1, col, col);
+        c.text(pl ? "PLAYER 2" : "PLAYER 1", X(0) - 10 * u, y0 + 26 * u, 20 * u, col, col, -1, 1);
+    }
+    c.game(0, 0, 320, 240, X(0), Y(0), X(320), Y(240));   // the cars
+    c.layer();
+    for (const PBox& b : g_box_shown) {
+        if (b.x1 - b.x0 > 300 || b.x1 - b.x0 < 1) continue;
+        uint32_t col = role_colour(b.bgr, false);
+        float x0 = X(b.x0), x1 = X(b.x1), y0 = Y(b.y0), y1 = Y(b.y1);
+        if (y1 - y0 < 3 * u) { c.rect(x0, y0, x1, y0 + 2 * u, (col & 0x00FFFFFFu) | 0x80000000u, (col & 0x00FFFFFFu) | 0x30000000u); continue; }
+        c.slant(x0, y0, x1, y1, (y1 - y0) * 0.22f, col, col, 1.2f * u);
+    }
+    // emblems, car names, arrows: the game's pictures where they were
+    for (const PSpr& p : g_spr_shown) {
+        if (p.x1 - p.x0 > 200 || p.y1 - p.y0 > 120 || p.x1 <= p.x0) continue;
+        if (p.w <= 32 && p.h <= 32 && glyph_char(p.u, p.v, p.w, p.h)) continue;   // a letter: drawn as text
+        bool in_text = false;   // a printed string's glyph
+        for (const PStr& t : g_pstr_shown) in_text |= p.x0 >= t.x0 - 1 && p.x1 <= t.x1 + 1 && p.y0 >= t.y0 - 1 && p.y1 <= t.y1 + 1;
+        if (in_text) continue;
+        c.sprite(p.x0, p.y0, p.x1, p.y1, X(p.x0), Y(p.y0), X(p.x1), Y(p.y1));
+    }
+    c.layer();
+    for (const PStr& p : g_pstr_shown) {
+        if (p.s == "PLAYER 1" || p.s == "PLAYER 2") continue;
+        float mid = (p.x0 + p.x1) * 0.5f, cap = std::max(14 * u, p.cap * k * 0.95f);
+        uint32_t col = role_colour(p.bgr, true);
+        float y = Y((p.y0 + p.y1) * 0.5f);
+        if (std::fabs(mid - 160.0f) < 6.0f) c.text(p.s, X(mid), y, cap, col, col, 0, 1, 0, 2 * u);
+        else c.text(p.s, X((float)p.x0), y, cap, col, col, -1, 1, 0, 2 * u);
+    }
+    c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
+}
+
+void text_screen(FeCanvas& c) {
+    float u = c.u;
+    uint32_t ctx = mem_r32(OS_CTX_PTR);
+    uint32_t top = ram_ptr(ctx) ? mem_r32(ctx + 192 + 4 * (uint32_t)std::clamp((int)(int8_t)mem_r8(ctx + 256), 0, 15)) : 0;
+    if (top == SCR_2P_CARS) { two_player_screen(c); return; }
+    const char* crumb = top == SCR_OPTIONS ? "GRAN TURISMO" : top == SCR_REPLAY_THEATER ? "GRAN TURISMO" : "MEMORY CARD";
+    c.backdrop(top == SCR_REPLAY_THEATER ? "fe_course" : "fe_menu", 0.35f);
+    // the title: the biggest string near the top
+    const PStr* title = nullptr;
+    for (const PStr& p : g_pstr_shown)
+        if (p.y0 < 44 && (!title || p.cap > title->cap)) title = &p;
+    c.header(crumb, title ? upper(title->s) : std::string(top == SCR_OPTIONS ? "OPTIONS" : "REPLAY THEATER"));
+    // the native picture below the title, mapped into a panel
+    float k = 3.4f * u, cx = c.X0 + 960 * u;
+    auto X = [&](float x) { return cx + (x - 160.0f) * k; };
+    auto Y = [&](float y) { return 230 * u + (y - 44.0f) * k; };
+    float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
+    for (const PStr& p : g_pstr_shown) {
+        if (&p == title) continue;
+        bx0 = std::min(bx0, (float)p.x0); bx1 = std::max(bx1, (float)p.x1);
+        by0 = std::min(by0, (float)p.y0); by1 = std::max(by1, (float)p.y1);
+    }
+    for (const PBox& b : g_box_shown) {
+        if (b.y1 < 44 || b.x1 - b.x0 > 300) continue;
+        bx0 = std::min(bx0, b.x0); bx1 = std::max(bx1, b.x1);
+        by0 = std::min(by0, b.y0); by1 = std::max(by1, b.y1);
+    }
+    if (bx1 > bx0) {
+        float px0 = std::min(X(bx0) - 60 * u, cx - 560 * u), px1 = std::max(X(bx1) + 60 * u, cx + 560 * u);
+        float py0 = Y(by0) - 40 * u, py1 = Y(by1) + 40 * u;
+        c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
+        c.rect(px0, py0, px0 + 8 * u, py1, ACCENT, ACCENT_D);
+    }
+    // boxes: the selection and buttons as cards, bars as segments
+    for (const PBox& b : g_box_shown) {
+        if (b.y1 < 44 || b.x1 - b.x0 > 300 || b.x1 - b.x0 < 1) continue;
+        uint32_t col = role_colour(b.bgr, false);
+        float x0 = X(b.x0), x1 = X(b.x1), y0 = Y(b.y0), y1 = Y(b.y1);
+        if (y1 - y0 < 3 * u) {   // a rule
+            c.rect(x0, y0, x1, y0 + 2 * u, (col & 0x00FFFFFFu) | 0x80000000u, (col & 0x00FFFFFFu) | 0x30000000u);
+            continue;
+        }
+        if (b.semi) col = (col & 0x00FFFFFFu) | 0x90000000u;
+        c.slant(x0, y0, x1, y1, (y1 - y0) * 0.22f, col, col, 1.2f * u);
+    }
+    // the strings: centred ones stay centred
+    for (const PStr& p : g_pstr_shown) {
+        if (&p == title) continue;
+        float mid = (p.x0 + p.x1) * 0.5f, cap = std::max(14 * u, p.cap * k * 0.95f);
+        bool centred = std::fabs(mid - 160.0f) < 6.0f;
+        uint32_t col = role_colour(p.bgr, true);
+        float y = Y((p.y0 + p.y1) * 0.5f);
+        if (centred) c.text(p.s, X(mid), y, cap, col, col, 0, 1, 0, 2 * u);
+        else c.text(p.s, X((float)p.x0), y, cap, col, col, -1, 1, 0, 2 * u);
+    }
+    c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
+}
+
 }  // namespace
 
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
@@ -1476,6 +1747,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_TITLE: title_screen(c); break;
     case FE_GT_HOME: gt_home(c); break;
     case FE_HOLD: hold_screen(c); break;
+    case FE_TEXTSCR: text_screen(c); break;
     default: return false;
     }
     return true;

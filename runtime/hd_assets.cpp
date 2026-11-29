@@ -112,7 +112,7 @@ inline void c15_rgba(uint16_t c, uint8_t* o) {
 
 }  // namespace
 
-// An RGBA image written as a PNG (photo mode, render_d3d11.cpp).
+// An RGBA image written as a PNG.
 bool hd_write_png(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h) { return write_png(path, rgba, w, h); }
 
 // A BGRA image (any pitch) scaled to ow x oh and written as a JPEG (frame

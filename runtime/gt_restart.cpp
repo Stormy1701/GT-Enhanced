@@ -36,8 +36,7 @@ constexpr uint32_t MENU_CURSOR = 0x8008FC35u;
 constexpr uint32_t EXIT_CODE = 0x800B63F0u;
 constexpr uint32_t EXT_PAUSE = 0x809F8000u;            // list copy (16 bytes) + name
 constexpr uint32_t EXT_PAUSE_NAME = EXT_PAUSE + 0x20;
-constexpr uint32_t EXT_PHOTO_NAME = EXT_PAUSE + 0x30;  // "Photo mode" (replays, gt_photo.cpp)
-constexpr uint8_t ID_CONTINUE = 1, ID_PIT = 2, ID_EXIT = 3, ID_RESTART = 8, ID_PHOTO = 9;
+constexpr uint8_t ID_CONTINUE = 1, ID_PIT = 2, ID_EXIT = 3, ID_RESTART = 8;
 bool restart_pending;
 int restart_full = -1;   // saved mode byte while the pit path is steered to the full set-up
 constexpr uint32_t RACE_MODE = 0x800CB825u;
@@ -47,17 +46,12 @@ bool g_pause_restart = true;   // option (input.cpp: game.restart_option)
 namespace {
 
 struct NamePatch {
-    uint32_t saved, saved_photo;
+    uint32_t saved;
     NamePatch() {
         saved = mem_r32(MENU_NAMES + 4 * ID_RESTART);
-        saved_photo = mem_r32(MENU_NAMES + 4 * ID_PHOTO);
         mem_w32(MENU_NAMES + 4 * ID_RESTART, EXT_PAUSE_NAME);
-        mem_w32(MENU_NAMES + 4 * ID_PHOTO, EXT_PHOTO_NAME);
     }
-    ~NamePatch() {
-        mem_w32(MENU_NAMES + 4 * ID_PHOTO, saved_photo);
-        mem_w32(MENU_NAMES + 4 * ID_RESTART, saved);
-    }
+    ~NamePatch() { mem_w32(MENU_NAMES + 4 * ID_RESTART, saved); }
 };
 
 void put_name(uint32_t at, const char* name) {
@@ -75,29 +69,19 @@ bool list_has(uint32_t list, uint8_t id) {
 }  // namespace
 
 
-bool gt_photo_replay();   // gt_photo.cpp: replay playback
-
 // Insert Restart before Exit in the current item list (a copy in extension
-// RAM). A replay gets Continue / Photo mode / Exit instead (gt_photo.cpp).
+// RAM). A replay keeps the game's own behaviour (Start ends it).
 void add_restart() {
     uint32_t list = mem_r32(MENU_LIST_PTR);
     if ((list < 0x80010000u || list >= 0x80200000u) && list != EXT_PAUSE) return;
     put_name(EXT_PAUSE_NAME, "Restart");
-    put_name(EXT_PHOTO_NAME, "Photo mode");
-    if (gt_photo_replay()) {
-        if (list == EXT_PAUSE && mem_r8(list) == ID_CONTINUE && mem_r8(list + 1) == ID_PHOTO) return;
-        const uint8_t items[] = {ID_CONTINUE, ID_PHOTO, ID_EXIT, 0};
-        for (int i = 0; i < 4; i++) mem_w8(EXT_PAUSE + i, items[i]);
-        mem_w32(MENU_LIST_PTR, EXT_PAUSE);
-        return;
-    }
     // the race's own items (the copy may still hold the last replay's or race's extras)
     uint8_t ids[16];
     int k = 0;
     for (int i = 0; i < 15; i++) {
         uint8_t v = (uint8_t)mem_r8(list + i);
         if (!v) break;
-        if (v != ID_RESTART && v != ID_PHOTO) ids[k++] = v;
+        if (v != ID_RESTART) ids[k++] = v;
     }
     bool want = g_pause_restart && std::find(ids, ids + k, ID_EXIT) != ids + k;
     if (list != EXT_PAUSE && (!want || list_has(list, ID_RESTART))) return;
@@ -147,19 +131,14 @@ void gt_pause_relayout(CPU* c) {
 
 // For 0x8002D198 (the menu drawer, gt_hud.cpp's hook): names in place while it prints.
 void pause_draw_names(bool on) {
-    static uint32_t saved, saved_photo;
+    static uint32_t saved;
     if (on) {
         saved = mem_r32(MENU_NAMES + 4 * ID_RESTART);
-        saved_photo = mem_r32(MENU_NAMES + 4 * ID_PHOTO);
         mem_w32(MENU_NAMES + 4 * ID_RESTART, EXT_PAUSE_NAME);
-        mem_w32(MENU_NAMES + 4 * ID_PHOTO, EXT_PHOTO_NAME);
     } else {
-        mem_w32(MENU_NAMES + 4 * ID_PHOTO, saved_photo);
         mem_w32(MENU_NAMES + 4 * ID_RESTART, saved);
     }
 }
-
-bool gt_photo_pause_input(CPU* c, RecompFunc orig);   // gt_photo.cpp: replay pause + photo mode
 
 // 0x8002CF4C () pause / menu input, once per frame of the race.
 extern "C" void hook_pause_input(CPU* c, RecompFunc orig) {
@@ -174,7 +153,6 @@ extern "C" void hook_pause_input(CPU* c, RecompFunc orig) {
                    mem_r8(list + 2), mem_r8(list + 3), mem_r8(list + 4));
         last = open * 100 + cur;
     }
-    if (gt_photo_pause_input(c, orig)) return;
     bool on_restart = list == EXT_PAUSE && cur >= 0 && cur < 16 && mem_r8(list + cur) == ID_RESTART;
     if (!on_restart) { orig(c); return; }
     uint8_t code0 = (uint8_t)mem_r8(EXIT_CODE);

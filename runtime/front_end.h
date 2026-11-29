@@ -25,12 +25,13 @@ struct FeOp {
     uint32_t tint = 0xFFFFFFFF;  // IMAGE: colour multiplier (0xAABBGGRR, alpha = opacity)
     float s[4] = {0, 0, 1, 1};   // IMAGE: uv rect; GAME / SPRITE: source rect in native display px
     float d[4] = {};             // destination rect, output px
+    int page = -1;               // SPRITE: only sprites textured from this VRAM texture page x (x / 64)
 };
 
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD };
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR };
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();
@@ -41,6 +42,13 @@ const char* fe_maker_logo(const char* name);
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h);
 // A front-end string the game printed (GTOS string printer, gt_hud.cpp): font, native x, y.
 void fe_note_text(int font, int x, int y, const char* s);
+// The same string with where the game drew it: glyph box (native px), cap height, colour (0xBBGGRR).
+void fe_note_string(const char* s, int x0, int y0, int x1, int y1, int cap, uint32_t bgr);
+// An untextured 2D box the game drew on a redrawn screen (native px, colour 0xBBGGRR).
+void fe_note_box(float x0, float y0, float x1, float y1, uint32_t bgr, bool semi);
+// A textured 2D sprite the game drew on a redrawn screen: its texture key (tpage / clut /
+// texel rect) and native rect.
+void fe_note_sprite(const char* key, float x0, float y0, float x1, float y1, int u, int v, int w, int h, uint32_t bgr);
 // The renderer finished a frame that drew something (the strings seen become current).
 void fe_frame_done();
 // A VRAM upload of w x h (the title screen's items mark the title).
@@ -73,7 +81,7 @@ struct FeCanvas {
     void image(const std::string& name, float x0, float y0, float x1, float y1, uint32_t tint = 0xFFFFFFFF,
                float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
     void game(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1);
-    void sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1);
+    void sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page = -1);
     void video(const std::string& course, float x0, float y0, float x1, float y1);   // remade course preview
 
     // components shared by every redrawn screen

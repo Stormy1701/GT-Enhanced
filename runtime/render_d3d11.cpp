@@ -13,8 +13,6 @@
 #include <vector>
 #include "gameplay.h"
 bool hd_write_png(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h);
-bool gt_photo_take(std::string& path);                        // gt_photo.cpp: a photo-mode picture is due
-void gt_photo_saved(const std::string& path, bool ok);
 bool write_jpeg_scaled(const std::string& path, const uint8_t* bgra, int w, int h, int pitch, int ow, int oh, float quality);
 #include "preview_video.h"
 #include "hd_assets.h"
@@ -631,6 +629,8 @@ public:
     }
     // A textured primitive whose texels come from replaced artwork is drawn
     // from the HD image: uv becomes normalised image coordinates.
+    struct BootFade { uint64_t at = ~0ull; int lvl = 0; } boot_fade[2];   // NOTICE, publisher card: last drawn, level
+    bool s_raw_off = false;   // this prim's raw colour was replaced (boot fade)
     bool push_hd(HwVtx* v, int n, const RState& s, const RECT& sc) {
         HdAssets::Hit h;
         float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
@@ -639,17 +639,40 @@ public:
             y0 = std::min(y0, v[i].y); y1 = std::max(y1, v[i].y);
         }
         if (!hd.lookup(s, soft->vram(), h, x0, y0, x1, y1)) return false;
+        s_raw_off = false;
         if ((h.key >> 32) == 0xc7ee5904ull) pad_screen_seen = true;   // "Controller" header icon
+        // The boot EXE cross-fades the publisher card into NOTICE (NOTICE drawn
+        // additively over it), so the card's text shows through the notice.
+        // Made a dip through black instead: only the brighter of the two is
+        // drawn, at the difference of their levels (card out, then NOTICE in).
+        if (h.key == 0x83503b07943f1484ull || h.key == 0xbe7f19a5ad34b160ull) {
+            int me = h.key == 0x83503b07943f1484ull ? 0 : 1;
+            int lvl = 0;
+            for (int k = 0; k < 3; k++) lvl = std::max(lvl, s.raw ? 128 : (int)((v[0].color >> (8 * k)) & 255));
+            boot_fade[me] = {presents, lvl};
+            const BootFade& o = boot_fade[1 - me];
+            int other = o.at != ~0ull && presents - o.at <= 2 ? o.lvl : 0;
+            if (other > 0) {
+                if (lvl <= other) return true;
+                float k = (float)(lvl - other) / (float)lvl;
+                for (int i = 0; i < n; i++) {
+                    uint32_t c = s.raw ? 0x808080u : v[i].color, out = 0xFF000000u;
+                    for (int ch = 0; ch < 3; ch++) out |= (uint32_t)std::lround(((c >> (8 * ch)) & 255) * k) << (8 * ch);
+                    v[i].color = out;
+                }
+                s_raw_off = s.raw;
+            }
+        }
         bool tinted = h.tint[0] != 1.0f || h.tint[1] != 1.0f || h.tint[2] != 1.0f;
         // a raw (unmodulated) sprite becomes modulated by its tint: 128 = 1.0
-        uint32_t tex = pack_tex(s, F_HD | (s.raw && !tinted ? F_RAW : 0));
+        uint32_t tex = pack_tex(s, F_HD | (s.raw && !tinted && !s_raw_off ? F_RAW : 0));
         uint32_t mode = s.semi ? 1 + s.semi_mode : 0;
         // The name-entry keyboard (tools/hd_art.py keyboard()) is drawn with
         // its own alpha: the PS1's B/2 + F/2 would leave it half see-through.
         if ((h.key >> 32) == 0xed42bbb4ull && mode == 1) mode = 0;
         for (int i = 0; i < n; i++) {
             if (tinted) {
-                uint32_t c = s.raw ? 0x808080u : v[i].color;
+                uint32_t c = s.raw && !s_raw_off ? 0x808080u : v[i].color;
                 uint32_t out = 0xFF000000u;
                 for (int k = 0; k < 3; k++) {
                     float ch = (float)((c >> (8 * k)) & 255) * h.tint[k];
@@ -1519,6 +1542,11 @@ public:
             fe_clear(clip.clip_x0, clip.clip_y0, (int)cw, (int)ch);
             return;
         }
+        if (!draw.textured && n >= 3) {   // boxes, for the redrawn text screens
+            uint32_t col = v[0].color & 0xFFFFFF;
+            fe_note_box(x0 - clip.clip_x0, y0 - clip.clip_y0, x1 - clip.clip_x0, y1 - clip.clip_y0, col, draw.semi);
+            return;
+        }
         if (!draw.textured || (n != 6 && n != 3) || fe_spr_pending.size() > 512) return;
         FeSpr f;
         f.n = n;
@@ -1533,6 +1561,17 @@ public:
         }
         f.x0 = x0 - clip.clip_x0; f.x1 = x1 - clip.clip_x0; f.y0 = y0 - clip.clip_y0; f.y1 = y1 - clip.clip_y0;
         fe_spr_pending.push_back(f);
+        {   // its texture key, for the redrawn text screens (word pictures -> HD text)
+            float u0 = v[0].u, u1 = v[0].u, w0 = v[0].v, w1 = v[0].v;
+            for (int i = 1; i < n; i++) {
+                u0 = std::min(u0, v[i].u); u1 = std::max(u1, v[i].u);
+                w0 = std::min(w0, v[i].v); w1 = std::max(w1, v[i].v);
+            }
+            char key[64];
+            snprintf(key, sizeof key, "%d_%d_%d_%d_%d_%d_%d_%d", draw.tpx, draw.tpy, draw.clut_x, draw.clut_y, (int)u0, (int)w0,
+                     (int)(u1 - u0), (int)(w1 - w0));
+            fe_note_sprite(key, f.x0, f.y0, f.x1, f.y1, (int)u0, (int)w0, (int)(u1 - u0), (int)(w1 - w0), v[0].color & 0xFFFFFF);
+        }
     }
     void fe_draw(const HwVtx* q, int n, ID3D11ShaderResourceView* srv, int blend_mode) {
         D3D11_MAPPED_SUBRESOURCE m;
@@ -1634,6 +1673,7 @@ public:
                 for (const FeSpr& f : fe_spr_shown) {
                     float cx = (f.x0 + f.x1) * 0.5f, cy = (f.y0 + f.y1) * 0.5f;
                     if (cx < sx0 || cx > sx1 || cy < sy0 || cy > sy1) continue;
+                    if (op.page >= 0 && (int)((f.v[0].tex & 15) | 0) != op.page) continue;
                     HwVtx q[6];
                     for (int i = 0; i < f.n; i++) {
                         q[i] = f.v[i];
@@ -1940,8 +1980,6 @@ public:
         last_d = d;
         have_last = true;
         compose(d);
-        std::string photo;
-        if (gt_photo_take(photo)) photo_shot(d, photo);
     }
 
     // Present the last frame again (paused in-game menu): no emulation ran.
@@ -2051,14 +2089,14 @@ public:
             ctx->RSSetScissorRects(1, &full);
             overlay.draw_ui(ctx, g_ui, out_w, out_h);
         }
-        if (g_capture_next && !photo_pass) {
+        if (g_capture_next) {
             capture(g_capture_path);
             g_capture_next = false;
             if (g_capture_path.rfind("shot_", 0) == 0) {   // --shots: native-resolution reference too
                 soft_dump_bmp(("native_" + g_capture_path.substr(5)).c_str(), false);
             }
         }
-        if (!photo_pass) swap->Present(0, 0);
+        swap->Present(0, 0);
     }
 
     // ---- cockpit for the interior view -------------------------------------
@@ -2643,55 +2681,6 @@ public:
             st->Release();
         }
         bb->Release();
-    }
-
-    // Photo mode (gt_photo.cpp): the frame composed again into a picture of
-    // the internal render size (render_width x render_height), without the
-    // runtime's own overlays (toasts, menus), saved as a PNG.
-    bool photo_pass = false;
-    void photo_shot(const DisplayInfo& d, const std::string& path) {
-        int w = std::clamp(g_cfg.render_width, 320, 16384), h = std::clamp(g_cfg.render_height, 240, 16384);
-        D3D11_TEXTURE2D_DESC td{};
-        td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1;
-        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
-        td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
-        ID3D11Texture2D* tex = nullptr;
-        ID3D11RenderTargetView* rtv = nullptr;
-        bool saved = false;
-        if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex)) && SUCCEEDED(dev->CreateRenderTargetView(tex, nullptr, &rtv))) {
-            std::swap(bb_rtv, rtv);
-            int ow = out_w, oh = out_h;
-            out_w = w, out_h = h;
-            std::vector<UiItem> ui;
-            ui.swap(g_ui);
-            photo_pass = true;
-            compose(d, true);
-            photo_pass = false;
-            ui.swap(g_ui);
-            out_w = ow, out_h = oh;
-            std::swap(bb_rtv, rtv);
-            td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            ID3D11Texture2D* st = nullptr;
-            if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &st))) {
-                ctx->CopyResource(st, tex);
-                D3D11_MAPPED_SUBRESOURCE m;
-                if (SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
-                    std::vector<uint8_t> px((size_t)w * h * 4);
-                    for (int y = 0; y < h; y++) {
-                        const uint8_t* s = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
-                        uint8_t* o = px.data() + (size_t)y * w * 4;
-                        memcpy(o, s, (size_t)w * 4);
-                        for (int x = 0; x < w; x++) o[4 * x + 3] = 255;
-                    }
-                    ctx->Unmap(st, 0);
-                    saved = hd_write_png(path, px, w, h);
-                }
-                st->Release();
-            }
-        }
-        if (rtv) rtv->Release();
-        if (tex) tex->Release();
-        gt_photo_saved(path, saved);
     }
 
     void capture(const std::string& path) {

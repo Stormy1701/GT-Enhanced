@@ -57,7 +57,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 COURSES = ["testline", "mountain", "short", "shortway", "autumn", "test_in2", "highway", "circuit", "outbahn", "mini"]
 WORK = os.path.join(ROOT, "build", "preview")
 HEADLESS = os.path.join(ROOT, "build", "headless", "gtrecomp.exe")
-WINDOWED = os.path.join(ROOT, "build", "bin2", "gtrecomp.exe")
+WINDOWED = os.environ.get("GT_PREVIEW_EXE") or os.path.join(ROOT, "build", "bin2", "gtrecomp.exe")   # a copy lets captures run while bin2 is rebuilt
 HD = os.path.join(ROOT, "build", "bin2", "hd")
 
 # title -> Arcade -> Single Race -> difficulty -> maker -> car -> style -> transmission -> course select
@@ -201,7 +201,7 @@ def split_shots(frames):
 def cmd_capture(args):
     name = args.course
     cur = COURSES.index(name)
-    run = os.path.join(WORK, "cap_run")
+    run = os.path.join(WORK, "cap_run_" + name)   # one per course: captures can run side by side
     os.makedirs(run, exist_ok=True)
     ini_for(run, True)
     cap = os.path.join(WORK, "cap", name)

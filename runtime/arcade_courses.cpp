@@ -1,5 +1,5 @@
 // Extra Arcade courses: Special Stage Route 11, Autumn Ring Mini and the
-// sunset coast road.
+// sunset coast road, and the Test Course.
 //
 // The disc carries Arcade builds of SSR11 and Mini (COURSE.DAT "arcade_outbahn"
 // and "arcade_mini", next to "arcade_rev_outbahn" and the 2P builds), but the
@@ -8,14 +8,15 @@
 // loop of seaside road at sunset that no executable names, with no Arcade or
 // 2P build and no map: GTMAIN's "arcade_" / "2p_" lookups fall back to the
 // plain course for it (the 2P one already does). They are added as courses 9,
-// 10 and 11 for single race, time trial and 2 player battle.
+// 10 and 11 for single race, time trial and 2 player battle; the Test Course
+// ("speed", the same: plain course only) as course 12.
 //
 // GTOS (course select). Everything the menu does is indexed by the cursor, and
 // indices 8-10 run past each table:
 //   - course menu 0x8004E2C4 {count, cursor, .., +8 items}: its 8 items
 //     (0x8004E264, 12 bytes: flags, number badge, name) are copied to
 //     extension RAM with the two extra ones, and the menu is pointed there;
-//   - lengths 0x8004E244[8-10] land on item 0's three words, unused once the
+//   - lengths 0x8004E244[8-11] land on item 0's three words and item 1's flags, unused once the
 //     menu reads the copy (the originals are put back for the game);
 //   - course file names 0x8004DC34[8-10] (the zero after the table, then the
 //     Hi-Fi table) are laid over for the call that looks the course up;
@@ -142,6 +143,9 @@ const Extra kExtras[] = {
     {"outbahn", nullptr, nullptr, 2, 8, 46, 6, "ssr11_arcade.bin", true, {}, -1},
     {"mini", "AUTUMN RING MINI", "0.780mi", -1, 4, 40, 4, "autumn_mini_arcade.bin", true, path_of(kMiniPath), 0},
     {"end", "SUNSET COAST ROAD", "1.119mi", -1, NO_PREVIEW, -1, 5, "sunset_coast_arcade.bin", false, path_of(kEndPath), 1},
+    // the Test Course (GT mode's machine test oval): no Arcade build, no map cell (the redrawn
+    // course screen and the HD HUD draw its map from the geometry)
+    {"speed", "TEST COURSE", "3.257mi", -1, NO_PREVIEW, -1, 0, "test_course_arcade.bin", false, {}, -1},
 };
 constexpr int N_EXTRA = (int)(sizeof kExtras / sizeof kExtras[0]);
 
@@ -245,7 +249,7 @@ void copy_sprite(uint32_t dst, uint32_t src) {
 // in the same style (white digits, grey edges) on the 8's box. Each goes in a
 // free cell of the sheet.
 constexpr int BADGE_6 = 5, BADGE_8 = 7;           // items with those badges
-constexpr int BADGE_CELL[N_EXTRA][2] = {{0xF0, 0xD0}, {0xF0, 0xE0}, {0xE0, 0xE0}};
+constexpr int BADGE_CELL[N_EXTRA][2] = {{0xF0, 0xD0}, {0xF0, 0xE0}, {0xE0, 0xE0}, {0xE0, 0xD0}};
 
 Tex4 badge_art(int k, uint32_t six, uint32_t eight) {
     Tex4 src = sprite_tex(k == 0 ? six : eight, 16, 16);
@@ -256,15 +260,18 @@ Tex4 badge_art(int k, uint32_t six, uint32_t eight) {
             for (int i = 0; i < 16; i++) out.set(15 - i, 15 - j, src.get(i, j));
         return out;
     }
-    // 10, 11: the box (border rows, the striped ground of row 1), then the digits
+    // 10, 11, 12: the box (border rows, the striped ground of row 1), then the digits
     for (int j = 1; j < 15; j++)
         for (int i = 0; i < 16; i++) out.set(i, j, src.get(i, 1));
-    const int second = 9 + k;   // 10, 11
+    const int second = 9 + k;   // 10, 11, 12
     auto ink = [second](int i, int j) {
         if (j < 2 || j > 13) return false;
         auto one = [&](int x) { return i == x + 1 || i == x + 2 || (i == x && j == 3); };
         if (one(3)) return true;
         if (second == 11) return one(8);
+        if (second == 12)   // 2: top bar, right side, a diagonal, bottom bar
+            return (j <= 3 && i >= 8 && i <= 11) || (j == 3 && i == 7) || (j >= 3 && j <= 7 && (i == 11 || i == 12)) ||
+                   (j >= 8 && j <= 11 && (i == 19 - j || i == 20 - j)) || (j >= 12 && i >= 7 && i <= 12);
         if (j == 2 || j == 13) return i >= 8 && i <= 11;         // 0
         return i == 7 || i == 8 || i == 11 || i == 12;
     };
@@ -481,10 +488,10 @@ extern "C" void hook_course_long_name(CPU* c, RecompFunc orig) {
 
 // 0x8001B344: course select setup (lock flags of courses 4-7 into the items).
 extern "C" void hook_course_menu_setup(CPU* c, RecompFunc orig) {
-    // item 0's three words double as lengths[8-10]; give the game its own values back
-    static uint32_t item0[3];
+    // item 0's three words and item 1's flags double as lengths[8-11]; give the game its own values back
+    static uint32_t item0[4];
     bool extended = os_menu_extended();
-    for (uint32_t i = 0; i < 3; i++) {
+    for (uint32_t i = 0; i < 4; i++) {
         if (!extended) item0[i] = mem_r32(OS_ITEMS + 4 * i);
         else mem_w32(OS_ITEMS + 4 * i, item0[i]);
     }

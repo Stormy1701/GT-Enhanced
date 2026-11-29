@@ -414,15 +414,10 @@ extern "C" void hook_hud_result_bars(CPU* c, RecompFunc orig) { element(c, orig,
 extern "C" void hook_hud_big_word(CPU* c, RecompFunc orig) { element(c, orig, R_BIG); }
 // 0x8002FA68 (ot, y, car): centred race message from car +2004 (WRONG WAY etc.), font 2, tinted
 // 0x80030470 () replay title: course name (font 3, white) and "Replay" into the HUD's entry
-bool gt_photo_active();   // gt_photo.cpp: photo mode hides the HUD
-extern "C" void hook_hud_replay_title(CPU* c, RecompFunc orig) {
-    if (gt_photo_active()) return;
-    element(c, orig, R_REPLAY);
-}
+extern "C" void hook_hud_replay_title(CPU* c, RecompFunc orig) { element(c, orig, R_REPLAY); }
 extern "C" void hook_hud_message(CPU* c, RecompFunc orig) { element(c, orig, R_MSG); }
 void pause_draw_names(bool on);   // gt_restart.cpp
 extern "C" void hook_pause_menu(CPU* c, RecompFunc orig) {
-    if (gt_photo_active()) return;
     pause_draw_names(true);
     element(c, orig, R_PAUSE);
     pause_draw_names(false);
@@ -588,6 +583,47 @@ void tach(std::vector<UiItem>& out, const Tach& t, float ox, float oy, float s) 
     out.push_back(std::move(nd));
 }
 
+// Fuel gauge left of the tachometer (native coords about the dial's box at
+// t.x, t.y; the dial reaches 3 px left of t.x): ten segments in a black
+// box, F at the top and E at the bottom, red once below 15%.
+void fuel_gauge(std::vector<UiItem>& out, const Tach& t, float ox, float oy, float s, int pct) {
+    float feather = std::max(1.0f, 0.35f * s);
+    float x0 = ox + (t.x - 13.0f) * s, x1 = ox + (t.x - 7.0f) * s;
+    float y0 = oy + (t.y + 14.0f) * s, y1 = oy + (t.y + 64.0f) * s;
+    auto rect = [&](float a, float b, float c, float d, uint32_t c0, uint32_t c1) {
+        UiItem it;
+        it.kind = UiItem::RECT;
+        it.x0 = a; it.y0 = b; it.x1 = c; it.y1 = d; it.c0 = c0; it.c1 = c1;
+        out.push_back(it);
+    };
+    auto label = [&](const char* txt, float x, float y, float cap, uint32_t c0, uint32_t c1) {
+        UiItem it;
+        it.kind = UiItem::TEXT;
+        it.x0 = x; it.y0 = y; it.r = cap * s; it.align = 0;
+        it.c0 = c0; it.c1 = c1; it.outline = 0.85f * s; it.oc = BLACK;
+        it.text = txt;
+        out.push_back(it);
+    };
+    rect(x0 - 1.2f * s, y0 - 1.2f * s, x1 + 1.2f * s, y1 + 1.2f * s, rgba(0, 0, 0, 235), rgba(0, 0, 0, 235));
+    const int N = 10;
+    float gap = 0.8f * s, h = (y1 - y0 - gap * (N - 1)) / N;
+    bool low = pct < 15;
+    float v = std::clamp(pct / 100.0f, 0.0f, 1.0f) * N;
+    for (int i = 0; i < N; i++) {   // from the bottom up
+        float b = y1 - i * (h + gap), a = b - h;
+        rect(x0, a, x1, b, rgba(48, 48, 48, 255), rgba(36, 36, 36, 255));
+        float fill = std::clamp(v - i, 0.0f, 1.0f);
+        if (fill <= 0) continue;
+        uint32_t c0 = low ? rgba(255, 70, 50) : ORANGE_T, c1 = low ? rgba(200, 40, 30) : ORANGE_B;
+        rect(x0, b - h * fill, x1, b, c0, c1);
+    }
+    (void)feather;
+    float cx = (x0 + x1) * 0.5f;
+    label("F", cx, y0 - 5.5f * s, 5.0f, WHITE, WHITE_B);
+    label("E", cx, y1 + 5.5f * s, 5.0f, low ? rgba(255, 70, 50) : WHITE, low ? rgba(200, 40, 30) : WHITE_B);
+    label("FUEL", cx, y1 + 12.5f * s, 4.2f, ORANGE_T, ORANGE_B);
+}
+
 }  // namespace
 
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, float vy, float vw, float vh, int mode) {
@@ -644,6 +680,12 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         }
     }
     if (f.tach.on) tach(out, f.tach, origin(f.tach.x), vy, s);
+    // Custom Race with fuel: a fuel gauge standing at the rev counter's left
+    if (f.tach.on) {
+        int custom_race_fuel_percent();
+        int fuel = custom_race_fuel_percent();
+        if (fuel >= 0) fuel_gauge(out, f.tach, origin(f.tach.x), vy, s, fuel);
+    }
     // Custom Race with tyre wear: the player's tyres, under the lap times
     int custom_race_tyre_percent();
     int custom_race_fuel_percent();
@@ -672,7 +714,6 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
             x += w + 28.0f;
         };
         if (pct >= 0) gauge("Tyres", pct, 40, 34.0f);
-        if (fuel >= 0) gauge("Fuel", fuel, 15, 28.0f);
         // a pit stop: the crew's work counting down, then a moment of "pit stop done"
         double custom_race_pit_status();
         double ps = custom_race_pit_status();
@@ -823,9 +864,24 @@ constexpr uint32_t GTOS_PKT_PTR = 0x8007A0D4;
 }  // namespace
 
 void fe_note_text(int font, int x, int y, const char* s);
+void fe_note_string(const char* s, int x0, int y0, int x1, int y1, int cap, uint32_t bgr);
 
 extern "C" void hook_front_text(CPU* c, RecompFunc orig) {
     std::string s = read_str(mem_r32(c->r[29] + 16), 64);
+    {   // debug: GT_FONTDUMP=1 logs each font's glyph table once (font +0: 8 bytes per char, +24 clut)
+        static const bool fd = getenv("GT_FONTDUMP") != nullptr;
+        static std::vector<uint32_t> seen;
+        uint32_t f = c->r[4];
+        if (fd && std::find(seen.begin(), seen.end(), f) == seen.end() && f >= 0x80010000u && f < 0x80200000u) {
+            seen.push_back(f);
+            uint32_t tab = mem_r32(f);
+            rt_log(0, "font %08x tab %08x w12 %08x clut %04x", f, tab, mem_r32(f + 12), mem_r16(f + 24));
+            for (int ch = 32; ch < 128 && tab >= 0x80010000u && tab < 0x80200000u; ch++) {
+                uint32_t e0 = mem_r32(tab + 8 * (uint32_t)ch), e1 = mem_r32(tab + 8 * (uint32_t)ch + 4);
+                if (e0 >> 24) rt_log(0, "font %08x ch %d uv %d,%d w %d h %d e1 %08x", f, ch, e0 & 255, (e0 >> 8) & 255, (e0 >> 16) & 255, e0 >> 24, e1);
+            }
+        }
+    }
     fe_note_text(0, 0, 0, s.c_str());   // front_end.cpp
     uint32_t p0 = mem_r32(GTOS_PKT_PTR);
     orig(c);
@@ -847,6 +903,19 @@ extern "C" void hook_front_text(CPU* c, RecompFunc orig) {
         spr.push_back({p & 0xFFFFFF, (int16_t)mem_r16(p + 10), (int16_t)mem_r16(p + 18), s[ci++]});
     }
     if (spr.empty()) return;
+    {   // where and how the game drew it (redrawn text screens, front_end.cpp)
+        int x0 = 100000, y0 = 100000, x1 = -100000, y1 = -100000;
+        for (const Spr& g : spr) {
+            uint32_t p = g.pkt | 0x80000000u;
+            int x = (int16_t)mem_r16(p + 8), y = (int16_t)mem_r16(p + 10), w = (int16_t)mem_r16(p + 16), h = (int16_t)mem_r16(p + 18);
+            x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x + w); y1 = std::max(y1, y + h);
+        }
+        int capn = 0;
+        for (const Spr& g : spr)
+            if (std::isupper((unsigned char)g.ch) || std::isdigit((unsigned char)g.ch)) capn = std::max(capn, (int)g.h - 2);
+        if (capn <= 0) capn = std::max(4, (int)spr[0].h * 3 / 4);
+        fe_note_string(s.c_str(), x0, y0, x1, y1, capn, mem_r32((spr[0].pkt | 0x80000000u) + 4) & 0xFFFFFF);
+    }
     // the string's baseline (sprite bottom less the outline row, from letters
     // without descenders) and cap height (capitals / digits less the outline)
     int base = -100000, cap = 0;

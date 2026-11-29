@@ -43,7 +43,7 @@
 //
 // Tyre wear: every car's grip (wheel +156 / +160, see gt_controls.cpp) is
 // scaled by its tyres' condition, which falls with distance and with wheel
-// slip, down to 15% on a worn-out set; it restarts with the race clock, so
+// slip, down to 50% on a worn-out set; it restarts with the race clock, so
 // replays stay exact. Fuel: every car burns fuel by distance and throttle and
 // coasts once the tank is dry. A pit stop (the player's: drive into the pit
 // lane, the car is held to the pit speed and stopped at its box) fits new
@@ -392,9 +392,9 @@ std::vector<int> pick_opponents() {
 
 // ---- tyre wear --------------------------------------------------------------
 
-constexpr double TYRE_LIFE_M[3] = {0, 30000, 12000};   // metres to a fully worn set (off / normal / fast)
-constexpr double WORN_GRIP = 0.15;                     // grip left on a worn-out set
-constexpr double MAX_WEAR = 1.0 - WORN_GRIP;           // the tyre gauge stops at 15%
+constexpr double TYRE_LIFE_M[3] = {0, 60000, 24000};   // metres to a fully worn set (off / normal / fast)
+constexpr double WORN_GRIP = 0.50;                     // grip left on a worn-out set
+constexpr double MAX_WEAR = 1.0 - WORN_GRIP;           // the tyre gauge stops at 50%
 constexpr double FUEL_LIFE_M[3] = {0, 40000, 14000};   // metres a full tank lasts at full throttle (off / normal / fast)
 struct Tyres { double wear = 0, fuel = 1, lap_fuel = 0, lap_start_fuel = 1; int lap = -1; } g_tyres[MAX_CARS];
 uint32_t g_tyre_clock = 0;
@@ -426,7 +426,7 @@ double pit_lane_distance(int32_t x, int32_t z) {
     return best / 4096.0;
 }
 
-// Grip follows the tyre gauge: 100% new, down to 15% worn out.
+// Grip follows the tyre gauge: 100% new, down to 50% worn out.
 double grip_of(const Tyres& t) { return 1.0 - std::clamp(t.wear, 0.0, MAX_WEAR); }
 
 bool tyres_on() { return g_set.wear != 0; }
@@ -885,7 +885,8 @@ const char* custom_race_title() {
 std::string custom_race_subtitle() {
     if (g_phase != RACING && g_phase != START && g_phase != PRESSING) return "";
     std::string car = car_ok(g_set.car) ? g_cars[(size_t)g_set.car].name : "";
-    return car + "   /   " + std::to_string(g_set.laps) + (g_set.laps == 1 ? " lap" : " laps");
+    std::string laps = std::to_string(g_set.laps) + (g_set.laps == 1 ? " lap" : " laps");
+    return car.empty() ? laps : car + "   /   " + laps;
 }
 
 // The save block arrived (race start, restart, results): our car, difficulty, gearbox.
@@ -1060,18 +1061,20 @@ static void pit_service(CPU* c, uint32_t list) {
     bool span = false;
     // in the lane: near line 4 within its stretch of the lap, and clearly nearer
     // to it than to the racing line (line 0) at the same progress
-    bool in_lane = lane_d < 7.0 && box_distance(car, dist, span) && span;
+    // (line 4 runs along the garage fronts, the boxes: the lane reaches ~12 m from it to the pit wall)
+    bool in_lane = lane_d < 12.0 && box_distance(car, dist, span) && span;
     double race_d = 1e9;
     if (in_lane) {
         int32_t rx, rz;
         if (gt_line_point(c, 0, (int32_t)mem_r32(car + 1804), rx, rz))
             race_d = std::hypot((double)(int32_t)mem_r32(car + 60) - rx, (double)(int32_t)mem_r32(car + 64) - rz) / 4096.0;
-        in_lane = lane_d + 4.0 < race_d;
+        in_lane = lane_d + 1.0 < race_d;
     }
     static const bool plog = getenv("GT_PITLOG") != nullptr;
     if (plog && (mem_r32(RACE_CLOCK) / 100) % 15 == 0)
-        rt_log(0, "pit service: lane %.1f m, race line %.1f m, box %.1f m, span %d, gas %d, v %.2f, wear %.2f, fuel %.2f, still %d, service %d/%d",
-               lane_d, race_d, dist, span, (int)mem_r16(car + 16), v, g_tyres[0].wear, g_tyres[0].fuel, g_pit.still, g_pit.service, g_pit.total);
+        rt_log(0, "pit service: lane %.1f m, race line %.1f m, box %.1f m, span %d, gas %d, v %.2f, wear %.2f, fuel %.2f, still %d, service %d/%d, at %.1f,%.1f",
+               lane_d, race_d, dist, span, (int)mem_r16(car + 16), v, g_tyres[0].wear, g_tyres[0].fuel, g_pit.still, g_pit.service, g_pit.total,
+               (int32_t)mem_r32(car + 60) / 4096.0, (int32_t)mem_r32(car + 64) / 4096.0);
     if (g_pit.done > 0) g_pit.done--;
     if (!in_lane) {
         g_pit.still = 0;
@@ -1172,7 +1175,7 @@ void custom_race_tyres(CPU* c, uint32_t list, int n) {
     }
 }
 
-// Car i's tyre wear (0 new .. 0.85 worn out), -1 without tyre wear.
+// Car i's tyre wear (0 new .. 0.5 worn out), -1 without tyre wear.
 double custom_race_tyre_wear(int i) {
     if (g_phase != RACING || !tyres_on() || i < 0 || i >= MAX_CARS) return -1;
     return g_tyres[i].wear;
@@ -1282,7 +1285,7 @@ const char* kDiff[3] = {"Easy", "Matched", "Hard"};
 const char* kTrans[2] = {"Automatic", "Manual"};
 const char* kOptHelp[N_OPTS] = {
     "Shift for yourself, or let the car do it.",
-    "Grip falls as the tyres wear, down to 15% on a worn-out set. Pit for a fresh set.",
+    "Grip falls as the tyres wear, down to 50% on a worn-out set. Pit for a fresh set.",
     "Every car burns fuel by distance and throttle and coasts on an empty tank. Pit to fill up.",
     "On to the course.",
 };
