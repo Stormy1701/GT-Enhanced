@@ -554,7 +554,10 @@ extern "C" void hook_course_picture(CPU* c, RecompFunc orig) {
     uint32_t n = c->r[4];
     if (!e || n != PIC_ARCADE + mem_r8(OS_MENU + 1)) { orig(c); return; }
     if (e->picture < 0) {
-        // none: load whatever n is (it sets the buffer up) with its pixels cleared (hook_archive_item)
+        // none: load a course picture for the same buffer with its pixels cleared (hook_archive_item).
+        // Not n itself: past 46 the archive holds other, larger items (47 unpacks to 0x12E20 bytes and
+        // overruns the picture buffer into the archive and the sound state behind it)
+        c->r[4] = PIC_ARCADE + (n & 1);
         g_blank_picture = true;
         orig(c);
         g_blank_picture = false;
