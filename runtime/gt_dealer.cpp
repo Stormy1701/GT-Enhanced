@@ -360,6 +360,9 @@ bool current(View& v) {
         last = v.page.name + (ok ? "+" : "-");
         rt_log(0, "dealer page '%s' kind %d links %d buttons %d %s", v.page.name.c_str(), (int)v.kind, (int)v.page.links.size(),
                (int)mem_r32(LOC_COUNT), ok ? "redrawn" : "not redrawn");
+        if (getenv("GT_DEALERLOG")[0] == '2')
+            for (const Link& l : v.page.links)
+                rt_log(0, "  link %s %.0f %.0f %.0f %.0f -> %s", l.circle ? "circle" : "rect", l.x0, l.y0, l.x1, l.y1, l.to.c_str());
     }
     return ok;
 }
@@ -443,6 +446,29 @@ void refresh() {
     g_view_frame = f;
 }
 }  // namespace
+
+bool fe_gt_page(FeGtPage& out) {
+    Page p;
+    if (!read_page(p)) return false;
+    out.name = p.name;
+    out.links.clear();
+    for (const Link& l : p.links) out.links.push_back({l.circle, l.x0, l.y0, l.x1, l.y1, l.to});
+    out.btn.clear();
+    out.sel = -1;
+    uint32_t n = mem_r32(LOC_COUNT), t = mem_r32(LOC_TABLE);
+    if (n == 0 || n > 32 || (t >> 24) != 0x80) return false;
+    for (uint32_t i = 0; i < n; i++) {
+        float x = mem_r16(t + 8 * i), y = mem_r16(t + 8 * i + 2);
+        int k = -1;
+        for (size_t j = 0; j < p.links.size() && k < 0; j++)
+            if (std::fabs(x - p.links[j].x0) <= 2 && std::fabs(y - p.links[j].y0) <= 2) k = (int)j;
+        if (k < 0) return false;
+        out.btn.push_back(k);
+    }
+    int cur = (int)mem_r32(LOC_CUR);
+    out.sel = cur >= 0 && cur < (int)n ? out.btn[(size_t)cur] : -1;
+    return true;
+}
 
 bool gt_dealer_page() {
     refresh();

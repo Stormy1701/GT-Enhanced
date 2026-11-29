@@ -23,7 +23,7 @@ set(RUNTIME_SOURCES
   runtime/main.cpp runtime/cpu.cpp runtime/hw.cpp runtime/bios.cpp runtime/disc.cpp
   runtime/iso.cpp runtime/cdrom.cpp runtime/gte.cpp runtime/pgxp.cpp runtime/otsort.cpp runtime/gpu.cpp
   runtime/soft_render.cpp runtime/spu.cpp runtime/mdec.cpp runtime/host_headless.cpp runtime/hooks.cpp runtime/gt_hud.cpp runtime/sio_pad.cpp
-  runtime/audio_out.cpp runtime/memcard.cpp runtime/arcade_courses.cpp runtime/gt_sky.cpp runtime/gt_controls.cpp runtime/gt_restart.cpp runtime/trophies.cpp runtime/gt_ai.cpp runtime/custom_race.cpp runtime/front_end.cpp runtime/gt_screens.cpp runtime/gt_dealer.cpp runtime/gt_lamps.cpp runtime/gt_pits.cpp runtime/gt_photo.cpp)
+  runtime/audio_out.cpp runtime/memcard.cpp runtime/arcade_courses.cpp runtime/gt_sky.cpp runtime/gt_controls.cpp runtime/gt_restart.cpp runtime/trophies.cpp runtime/gt_ai.cpp runtime/custom_race.cpp runtime/front_end.cpp runtime/gt_screens.cpp runtime/gt_dealer.cpp runtime/gt_race.cpp runtime/gt_prerace.cpp runtime/gt_lamps.cpp runtime/gt_pits.cpp runtime/gt_photo.cpp)
 
 if(NOT GT_HEADLESS_ONLY)
   list(APPEND RUNTIME_SOURCES runtime/host_win32.cpp runtime/render_d3d11.cpp runtime/input.cpp runtime/pad_hid.cpp

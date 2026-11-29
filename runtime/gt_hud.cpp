@@ -360,6 +360,7 @@ void gt_hud_commit(uint64_t) {
 void gt_brief_text(uint32_t ra, int x, int y, const std::string& s);   // gt_screens.cpp: the licence test briefing
 bool gt_card_drawing();                                                 // gt_screens.cpp: the memory card dialog
 void gt_card_string(uint32_t ra, int x, int y, const std::string& s);
+void gt_prerace_text(uint32_t ra, int x, int y, const std::string& s);  // gt_prerace.cpp: the menus before a race
 
 extern "C" void hook_font_size(CPU* c, RecompFunc orig) {
     font_size = (uint8_t)(c->r[4] & 3);
@@ -395,6 +396,7 @@ extern "C" void hook_text_string(CPU* c, RecompFunc orig) {
             gt_brief_text(ra, (int)c->r[6], (int)c->r[7], read_str(mem_r32(c->r[29] + 16)));
         }
         if (gt_card_drawing()) gt_card_string(ra, (int)c->r[6], (int)c->r[7], read_str(mem_r32(c->r[29] + 16)));
+        else gt_prerace_text(ra, (int)c->r[6], (int)c->r[7], read_str(mem_r32(c->r[29] + 16)));
     }
     if (!role) { orig(c); return; }
     std::string s = read_str(mem_r32(c->r[29] + 16));

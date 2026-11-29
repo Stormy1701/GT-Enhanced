@@ -46,12 +46,12 @@ uint32_t current_entry() {
 bool gt_screen_redrawn(uint32_t id) {
     static const bool all = getenv("GT_GTSCR_ALL") != nullptr;   // debug: every GTMENU screen, to see what it draws
     if (all) return (id & 0xFFFF) != 1 && (id & 0xFFFF) < 0x400;
-    if (gt_dealer_page()) return true;
+    if (gt_dealer_page() || gt_race_page()) return true;
     switch (id) {
     case S_LIC_CLASSES: case S_LIC_B: case S_LIC_A: case S_LIC_IA:
     case S_MTEST: case S_MT_400: case S_MT_1000: case S_MT_MAX:
     case S_WASH: return true;
-    case S_MESSAGE: { uint32_t p = mem_r32(SCR_PREV); return p == S_LIC_A || p == S_LIC_IA; }
+    case S_MESSAGE: { uint32_t p = mem_r32(SCR_PREV) & 0xFFFF; return p == S_LIC_A || p == S_LIC_IA || gt_race_licence_needed(p) >= 0; }
     }
     return false;
 }
@@ -155,6 +155,30 @@ bool gt_post_active() {
 }
 
 extern "C" void hook_gen_menu(CPU* c, RecompFunc orig) {
+    {   // debug: GT_MENULOG=1 logs every list menu as it changes (caller, cursor, items)
+        static const bool mlog = getenv("GT_MENULOG") != nullptr;
+        static std::string last;
+        if (mlog) {
+            uint32_t m = c->r[5], it = mem_r32(m + 4);
+            int n = (int8_t)mem_r8(m);
+            char h[96];
+            snprintf(h, sizeof h, "menu ra=%08x m=%08x x=%d y=%d n=%d cur=%d:", c->r[31], m, (int)c->r[6], (int)c->r[7], n, (int8_t)mem_r8(m + 1));
+            std::string t = h;
+            for (int i = 0; i < n && i < 16; i++) {
+                uint32_t e = it + 8u * (uint32_t)i;
+                char b2[24];
+                snprintf(b2, sizeof b2, " [%02x %02x %02x %02x ", mem_r8(e), mem_r8(e + 1), mem_r8(e + 2), mem_r8(e + 3));
+                t += b2 + ram_str(mem_r32(e + 4)) + "]";
+            }
+            static std::vector<std::string> seen;
+            if (t != last && std::find(seen.begin(), seen.end(), t) == seen.end() && seen.size() < 4000) {
+                rt_log(0, "%s", t.c_str());
+                seen.push_back(t);
+            }
+            last = t;
+        }
+    }
+    gt_prerace_menu(c->r[31], c->r[5]);
     if (c->r[31] == RA_POST_MENU) {
         uint32_t m = c->r[5];
         int n = (int8_t)mem_r8(m);
@@ -328,6 +352,25 @@ extern "C" void hook_card_keyboard(CPU* c, RecompFunc orig) {
 
 bool g_in_card = false;   // inside the dialog's draw: every string it prints is the dialog's
 extern "C" void hook_big_text(CPU* c, RecompFunc orig) {
+    {   // debug: GT_MENULOG=1 logs the big strings (caller, x, y) as they change
+        static const bool mlog = getenv("GT_MENULOG") != nullptr;
+        static std::string last;
+        if (mlog) {
+            uint32_t caller = c->r[31] == RA_BIG_TEXT_WRAP ? mem_r32(c->r[29] + 24) : c->r[31];
+            char h[200];
+            snprintf(h, sizeof h, "big ra=%08x caller=%08x x=%d y=%d '%s'", c->r[31], caller, (int)c->r[5], (int)c->r[6], ram_str(c->r[7], 96).c_str());
+            static std::vector<std::string> seen;
+            if (last != h && std::find(seen.begin(), seen.end(), std::string(h)) == seen.end() && seen.size() < 4000) {
+                rt_log(0, "%s", h);
+                seen.push_back(h);
+            }
+            last = h;
+        }
+    }
+    if (!g_in_files && !g_in_card) {
+        uint32_t caller = c->r[31] == RA_BIG_TEXT_WRAP ? mem_r32(c->r[29] + 24) : c->r[31];
+        gt_prerace_big(caller, (int)c->r[5], (int)c->r[6], ram_str(c->r[7], 96));
+    }
     if (g_in_files) files_text((int)c->r[5], (int)c->r[6], ram_str(c->r[7], 96));
     else if (g_in_card) {
         uint32_t caller = c->r[31] == RA_BIG_TEXT_WRAP ? mem_r32(c->r[29] + 24) : c->r[31];
@@ -364,6 +407,7 @@ extern "C" void hook_card_choices(CPU* c, RecompFunc orig) {
     g_card_pending.opt[0] = ram_str(mem_r32(m + 4));
     g_card_pending.opt[1] = ram_str(mem_r32(m + 8));
     g_card_pending.cur = (int8_t)mem_r8(m + 12);
+    if (!g_in_card) gt_prerace_choice(g_card_pending.opt[0], g_card_pending.opt[1], g_card_pending.cur);
     orig(c);
 }
 
@@ -976,10 +1020,18 @@ void licence_brief(FeCanvas& c) {
 }
 
 // A licence the tests need first (the message GTMENU shows over the A / IA tests).
+// Also the one over a race's entry page: the race's licence.
 void licence_needed(FeCanvas& c) {
     float u = c.u;
-    int need = mem_r32(SCR_PREV) == S_LIC_IA ? 1 : 0;   // the A tests need B, International A needs A
-    frame(c, "fe_licence", 0.6f, "SIMULATION MODE  /  LICENSE CENTER", "LICENSE");
+    uint32_t prev = mem_r32(SCR_PREV) & 0xFFFF;
+    int need = prev == S_LIC_IA ? 1 : 0;   // the A tests need B, International A needs A
+    int race = gt_race_licence_needed(prev);
+    if (race >= 0) {
+        need = race;
+        frame(c, "fe_race", 0.6f, "SIMULATION MODE  /  GO RACE", "GO RACE");
+    } else {
+        frame(c, "fe_licence", 0.6f, "SIMULATION MODE  /  LICENSE CENTER", "LICENSE");
+    }
     float cx = c.X0 + 960 * u, x0 = cx - 560 * u, x1 = cx + 560 * u, y0 = 300 * u, y1 = 820 * u;
     c.slant(x0, y0, x1, y1, 0, rgba(14, 16, 22, 236), rgba(6, 7, 10, 244), 1.5f * u);
     c.rect(x0, y0, x1, y0 + 6 * u, need == 0 ? LIC_BLUE : LIC_RED, need == 0 ? LIC_BLUE_D : LIC_RED_D);
@@ -987,10 +1039,14 @@ void licence_needed(FeCanvas& c) {
     c.layer();
     float tx = x0 + 380 * u;
     c.text("LICENSE REQUIRED", tx, y0 + 110 * u, 20 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-    c.text(need == 0 ? "B-CLASS LICENSE" : "A-CLASS LICENSE", tx - 2 * u, y0 + 176 * u, 50 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 3 * u);
+    float cap = need == 2 ? 40 * u : 50 * u;
+    c.text(need == 0 ? "B-CLASS LICENSE" : need == 1 ? "A-CLASS LICENSE" : "INTERNATIONAL A-CLASS LICENSE", tx - 2 * u, y0 + 176 * u, cap,
+           WHITE, rgba(210, 218, 234), -1, 0, 0, 3 * u);
     float ty = y0 + 250 * u;
     const char* msg = need == 0 ? "A B-grade license is required to compete at this level. Pass the eight B-Class tests first."
-                                : "An A-grade license is required to compete at this level. Pass the eight A-Class tests first.";
+                      : need == 1 ? "An A-grade license is required to compete at this level. Pass the eight A-Class tests first."
+                                  : "An International A-grade license is required to compete at this level. Pass the eight "
+                                    "International A-Class tests first.";
     for (const std::string& l : fe_wrap(msg, 24 * u, x1 - tx - 60 * u)) {
         c.text(l, tx, ty, 24 * u, SOFT, SOFT, -1, 1);
         ty += 40 * u;
@@ -1408,9 +1464,12 @@ void gt_frame(FeCanvas& c, const char* art, float dim, const std::string& crumb,
     frame(c, art, dim, crumb, title);
 }
 void gt_rail(FeCanvas& c, int first, bool shortcuts) { rail(c, first, shortcuts); }
+void gt_lic_badge(FeCanvas& c, int cls, float cx, float cy, float s, bool dim) { lic_badge(c, cls, cx, cy, s, dim); }
+int gt_cursor() { return cursor(); }
 
 void gt_screen_build(FeCanvas& c) {
     if (gt_dealer_build(c)) return;
+    if (gt_race_build(c)) return;
     switch (mem_r32(SCR_ID)) {
     case S_LIC_CLASSES: licence_classes(c); return;
     case S_LIC_B: licence_tests(c, 0); return;

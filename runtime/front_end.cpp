@@ -186,7 +186,8 @@ int detect_base() {
         if (gt_files_active()) return FE_GTFILES;
         if (gt_card_active()) return FE_GTCARD;
         if (gt_records_active()) return FE_GTRECORDS;
-        return gt_post_active() ? FE_GTPOST : FE_NONE;
+        if (gt_post_active()) return FE_GTPOST;
+        return gt_prerace_active() ? FE_GTPRE : FE_NONE;
     }
     // the title screen: its four items are uploaded over the movie every frame
     if (g_title_items_vblank != ~0ull && vblank() - g_title_items_vblank <= 8 && strcmp(module(), "gtos") == 0)
@@ -337,7 +338,7 @@ bool fe_circle_is_back() {
 // A screen that shows the game's car showroom (the car screen, Custom Race).
 bool fe_showroom_screen() {
     int s = fe_screen();
-    return s == FE_CAR || s == FE_CUSTOM || (s == FE_GTSCR && gt_dealer_showroom());
+    return s == FE_CAR || s == FE_CUSTOM || (s == FE_GTSCR && (gt_dealer_showroom() || gt_race_showroom()));
 }
 
 void fe_vblank() {
@@ -1851,6 +1852,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_GTCARD: gt_card_build(c); break;
     case FE_GTFILES: gt_files_build(c); break;
     case FE_GTKEYS: gt_keyboard_build(c); break;
+    case FE_GTPRE: gt_prerace_build(c); break;
     default: return false;
     }
     return true;

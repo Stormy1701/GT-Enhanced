@@ -33,7 +33,7 @@ struct FeOp {
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS };
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE };
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();
@@ -157,6 +157,23 @@ bool gt_screen_redrawn(uint32_t id);
 bool gt_dealer_page();
 bool gt_dealer_showroom();   // ... and one with the game's 3D car (a car's info page)
 bool gt_dealer_build(FeCanvas& c);
+// GTMENU's page now (a compiled GTHTML page, gt_dealer.cpp): its name ("GTF-GT-S"),
+// its links, the button table matched to them (btn[i] = link of button i) and the
+// link under the pointer. False when there is no page or the table is not its own yet.
+struct FeGtLink { bool circle; float x0, y0, x1, y1; std::string to; };
+struct FeGtPage { std::string name; std::vector<FeGtLink> links; std::vector<int> btn; int sel = -1; };
+bool fe_gt_page(FeGtPage& p);
+// My Home and the race screens (gt_race.cpp): HOME, GARAGE, GARAGE-CAR, GTF (Go Race),
+// the GT League, special events, spot races, time trial, their entry pages and RACE-INFO.
+bool gt_race_page();
+bool gt_race_showroom();   // ... one with the game's 3D car (a garage car)
+bool gt_race_build(FeCanvas& c);
+// The licence that the event the game's message (screen 0x292) came from needs: 0 B, 1 A,
+// 2 International A; -1: the message is not from a race page.
+int gt_race_licence_needed(uint32_t prev_screen);
+// Parts of the licence screens shared with the race screens (gt_screens.cpp).
+void gt_lic_badge(FeCanvas& c, int cls, float cx, float cy, float s, bool dim = false);
+int gt_cursor();
 // The licence screens' parts (gt_screens.cpp): backdrop + header + credits / day /
 // car in use, and the EXIT (button `first`) + shortcut rail down the left.
 void gt_frame(FeCanvas& c, const char* art, float dim, const std::string& crumb, const std::string& title);
@@ -177,6 +194,16 @@ bool gt_files_active();            // GTMAIN: its file list
 void gt_files_build(FeCanvas& c);
 bool gt_keyboard_active();         // GTMAIN: its name entry
 void gt_keyboard_build(FeCanvas& c);
+// GTMAIN's menus before a race (gt_prerace.cpp): the time trial menu, QUALIFY / FREE SESSION,
+// SETTINGS and ENTRY LIST, with the questions over them (Start Qualify? Transmission).
+bool gt_prerace_active();
+void gt_prerace_build(FeCanvas& c);
+void gt_prerace_menu(uint32_t ra, uint32_t menu);                       // gt_screens.cpp hooks feed these
+void gt_prerace_big(uint32_t caller, int x, int y, const std::string& s);
+void gt_prerace_text(uint32_t ra, int x, int y, const std::string& s);   // gt_hud.cpp
+void gt_prerace_choice(const std::string& a, const std::string& b, int cur);
+// A course name as GTMAIN / GTMENU print it ("GRAND VALLEY EAST") as its COURSE.DAT name, nullptr if unknown.
+const char* fe_gt_course_file(const std::string& name);
 
 // The animated HD loading screen (GTMAIN's loading, Custom Race's set-up).
 void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string& title, const std::string& sub);

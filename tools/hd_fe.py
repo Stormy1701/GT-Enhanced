@@ -19,6 +19,10 @@ from scratch and written to the HD asset folder as ui_fe_<name>.png (16:9):
              city's lights, a gloss floor mirroring the downlights
   fe_workshop the tuning shops: a workshop at night, tools on a pegboard,
              a lit bench, hanging lamps over an epoxy floor
+  fe_home    GT mode's My Home and garage: a private garage at night, the
+             door half open onto a dusk street, a strip light, shelving
+  fe_race    GT mode's race screens: a floodlit start straight at night,
+             grandstand, pit building, start gantry, grid boxes
 
     py -3.12 tools/hd_fe.py build/bin/hd [--only fe_garage,fe_course] [--size 2560x1440]
 
@@ -880,6 +884,217 @@ def workshop(W, H):
     return np.clip(img, 0, 1) ** (1 / 1.1)
 
 
+def home_garage(W, H):
+    """My Home: a private garage at night. A roll-up door half open onto a
+    blue dusk street (a lamp post, the house opposite), a warm strip light
+    under the ceiling, shelving and a workbench in silhouette, a sealed
+    concrete floor with the light pooling on it."""
+    from PIL import ImageFilter
+    ys, xs = np.mgrid[0:H, 0:W].astype(F32)
+    u = (xs + 0.5) / W
+    v = (ys + 0.5) / H
+    hz = 0.63
+    img = np.zeros((H, W, 3), F32)
+    # back wall: painted block work, warm under the strip light
+    bx = np.mod(u * W / H * 9, 1.0)
+    by = np.mod(v * 18 + np.floor(u * W / H * 9) * 0.5, 1.0)
+    joint = (bx < 0.02) | (by < 0.04)
+    wall = (0.07 + 0.05 * (1 - v / hz)) * np.where(joint, 0.78, 1.0)
+    img = np.where((v < hz)[..., None], wall[..., None] * np.array([0.95, 0.88, 0.78], F32), img)
+    # the door opening: dusk outside, the door's slats rolled up to 40 %
+    d0, d1, dt = 0.30, 0.70, 0.30
+    door = (u > d0) & (u < d1) & (v > dt) & (v < hz)
+    t = np.clip((v - dt) / (hz - dt), 0, 1)
+    dusk = np.array([0.10, 0.16, 0.34], F32) * (1 - t)[..., None] + np.array([0.30, 0.22, 0.30], F32) * t[..., None]
+    outside = dusk.copy()
+    lay, dr, ss = _overlay(W, H)
+
+    def P(x, y):
+        return (x * W * ss, y * H * ss)
+    dr.polygon([P(0.26, 0.56), P(0.40, 0.47), P(0.52, 0.47), P(0.66, 0.56)], fill=(12, 12, 20, 255))   # the house opposite
+    dr.rectangle([*P(0.44, 0.495), *P(0.47, 0.53)], fill=(255, 200, 120, 200))
+    dr.rectangle([*P(0.36, 0.52), *P(0.39, 0.55)], fill=(255, 190, 110, 150))
+    dr.rectangle([*P(0.59, 0.425), *P(0.596, 0.60)], fill=(10, 10, 14, 255))                            # lamp post
+    dr.ellipse([*P(0.583, 0.417), *P(0.603, 0.432)], fill=(255, 226, 170, 255))
+    dr.rectangle([*P(0.30, 0.585), *P(0.70, 0.63)], fill=(20, 20, 26, 255))                             # the drive
+    outside = _over(outside, lay, ss)
+    halo = np.exp(-(((u - 0.593) * W / H) ** 2 + (v - 0.425) ** 2) / 0.0015)[..., None] * np.array([0.9, 0.7, 0.4], F32)
+    outside = outside + halo * 0.6
+    img = np.where(door[..., None], outside, img)
+    slat = (u > d0) & (u < d1) & (v > dt - 0.13) & (v <= dt)
+    sl = 0.10 + 0.04 * (np.mod(v * 120, 1.0) > 0.15)
+    img = np.where(slat[..., None], (sl * (0.9 + 0.2 * (v - dt + 0.13) / 0.13))[..., None] * np.array([0.78, 0.8, 0.85], F32), img)
+    frame = ((np.abs(u - d0) < 0.006) | (np.abs(u - d1) < 0.006)) & (v > dt - 0.13) & (v < hz)
+    img = np.where(frame[..., None], np.array([0.02, 0.02, 0.025], F32), img)
+    # shelving at the left, a bench and a tool chest at the right (silhouettes)
+    lay, dr, ss = _overlay(W, H)
+    sc = (16, 14, 14, 255)
+    for k in range(4):
+        y = 0.30 + k * 0.085
+        dr.rectangle([*P(0.04, y), *P(0.22, y + 0.008)], fill=sc)
+        x = 0.05
+        rng = np.random.default_rng(40 + k)
+        while x < 0.20:   # boxes, cans, a spare wheel
+            w = rng.uniform(0.012, 0.035)
+            h = rng.uniform(0.025, 0.065)
+            if rng.random() < 0.25:
+                dr.ellipse([*P(x, y - h * 1.0), *P(x + h * H / W * 1.0, y)], fill=(10, 10, 10, 255))
+            else:
+                dr.rectangle([*P(x, y - h), *P(x + w, y)], fill=(28 + int(rng.uniform(0, 20)), 24, 22, 255))
+            x += w + rng.uniform(0.004, 0.012)
+    dr.rectangle([*P(0.045, 0.27), *P(0.05, hz)], fill=sc)
+    dr.rectangle([*P(0.215, 0.27), *P(0.22, hz)], fill=sc)
+    dr.rectangle([*P(0.76, 0.50), *P(0.95, 0.515)], fill=sc)          # bench
+    dr.rectangle([*P(0.77, 0.515), *P(0.775, hz)], fill=sc)
+    dr.rectangle([*P(0.935, 0.515), *P(0.94, hz)], fill=sc)
+    dr.rectangle([*P(0.80, 0.53), *P(0.86, hz)], fill=(80, 16, 14, 255))   # a red tool chest
+    for k in range(4):
+        dr.rectangle([*P(0.805, 0.54 + k * 0.022), *P(0.855, 0.542 + k * 0.022)], fill=(150, 150, 150, 255))
+    dr.rectangle([*P(0.79, 0.34), *P(0.93, 0.48)], fill=(40, 32, 22, 255))   # a pegboard and a framed poster
+    dr.rectangle([*P(0.25, 0.10), *P(0.75, 0.115)], fill=(30, 28, 26, 255))
+    img = _over(img, lay, ss)
+    # the strip light along the ceiling, its glow down the wall
+    strip = np.exp(-((v - 0.118) / 0.004) ** 2) * smooth((u - 0.26) / 0.01) * smooth((0.74 - u) / 0.01)
+    img += strip[..., None] * np.array([1.6, 1.4, 1.0], F32)
+    glow = np.exp(-((u - 0.5) / 0.35) ** 2) * np.exp(-np.clip(v - 0.12, 0, None) * 3.0) * (v < hz)
+    img += (glow * 0.10)[..., None] * np.array([1.0, 0.85, 0.6], F32)
+    # floor: sealed concrete, light pool, the door's light reflected
+    fl = v >= hz
+    zf = 1.0 / np.maximum(v - hz, 1e-3) * 0.05
+    xf = (u - 0.5) * zf
+    n = hs.fbm(xf * 3, zf * 3, 1.0, 5)
+    floor = (0.10 + 0.035 * n)[..., None] * np.array([0.95, 0.93, 0.9], F32)
+    seam = np.abs(np.mod(xf * 1.2 + 0.5, 1.0) - 0.5) > 0.495
+    floor = np.where((seam & (v > hz + 0.02))[..., None], floor * 0.6, floor)
+    pool = np.exp(-((u - 0.5) / 0.32) ** 2 - ((v - 0.84) / 0.12) ** 2)[..., None] * np.array([0.26, 0.21, 0.15], F32)
+    mv = np.clip(hz - (v - hz) * 1.3, 0, 1)
+    mi = np.clip((mv * H).astype(int), 0, H - 1)
+    refl = img[mi, np.arange(W)[None, :].repeat(H, 0)]
+    rim = Image.fromarray((np.clip(refl, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(H / 90))
+    refl = np.asarray(rim).astype(F32) / 255
+    floor = floor + pool + refl * 0.35 * np.exp(-(v - hz) * 4.0)[..., None]
+    img = np.where(fl[..., None], floor, img)
+    rr = np.hypot((u - 0.5) * 1.3, (v - 0.55) * 1.2)
+    img *= (1 - 0.55 * smooth((rr - 0.3) / 0.7))[..., None]
+    img = img / (1 + img) * 1.4
+    img += np.random.default_rng(8).standard_normal((H, W, 1)).astype(F32) * 0.004
+    return np.clip(img, 0, 1) ** (1 / 1.1)
+
+
+def race_night(W, H):
+    """The race screens: a circuit's start straight under floodlights. A
+    grandstand on the left with its roof and the crowd's specks, the pit
+    building opposite, a start gantry across the track with its lights and
+    a chequered band, grid boxes painted on the asphalt, haze in the beams."""
+    hz = 0.47
+    u, v, below, z, x, proj = _ground(W, H, hz, cam=1.4)
+    img = np.zeros((H, W, 3), F32)
+    t = np.clip((hz - v) / hz, 0, 1)[..., None]
+    sky = np.array([0.06, 0.07, 0.13], F32) * (1 - t) + np.array([0.01, 0.012, 0.03], F32) * t
+    img[:] = sky
+    # asphalt with grid boxes, kerbs at the edges, run-off beyond
+    n = np.asarray(hs.fbm(x * 0.4, z * 0.4, 1.0, 9), F32)
+    road = np.abs(x) < 7.5
+    asph = (0.07 + 0.025 * n)[..., None] * np.array([1.0, 1.0, 1.06], F32)
+    grass = (0.03 + 0.02 * n)[..., None] * np.array([0.5, 0.7, 0.4], F32)
+    ground = np.where(road[..., None], asph, grass)
+    kerb = (np.abs(np.abs(x) - 7.8) < 0.35) & (z < 400)
+    kc = np.where((np.mod(z, 4.0) < 2.0)[..., None], np.array([0.6, 0.08, 0.06], F32), np.array([0.7, 0.7, 0.7], F32))
+    ground = np.where(kerb[..., None], kc, ground)
+    lines = (np.abs(np.abs(x) - 7.2) < 0.12)
+    for gz in np.arange(10.0, 80.0, 8.0):   # grid boxes, staggered
+        for side in (-1, 1):
+            zz = gz + (4.0 if side > 0 else 0.0)
+            cx = side * 3.4
+            box = ((np.abs(z - zz) < 0.15) & (np.abs(x - cx) < 1.6)) | ((np.abs(np.abs(x - cx) - 1.6) < 0.1) & (z > zz) & (z < zz + 1.6))
+            lines |= box
+    start = (np.abs(z - 9.0) < 0.5) & road
+    chq = start & (np.mod(np.floor(x / 0.5) + np.floor((z - 8.5) / 0.5), 2) == 0)
+    ground = np.where(lines[..., None], np.array([0.62, 0.62, 0.6], F32), ground)
+    ground = np.where(start[..., None], np.where(chq[..., None], np.array([0.7, 0.7, 0.7], F32), np.array([0.03, 0.03, 0.03], F32)), ground)
+    # floodlight pools down the straight
+    pool = np.exp(-((x - 0) / 9.0) ** 2) * (0.5 + 0.5 * np.cos(z * 2 * math.pi / 30.0)) * np.exp(-z / 220.0)
+    ground = ground * (1.0 + 2.2 * pool[..., None]) + pool[..., None] * np.array([0.03, 0.03, 0.025], F32)
+    fog = np.clip(1 - np.exp(-z / 320), 0, 1)[..., None] * 0.8
+    ground = ground * (1 - fog) + sky * fog
+    img = np.where(below[..., None], ground, img)
+    lay, dr, ss = _overlay(W, H)
+    rng = np.random.default_rng(21)
+    hy = hz * H * ss
+
+    def S(wx, wz, wy=0.0):
+        px, py = proj(wx, wz, wy)
+        return (px * ss, py * ss)
+    # grandstand (left), pit building (right), both receding to the horizon
+    for wz0, wz1 in ((12.0, 400.0),):
+        stand = [S(-13, wz0, 0), S(-13, wz1, 0), S(-13, wz1, 9), S(-26, wz0, 14)]
+        dr.polygon(stand, fill=(34, 37, 50, 255))
+        roof = [S(-26, wz0, 14), S(-13, wz1, 9), S(-13, wz1, 10.5), S(-28, wz0, 17)]
+        dr.polygon(roof, fill=(48, 52, 64, 255))
+        pit = [S(12, wz0, 0), S(12, wz1, 0), S(12, wz1, 4.5), S(12, wz0, 6)]
+        dr.polygon(pit, fill=(40, 44, 54, 255))
+        win = [S(12, wz0, 3.4), S(12, wz1, 2.8), S(12, wz1, 3.6), S(12, wz0, 4.6)]
+        dr.polygon(win, fill=(150, 120, 70, 255))
+    for k in range(2600):   # the crowd
+        wz = 12 + (rng.random() ** 1.6) * 300
+        wy = rng.uniform(1.0, 8.0) * (1 - wz / 500) + 1.5
+        wx = -13 - (wy - 0) * 1.0
+        px, py = S(wx, wz, wy)
+        s = max(1.5, 3.0 * ss * H / 1440 * 30 / wz)
+        c = tuple(int(v_) for v_ in rng.integers(50, 210, 3))
+        dr.rectangle([px, py, px + s, py + s], fill=c + (220,))
+    # floodlight towers both sides
+    tops = []
+    for side in (-1, 1):
+        for wz in (20.0, 50.0, 80.0, 120.0, 170.0, 240.0):
+            wx = side * 30.0
+            b = S(wx, wz, 0)
+            tp = S(wx, wz, 30)
+            dr.line([b, tp], fill=(30, 32, 40, 255), width=max(1, int(ss * 0.5 * 30 / wz * H / 1440 * 6)))
+            tops.append((tp, wz))
+    # start gantry across the track: a beam with a chequered band and five red lights
+    gz = 30.0
+    l0, r0 = S(-9, gz, 0), S(9, gz, 0)
+    l1, r1 = S(-9, gz, 7.5), S(9, gz, 7.5)
+    bw = max(2, int((l0[1] - l1[1]) * 0.05))
+    dr.line([l0, l1], fill=(26, 28, 34, 255), width=bw)
+    dr.line([r0, r1], fill=(26, 28, 34, 255), width=bw)
+    b0, b1 = S(-9, gz, 6.0), S(9, gz, 7.6)
+    dr.rectangle([b0[0], b1[1], b1[0], b0[1]], fill=(20, 22, 28, 255))
+    cells = 24
+    cw = (b1[0] - b0[0]) / cells
+    ch = (b0[1] - b1[1]) / 4
+    for i in range(cells):
+        for j in range(2):
+            if (i + j) % 2 == 0:
+                dr.rectangle([b0[0] + i * cw, b1[1] + j * ch, b0[0] + (i + 1) * cw, b1[1] + (j + 1) * ch], fill=(220, 220, 220, 255))
+    for i in range(5):
+        cx = b0[0] + (b1[0] - b0[0]) * (0.3 + 0.1 * i)
+        cy = b1[1] + ch * 3
+        r = ch * 0.6
+        dr.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 40, 30, 255))
+    img = _over(img, lay, ss)
+    # lamp glare and beams in the haze
+    glare = np.zeros((H, W), F32)
+    for (px, py), wz in tops:
+        gx, gy = px / ss / W, py / ss / H
+        k = 30.0 / wz
+        glare += np.exp(-(((u - gx) * W / H) ** 2 + (v - gy) ** 2) / (0.00012 * k + 0.00002)) * 2.0
+        glare += np.exp(-(((u - gx) * W / H) ** 2 + (v - gy) ** 2) / (0.004 * k)) * 0.12
+    for i in range(5):
+        gx = (b0[0] + (b1[0] - b0[0]) * (0.3 + 0.1 * i)) / ss / W
+        gy = (b1[1] + ch * 3) / ss / H
+        glare += np.exp(-(((u - gx) * W / H) ** 2 + (v - gy) ** 2) / 0.0004) * 0.35
+    img += glare[..., None] * np.array([1.0, 0.95, 0.85], F32)
+    red = np.exp(-(((u - 0.5) * W / H / 0.08) ** 2 + ((v - (b1[1] + ch * 3) / ss / H) / 0.02) ** 2))
+    img += (red * 0.10)[..., None] * np.array([1.0, 0.15, 0.1], F32)
+    rr = np.hypot((u - 0.5) * 1.3, (v - 0.55) * 1.2)
+    img *= (1 - 0.5 * smooth((rr - 0.35) / 0.65))[..., None]
+    img = img / (1 + img * 0.7) * 1.3
+    img += np.random.default_rng(9).standard_normal((H, W, 1)).astype(F32) * 0.004
+    return np.clip(img, 0, 1) ** (1 / 1.15)
+
+
 # ------------------------------------------------------------------ main
 
 
@@ -892,7 +1107,7 @@ def main():
     W, H = map(int, a.size.split('x'))
     os.makedirs(a.out, exist_ok=True)
     names = a.only.split(',') if a.only else ['fe_garage', 'fe_course', 'fe_menu', 'fe_loading', 'gt_town', 'fe_licence',
-                                              'fe_test', 'fe_wash', 'fe_dealer', 'fe_workshop']
+                                              'fe_test', 'fe_wash', 'fe_dealer', 'fe_workshop', 'fe_home', 'fe_race']
     for n in names:
         t0 = time.time()
         if n == 'fe_garage':
@@ -915,6 +1130,10 @@ def main():
             img = dealer(W, H)
         elif n == 'fe_workshop':
             img = workshop(W, H)
+        elif n == 'fe_home':
+            img = home_garage(W, H)
+        elif n == 'fe_race':
+            img = race_night(W, H)
         else:
             print('unknown', n)
             continue
