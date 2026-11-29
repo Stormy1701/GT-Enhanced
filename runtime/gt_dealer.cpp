@@ -565,6 +565,32 @@ void cart(FeCanvas& c, float cx, float cy, float s, uint32_t col) {   // a coin 
     c.text("Cr", cx + s * 0.45f, cy - s * 0.48f, s * 0.34f, INK, INK, 0, 0);
 }
 
+// ---- tuning part pictures -------------------------------------------------------------
+//
+// HD remakes of the game's own part pictures (tools/hd_parts.py): the hub's flat
+// category pictograms (hd/ui_parttile_<name>.png) and each part page's line
+// drawing (hd/ui_partpic_<name>.png). Drawn instead of copying the game's page
+// areas, which carried its pointer and EXIT button with them.
+
+const char* category_tile(int cat) {
+    static const char* const k[8] = {"parttile_muffler", "parttile_brake",      "parttile_engine", "parttile_transmission",
+                                     "parttile_turbo",   "parttile_suspension", "parttile_tire",   "parttile_others"};
+    return cat >= 0 && cat < 8 ? k[cat] : k[2];
+}
+const char* part_picture(const std::string& id) {   // nullptr: the racing modification (the 3D car)
+    static const struct { const char* prefix; const char* pic; } k[] = {
+        {"MUFFLER", "partpic_muffler"},   {"BRAKE", "partpic_brake"},           {"ENGINE1", "partpic_rom"},
+        {"ENGINE2", "partpic_ports"},     {"ENGINE3", "partpic_balance"},       {"ENGINE4", "partpic_natune"},
+        {"ENGINE5", "partpic_bore"},      {"MISSION1", "partpic_gearbox"},      {"MISSION2", "partpic_clutch"},
+        {"MISSION3", "partpic_flywheel"}, {"MISSION4", "partpic_shaft"},        {"TURBO1", "partpic_intercooler"},
+        {"TURBO2", "partpic_turbo"},      {"SUSPENSION1", "partpic_suspension"}, {"SUSPENSION2", "partpic_stabilizer"},
+        {"TYRE1", "partpic_tyre"},        {"TYRE2", "partpic_slick"},           {"OTHERS2", "partpic_weight"},
+    };
+    for (const auto& e : k)
+        if (id.compare(0, strlen(e.prefix), e.prefix) == 0) return e.pic;
+    return nullptr;
+}
+
 // ---- maker main page ------------------------------------------------------------------
 
 struct Choice { const char* label; const char* kicker; std::string desc; int icon; };   // icon 0 new 1 used 2 special 3 tune 4 sell
@@ -1080,13 +1106,6 @@ void your_car(FeCanvas& c, float x0, float y0, float x1, float y1) {
     }
 }
 
-// The game's drawing of a page area (its picture), into a frame.
-void picture(FeCanvas& c, float sx0, float sy0, float sx1, float sy1, float x0, float y0, float x1, float y1) {
-    float k = std::min((x1 - x0) / (sx1 - sx0), (y1 - y0) / (sy1 - sy0)), w = (sx1 - sx0) * k, h = (sy1 - sy0) * k;
-    float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
-    c.sprite(sx0 * 0.5f, sy0 * 0.5f, sx1 * 0.5f, sy1 * 0.5f, cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f, -1, true);
-}
-
 void shop_hub(FeCanvas& c, const View& v) {
     float u = c.u;
     bool tuner = v.shop != v.maker->key;
@@ -1113,9 +1132,11 @@ void shop_hub(FeCanvas& c, const View& v) {
         if (sel) shown = cat;
         panel(c, a, b - (sel ? 8 * u : 0), a + cw, b + ch - (sel ? 8 * u : 0), sel, 16);
         float lift = sel ? 8 * u : 0;
-        const Link& L = v.page.links[i];
-        c.disc(a + cw * 0.5f, b - lift + 118 * u, 92 * u, sel ? rgba(255, 140, 40, 60) : rgba(255, 255, 255, 14), rgba(255, 255, 255, 0));
-        picture(c, L.x0 + 6, L.y0 + 6, L.x1 - 6, L.y1 - 6, a + cw * 0.5f - 88 * u, b - lift + 30 * u, a + cw * 0.5f + 88 * u, b - lift + 206 * u);
+        float ix = a + cw * 0.5f, iy = b - lift + 118 * u;
+        uint32_t bg = sel ? rgba(46, 34, 30) : rgba(24, 27, 35);
+        c.disc(ix, iy, 96 * u, sel ? rgba(255, 140, 40, 70) : rgba(255, 255, 255, 18), rgba(255, 255, 255, 0));
+        c.disc(ix, iy, 84 * u, bg, bg);
+        c.image(category_tile(cat), ix - 74 * u, iy - 74 * u, ix + 74 * u, iy + 74 * u, sel ? WHITE : rgba(196, 200, 212));
         c.layer();
         c.text(kCats[cat].name, a + cw * 0.5f, b - lift + 252 * u, fit(c, kCats[cat].name, 26 * u, cw - 30 * u), WHITE, rgba(210, 218, 234), 0, 0, 0, 2 * u);
     }
@@ -1175,7 +1196,12 @@ void shop_category(FeCanvas& c, const View& v) {
     float px0 = x1 + 40 * u, px1 = c.X1 - 96 * u;
     c.slant(px0, y0, px1, 700 * u, 0, PANEL, PANEL_D, 1.5f * u);
     c.rect(px0, y0, px1, y0 + 6 * u, DEALER, DEALER_D);
-    picture(c, 178, 64, 244, 130, px1 - 150 * u, y0 + 26 * u, px1 - 36 * u, y0 + 140 * u);
+    {
+        float ix = px1 - 93 * u, iy = y0 + 83 * u;
+        uint32_t bg = rgba(24, 27, 35);
+        c.disc(ix, iy, 58 * u, bg, bg);
+        c.image(category_tile(v.sub), ix - 44 * u, iy - 44 * u, ix + 44 * u, iy + 44 * u);
+    }
     c.layer();
     float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
     c.text(shop_name(v), tx, y0 + 56 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
@@ -1225,10 +1251,11 @@ void shop_part(FeCanvas& c, const View& v) {
     if (v.part == "OTHERS1") {
         float sw = 214 * 2.6f * u, sh = 121 * 2.6f * u, cx = (ix0 + ix1) * 0.5f, cy = (iy0 + iy1) * 0.5f;
         c.game(92, 27, 306, 148, cx - sw * 0.5f, cy - sh * 0.5f, cx + sw * 0.5f, cy + sh * 0.5f);
-    } else if (cat.key == std::string("TYRE")) {
-        picture(c, 90, 122, 230, 285, ix0 + 20 * u, iy0 + 20 * u, ix1 - 20 * u, iy1 - 20 * u);
-    } else {   // its drawing sits at the top left, right of the game's rail (x < 76)
-        picture(c, 78, 46, 330, 215, ix0 + 20 * u, iy0 + 20 * u, ix1 - 20 * u, iy1 - 20 * u);
+    } else if (const char* pic = part_picture(v.part)) {   // the HD remake of the game's drawing of it
+        // 2.2 : 1 pictures (tools/hd_parts.py ASPECT), fitted into the box
+        float cx = (ix0 + ix1) * 0.5f, cy = (iy0 + iy1) * 0.5f;
+        float w = std::min(ix1 - ix0 - 24 * u, (iy1 - iy0 - 24 * u) * 2.2f), h = w / 2.2f;
+        c.image(pic, cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f);
     }
     c.layer();
     // the variants: the page's links to its siblings (tires: type circles, compound boxes)
