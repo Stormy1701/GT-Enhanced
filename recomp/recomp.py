@@ -121,6 +121,7 @@ HOOKS = {
         0x8003C958: "hook_card_keyboard",   # (ot, keyboard, x, y, alpha) the name entry
         0x800395B4: "hook_records",         # (ot, x, y, alpha, session, list, records) the post-test records screen
         0x80038FF8: "hook_post_test",       # (ot, x, y, ?, alpha) licence post-test screen
+        0x8003844C: "hook_prize",           # (ot, x, y, ?, alpha) "GOLD PRIZE!" after a licence test passed
         0x8003B91C: "hook_list_input",      # (menu, pad) GTMAIN list menu input -> -1 none, -2 back, else the item
         0x800298F0: "hook_brief_input",     # () licence briefing input: 0 none, 1 start the test, 2 (unused) back
         # GT mode's car settings before a race (runtime/gt_prerace.cpp)

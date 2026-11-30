@@ -181,6 +181,7 @@ int detect_base() {
     if (loading_now() && (on || custom_race_active())) return FE_LOADING;
     if (!on) return FE_NONE;
     if (strcmp(module(), "gtmain") == 0) {
+        if (gt_prize_active()) return FE_GTPRIZE;
         if (gt_result_active()) return FE_GTRESULT;
         if (gt_brief_active()) return FE_GTBRIEF;
         if (gt_keyboard_active()) return FE_GTKEYS;
@@ -1855,6 +1856,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_GTSCR: gt_screen_build(c); break;
     case FE_GTBRIEF: gt_brief_build(c); break;
     case FE_GTRESULT: gt_result_build(c); break;
+    case FE_GTPRIZE: gt_prize_build(c); break;
     case FE_GTPOST: gt_post_build(c); break;
     case FE_GTRECORDS: gt_records_build(c); break;
     case FE_GTCARD: gt_card_build(c); break;

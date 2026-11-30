@@ -35,7 +35,7 @@ struct FeOp {
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE };
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE };
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();
@@ -189,6 +189,8 @@ bool gt_brief_active();
 bool gt_brief_holding();          // ... held after Back until GTMENU is back
 bool gt_result_active();           // GTMAIN: "Test Results" right after a licence test
 void gt_result_build(FeCanvas& c);
+bool gt_prize_active();            // GTMAIN: "GOLD PRIZE!" (silver, bronze) after a test passed
+void gt_prize_build(FeCanvas& c);
 void gt_brief_build(FeCanvas& c);
 bool gt_post_active();             // GTMAIN: the menu after a licence test
 void gt_post_build(FeCanvas& c);

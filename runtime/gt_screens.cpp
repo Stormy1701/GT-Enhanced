@@ -186,7 +186,17 @@ void gt_brief_text(uint32_t ra, int x, int y, const std::string& s) {
         g_brief_frame = now;
     }
     switch (ra) {
-    case 0x8002A198u: g_result_seen = now; g_result_time.clear(); return;   // "Test Results": the time follows, if any
+    case 0x8002A198u: {   // "Test Results": the time follows, if any
+        g_result_seen = now;
+        g_result_time.clear();
+        // debug: GT_FORCE_AWARD=1..3 makes the test a pass with that award (bronze / silver / gold)
+        static const char* fa = getenv("GT_FORCE_AWARD");
+        if (fa && atoi(fa) >= 1 && atoi(fa) <= 3) {
+            mem_w8(0x8008F8D7, 1);
+            mem_w8(0x8008F8D8, (uint8_t)atoi(fa));
+        }
+        return;
+    }
     case 0x8002A1E4u: g_result_time = s; return;
     case 0x8002A21Cu: g_result_pass = s == "Pass"; return;
     case 0x80029560u: g_brief_pending.code = s; g_brief_seen = now; break;
@@ -598,7 +608,39 @@ extern "C" void hook_records(CPU* c, RecompFunc orig) {
     orig(c);
 }
 
+// ---- the prize after a passed licence test (GTMAIN) --------------------------------------
+//
+// 0x8003844C (ot, x, y, ?, alpha) shows "GOLD PRIZE!" / "SILVER PRIZE!" /
+// "BRONZE PRIZE!" over a spinning 3D GT emblem, then "Press Any Button".
+// Its state is at 0x801F300C: +0 the prize string, +4 the award (low 2
+// bits: 1 bronze, 2 silver, 3 gold), +0x26 u16 frames shown (the words come
+// up at 31, the prompt at 90).
+namespace {
+constexpr uint32_t PRIZE = 0x801F300Cu;
+uint64_t g_prize_seen = ~0ull;
+std::string g_prize_text;
+int g_prize_award = 0, g_prize_timer = 0;
+}  // namespace
+
+bool gt_prize_active() { return g_prize_seen != ~0ull && frame_no() - g_prize_seen <= 4; }
+
+extern "C" void hook_prize(CPU* c, RecompFunc orig) {
+    g_prize_text = ram_str(mem_r32(PRIZE), 40);
+    int a = mem_r8(PRIZE + 4) & 3;
+    if (g_prize_text.find("GOLD") != std::string::npos) a = 3;
+    else if (g_prize_text.find("SILVER") != std::string::npos) a = 2;
+    else if (g_prize_text.find("BRONZE") != std::string::npos) a = 1;
+    static const bool log = getenv("GT_BRIEFLOG") != nullptr;
+    if (log && g_prize_seen == ~0ull)
+        rt_log(0, "prize '%s' award byte %d -> %d", g_prize_text.c_str(), mem_r8(PRIZE + 4), a);
+    g_prize_award = a;
+    g_prize_timer = (int)mem_r16(PRIZE + 0x26);
+    g_prize_seen = frame_no();
+    orig(c);
+}
+
 #ifdef GT_HEADLESS_ONLY
+void gt_prize_build(FeCanvas&) {}
 void gt_screen_build(FeCanvas&) {}
 void gt_brief_build(FeCanvas&) {}
 void gt_result_build(FeCanvas&) {}
@@ -788,6 +830,154 @@ void frame(FeCanvas& c, const char* art, float dim, const std::string& crumb, co
 
 // ---- licence classes ----------------------------------------------------------------
 
+// A test's award as GTMENU keeps it (the test lists): 0x8009E444 + 8 * class + test
+// (0 none, 1 bronze, 2 silver, 3 gold; GTMAIN's copy is 0x800C77C4).
+int menu_award(int cls, int test) {
+    int a = mem_r8(0x8009E444u + 8u * (uint32_t)std::clamp(cls, 0, 2) + (uint32_t)std::clamp(test, 0, 7));
+    return a <= 3 ? a : 0;
+}
+
+// ---- an HD trophy ------------------------------------------------------------------------
+//
+// A cup on a plinth in the award's metal (0 none: a faint ghost, 1 bronze,
+// 2 silver, 3 gold), s = its height, centred on (cx, cy). Each part is a
+// surface of revolution seen a little from above, drawn as quads lit like
+// polished metal (a key light from the upper left, a dark reflected band, a
+// rim light at the right).
+struct Metal { float d[3], l[3]; };
+const Metal kMetal[4] = {
+    {{40, 44, 54}, {118, 124, 140}},    // not cleared
+    {{78, 34, 12}, {240, 160, 104}},    // bronze
+    {{70, 76, 90}, {242, 246, 252}},    // silver
+    {{104, 56, 2}, {255, 216, 86}},     // gold
+};
+uint32_t metal_col(int a, float n, float v, int alpha, float k = 1.0f) {
+    const Metal& m = kMetal[std::clamp(a, 0, 3)];
+    n = std::clamp(n, -1.0f, 1.0f);
+    float nz = std::sqrt(std::max(0.0f, 1 - n * n));
+    float diff = std::max(0.0f, n * -0.5f + nz * 0.866f);
+    float spec = std::pow(diff, 28.0f);
+    float band = 0.42f * std::exp(-((n - 0.28f) / 0.16f) * ((n - 0.28f) / 0.16f));
+    float rim = 0.38f * std::pow(std::max(0.0f, n), 5.0f);
+    float t = std::clamp(0.08f + 0.92f * diff * diff - band + rim, 0.0f, 1.0f) * (1 - 0.28f * v) * k;
+    int o[3];
+    for (int i = 0; i < 3; i++) {
+        float x = m.d[i] + (m.l[i] - m.d[i]) * t;
+        x += (255 - x) * spec * (a ? 0.92f : 0.3f);
+        o[i] = (int)std::clamp(x, 0.0f, 255.0f);
+    }
+    return rgba(o[0], o[1], o[2], alpha);
+}
+// A surface of revolution from y0 to y1 with half width w(t), t 0..1 down it:
+// the front half of each ring (a circle seen from above: an ellipse e * w tall).
+template <class F>
+void metal_rev(FeCanvas& c, int a, float cx, float y0, float y1, F w, int cols, int rows, int alpha, float e, float k = 1.0f) {
+    const float pi = 3.14159265f;
+    for (int j = 0; j < rows; j++) {
+        float t0 = (float)j / rows, t1 = (float)(j + 1) / rows;
+        float ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1, wa = w(t0), wb = w(t1);
+        for (int i = 0; i < cols; i++) {
+            float n0 = -std::cos(pi * i / cols), n1 = -std::cos(pi * (i + 1) / cols), nm = -std::cos(pi * (i + 0.5f) / cols);
+            float s0 = std::sqrt(std::max(0.0f, 1 - n0 * n0)), s1 = std::sqrt(std::max(0.0f, 1 - n1 * n1));
+            c.quad(cx + n0 * wa, ya + e * wa * s0, cx + n1 * wa, ya + e * wa * s1, cx + n1 * wb, yb + e * wb * s1,
+                   cx + n0 * wb, yb + e * wb * s0, metal_col(a, nm, t0 * 0.5f, alpha, k), metal_col(a, nm, t1 * 0.5f, alpha, k));
+        }
+    }
+}
+void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255, bool sparkle = false) {
+    a = std::clamp(a, 0, 3);
+    if (a == 0) alpha = alpha * 110 / 255;
+    const float pi = 3.14159265f, E = 0.24f;
+    int cols = std::clamp((int)(s / 4), 12, 128), rows = std::clamp((int)(s / 40), 4, 14);
+    float top = cy - 0.5f * s, W = 0.30f * s, lip = 0.035f * s, bowl = 0.40f * s;
+    float b0 = top + lip, b1 = b0 + bowl;                       // the bowl
+    float st1 = cy + 0.17f * s, f1 = cy + 0.255f * s, fr1 = cy + 0.285f * s, base1 = cy + 0.5f * s;
+    // shadow under the plinth
+    c.disc(cx, base1 + 0.01f * s, 0.36f * s, rgba(0, 0, 0, alpha * 90 / 255), rgba(0, 0, 0, 0));
+    // the plinth: lacquered black, a metal plate
+    float pw0 = 0.25f * s, pw1 = 0.29f * s;
+    c.quad(cx - pw0, fr1, cx + pw0, fr1, cx + pw1, base1, cx - pw1, base1, rgba(46, 42, 44, alpha), rgba(10, 9, 10, alpha));
+    c.quad(cx - pw0, fr1, cx + pw0, fr1, cx + pw0 * 1.01f, fr1 + 0.012f * s, cx - pw0 * 1.01f, fr1 + 0.012f * s,
+           rgba(120, 116, 120, alpha * 160 / 255), rgba(120, 116, 120, 0));
+    c.quad(cx - pw1, base1 - 0.03f * s, cx + pw1, base1 - 0.03f * s, cx + pw1, base1, cx - pw1, base1, rgba(70, 64, 66, alpha),
+           rgba(22, 20, 22, alpha));
+    float py = (fr1 + base1) * 0.5f - 0.01f * s, ph = 0.05f * s, pl = 0.15f * s;
+    for (int i = 0; i < 16; i++) {   // the plate, lit across
+        float x0 = cx - pl + 2 * pl * i / 16, x1 = cx - pl + 2 * pl * (i + 1) / 16, n = -1 + 2 * (i + 0.5f) / 16;
+        c.rect(x0, py - ph, x1, py + ph, metal_col(a, n * 0.7f, 0, alpha), metal_col(a, n * 0.7f, 0.8f, alpha));
+    }
+    // the foot: its rim, then the flare up to the stem
+    metal_rev(c, a, cx, f1, fr1, [&](float) { return 0.215f * s; }, cols, 1, alpha, E, 0.9f);
+    metal_rev(c, a, cx, st1, f1, [&](float t) { return 0.05f * s + 0.16f * s * t * t; }, cols, rows, alpha, E);
+    // the stem with a knot
+    metal_rev(c, a, cx, b1 - 0.01f * s, st1, [&](float t) {
+        float k = (t - 0.42f) / 0.13f;
+        return 0.038f * s + 0.04f * s * std::exp(-k * k) + 0.03f * s * std::max(0.0f, 1 - t * 6);
+    }, cols / 2 + 4, rows * 2, alpha, E);
+    // handles, behind the bowl's edge: a round tube looping out from each side, shaded across in bands
+    for (int side = -1; side <= 1; side += 2) {
+        const int n = std::clamp((int)(s / 10), 12, 48);
+        std::vector<float> px(n + 1), py2(n + 1), nx(n + 1), ny(n + 1), hw(n + 1);
+        for (int i = 0; i <= n; i++) {
+            float q = (float)i / n, an = -pi * 0.5f + pi * q;
+            px[i] = cx + side * (W * 0.78f + std::cos(an) * W * 0.5f);
+            py2[i] = b0 + 0.07f * s + bowl * 0.27f + std::sin(an) * bowl * 0.27f;
+            hw[i] = s * (0.026f - 0.009f * q);
+        }
+        for (int i = 0; i <= n; i++) {   // normals, pointing up / out (towards the light on the left handle)
+            int i0 = std::max(0, i - 1), i1 = std::min(n, i + 1);
+            float dx = px[i1] - px[i0], dy = py2[i1] - py2[i0], l = std::sqrt(dx * dx + dy * dy);
+            nx[i] = l > 0 ? -dy / l : 0;
+            ny[i] = l > 0 ? dx / l : 0;
+            if (nx[i] * side < 0) { nx[i] = -nx[i]; ny[i] = -ny[i]; }   // outwards from the loop's middle
+        }
+        const float off[5] = {-1.0f, -0.55f, -0.1f, 0.35f, 1.0f};   // band edges across the tube (-1 inside .. 1 outside)
+        for (int bnd = 0; bnd < 4; bnd++) {
+            float e0 = off[bnd], e1 = off[bnd + 1], mid = (e0 + e1) * 0.5f;
+            for (int i = 0; i < n; i++) {
+                // the tube's normal across it at this band, against a light from the upper left
+                float q = (i + 0.5f) / n, d = mid * (nx[i] * -0.64f + ny[i] * -0.77f);
+                uint32_t col = metal_col(a, std::clamp(-0.5f + (1 - d) * 0.75f, -1.0f, 1.0f), 0.2f + 0.3f * q, alpha, 0.92f);
+                float ax = px[i] + nx[i] * hw[i] * e0, ay = py2[i] + ny[i] * hw[i] * e0;
+                float bx = px[i] + nx[i] * hw[i] * e1, by = py2[i] + ny[i] * hw[i] * e1;
+                float cx1 = px[i + 1] + nx[i + 1] * hw[i + 1] * e1, cy1 = py2[i + 1] + ny[i + 1] * hw[i + 1] * e1;
+                float dx1 = px[i + 1] + nx[i + 1] * hw[i + 1] * e0, dy1 = py2[i + 1] + ny[i + 1] * hw[i + 1] * e0;
+                c.quad(ax, ay, bx, by, cx1, cy1, dx1, dy1, col, col);
+            }
+        }
+    }
+    // the cup's inside (a dark ellipse), its back lip, the bowl, the front lip
+    {
+        const int n = cols;
+        for (int i = 0; i < n; i++) {
+            float n0 = -std::cos(pi * i / n), n1 = -std::cos(pi * (i + 1) / n), nm = -std::cos(pi * (i + 0.5f) / n);
+            float s0 = std::sqrt(std::max(0.0f, 1 - n0 * n0)), s1 = std::sqrt(std::max(0.0f, 1 - n1 * n1));
+            c.quad(cx + n0 * W, top - E * W * s0, cx + n1 * W, top - E * W * s1, cx + n1 * W, top + E * W * s1, cx + n0 * W,
+                   top + E * W * s0, metal_col(a, -nm, 0.9f, alpha, 0.55f), metal_col(a, -nm, 0.3f, alpha, 0.35f));
+        }
+        float lw = std::max(1.5f, 0.012f * s);
+        for (int i = 0; i < n; i++) {   // the back of the rim catches the light
+            float n0 = -std::cos(pi * i / n), n1 = -std::cos(pi * (i + 1) / n);
+            float s0 = std::sqrt(std::max(0.0f, 1 - n0 * n0)), s1 = std::sqrt(std::max(0.0f, 1 - n1 * n1));
+            c.line(cx + n0 * W, top - E * W * s0, cx + n1 * W, top - E * W * s1, lw, metal_col(a, n0 * 0.3f - 0.3f, 0, alpha));
+        }
+    }
+    metal_rev(c, a, cx, b0, b1, [&](float t) { return W * (0.13f + 0.87f * std::sqrt(std::max(0.0f, 1 - t * t * 0.96f))); }, cols,
+              rows * 2, alpha, E);
+    metal_rev(c, a, cx, top, b0, [&](float) { return W * 1.0f; }, cols, 1, alpha, E, 1.08f);
+    if (sparkle && a) {   // a glint on the highlight
+        float p = 0.5f + 0.5f * (float)std::sin((double)c.t / 60.0 * 2.6);
+        float gx = cx - W * 0.5f, gy = b0 + bowl * 0.28f, r = s * (0.05f + 0.05f * p);
+        uint32_t g = rgba(255, 255, 250, (int)(alpha * (0.55f + 0.45f * p))), z = rgba(255, 255, 250, 0);
+        c.disc(gx, gy, r * 0.9f, rgba(255, 255, 240, (int)(alpha * 0.5f * p)), z);
+        for (int k = 0; k < 2; k++) {   // two crossed rays, thin at their tips
+            float dx = k ? r * 1.8f : 0, dy = k ? 0 : r * 1.8f;
+            c.line(gx - dx, gy - dy, gx + dx, gy + dy, r * 0.08f, g);
+            c.line(gx - dx * 0.5f, gy - dy * 0.5f, gx + dx * 0.5f, gy + dy * 0.5f, r * 0.2f, g);
+        }
+    }
+}
+
 void licence_classes(FeCanvas& c) {
     float u = c.u;
     frame(c, "fe_licence", 0.45f, "SIMULATION MODE  /  LICENSE CENTER", "LICENSE");
@@ -884,9 +1074,6 @@ void licence_tests(FeCanvas& c, int cls) {
     c.stat(lx0 + 40 * u, lx1 - 40 * u, ly1 - 70 * u, "TOTAL TIME", shown(total), 26 * u);
     // right: the eight tests
     float rx0 = lx1 + 40 * u, rx1 = c.X1 - 96 * u, rh = 66 * u, rgap = 12 * u, ry = ly0;
-    std::vector<FeSprite> awards;   // whatever the game shows in a test's result cell
-    for (const FeSprite& p : fe_sprites())
-        if (is_small_picture(p) && p.x1 <= 176 && p.x0 >= 120) awards.push_back(p);
     for (int i = 0; i < 8; i++, ry += rh + rgap) {
         bool sel = i == cur;
         float shift = sel ? 18 * u : 0;
@@ -899,15 +1086,8 @@ void licence_tests(FeCanvas& c, int cls) {
         c.text(L.tests[i], rx0 + shift + 130 * u, my, 25 * u, tc, tc, -1, 1);
         std::string tt = shown(times[i]);
         c.text(tt, rx1 - 40 * u, my, 25 * u, tt.find('-') != std::string::npos ? dc : tc, tt.find('-') != std::string::npos ? dc : tc, 1, 1);
-        if (have)
-            for (const FeSprite& p : awards) {
-                float cy = (p.y0 + p.y1) * 0.5f;
-                if (cy < rows[i].y0 || cy > rows[i].y1) continue;
-                float s = rh * 0.8f, ax = rx1 - 250 * u;
-                float k = s / std::max(1.0f, std::max(p.x1 - p.x0, p.y1 - p.y0));
-                float w = (p.x1 - p.x0) * k, h = (p.y1 - p.y0) * k;
-                c.sprite(p.x0 * 0.5f, p.y0 * 0.5f, p.x1 * 0.5f, p.y1 * 0.5f, ax - w * 0.5f, my - h * 0.5f, ax + w * 0.5f, my + h * 0.5f);
-            }
+        hd_trophy(c, menu_award(cls, i), rx1 - 250 * u, my, rh * 0.86f);
+        c.layer();
     }
     c.footer({{3, "Choose"}, {0, "Take the test"}, {1, "Back"}});
 }
@@ -1252,6 +1432,49 @@ void licence_result(FeCanvas& c) {
         c.text(tm, rx1 - 40 * u, (y0 + 240 * u + y1) * 0.5f, 44 * u, WHITE, rgba(210, 218, 234), 1, 0, 0, 2 * u);
     }
     c.footer({{0, "Continue"}});
+}
+
+// "GOLD PRIZE!" after a test passed: the trophy in the award's metal, rising
+// in over the game's first 30 frames, the words at 31, Continue at 90 (as the game).
+void licence_prize(FeCanvas& c) {
+    float u = c.u;
+    std::string code = g_brief_shown.code;
+    size_t sl = code.find('/');
+    if (sl != std::string::npos) code = code.substr(sl + 1);
+    int cls = code.rfind("IA", 0) == 0 ? 2 : code.rfind("A", 0) == 0 ? 1 : 0;
+    size_t dash = code.find('-');
+    int test = dash == std::string::npos ? 0 : std::clamp(atoi(code.c_str() + dash + 1) - 1, 0, 7);
+    int a = std::clamp(g_prize_award, 0, 3);
+    const Metal& m = kMetal[a];
+    uint32_t light = rgba((int)m.l[0], (int)m.l[1], (int)m.l[2]);
+    c.brand = "GRAN TURISMO  SIMULATION";
+    c.backdrop("fe_licence", 0.78f);
+    c.header("SIMULATION MODE  /  LICENSE TEST", fe_upper(kLic[cls].name), code);
+    float k = std::clamp(g_prize_timer / 30.0f, 0.0f, 1.0f), ease = 1 - (1 - k) * (1 - k) * (1 - k);
+    float cx = c.X0 + 960 * u, cy = 480 * u;
+    double t = (double)c.t / 60.0;
+    // light behind it: a glow and slowly turning rays in the metal's colour
+    uint32_t lc = light & 0x00FFFFFFu;
+    c.disc(cx, cy, 470 * u, lc | ((uint32_t)(96 * ease) << 24), lc);
+    const int rays = 18;
+    for (int i = 0; i < rays; i++) {
+        float a0 = (float)(t * 0.12) + 6.2831853f * i / rays, a1 = a0 + 6.2831853f / rays * 0.45f, r = 760 * u;
+        uint32_t rc = lc | ((uint32_t)(34 * ease) << 24);
+        c.quad(cx, cy, cx, cy, cx + std::cos(a1) * r, cy + std::sin(a1) * r, cx + std::cos(a0) * r, cy + std::sin(a0) * r, rc, lc);
+    }
+    c.layer();
+    float s = 560 * u * (0.72f + 0.28f * ease), rise = (1 - ease) * 60 * u;
+    hd_trophy(c, a, cx, cy + rise, s, (int)(255 * ease), k >= 1);
+    c.layer();
+    if (g_prize_timer >= 31) {
+        float f = std::clamp((g_prize_timer - 31) / 12.0f, 0.0f, 1.0f);
+        uint32_t al = (uint32_t)(255 * f) << 24;
+        std::string word = a == 3 ? "GOLD PRIZE" : a == 2 ? "SILVER PRIZE" : a == 1 ? "BRONZE PRIZE" : fe_upper(g_prize_text);
+        c.text(word, cx, 840 * u, 76 * u, (light & 0x00FFFFFFu) | al, (rgba((int)(m.l[0] * 0.8f), (int)(m.l[1] * 0.7f), (int)(m.l[2] * 0.6f)) & 0x00FFFFFFu) | al, 0, 0, 0, 4 * u);
+        std::string line = code + "   " + kLic[cls].tests[test];
+        c.text(line, cx, 916 * u, 26 * u, (SOFT & 0x00FFFFFFu) | al, (SOFT & 0x00FFFFFFu) | al, 0, 1);
+    }
+    if (g_prize_timer >= 90) c.footer({{0, "Continue"}});
 }
 
 // A licence the tests need first (the message GTMENU shows over the A / IA tests).
@@ -1745,6 +1968,7 @@ void card_dialog(FeCanvas& c) {
 
 void gt_brief_build(FeCanvas& c) { licence_brief(c); }
 void gt_result_build(FeCanvas& c) { licence_result(c); }
+void gt_prize_build(FeCanvas& c) { licence_prize(c); }
 void gt_post_build(FeCanvas& c) { post_test(c); }
 void gt_records_build(FeCanvas& c) { records(c); }
 void gt_card_build(FeCanvas& c) { card_dialog(c); }
