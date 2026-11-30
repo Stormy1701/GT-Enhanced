@@ -683,11 +683,12 @@ void FeCanvas::video(const std::string& course, float x0, float y0, float x1, fl
 }
 
 void FeCanvas::sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page,
-                      bool clip) {
+                      bool clip, const float* skip) {
     FeOp op;
     op.kind = FeOp::SPRITE;
     op.page = page;
     op.clip = clip;
+    if (skip) for (int i = 0; i < 4; i++) op.skip[i] = skip[i];
     op.s[0] = sx0; op.s[1] = sy0; op.s[2] = sx1; op.s[3] = sy1;
     op.d[0] = dx0; op.d[1] = dy0; op.d[2] = dx1; op.d[3] = dy1;
     ops->push_back(std::move(op));

@@ -28,6 +28,8 @@ struct FeOp {
     int page = -1;               // SPRITE: only sprites textured from this VRAM texture page x (x / 64)
     bool clip = false;           // SPRITE: every sprite over the source rect, cut to the destination
                                  //   (else only sprites centred in it, drawn whole)
+    float skip[4] = {};          // SPRITE: small sprites (<= 40 px) whose top left is in this rect (source
+                                 //   units) are left out: the game's pointer gliding over the area
 };
 
 // The screen being redrawn now (0 none). While non-zero the renderer drops
@@ -84,7 +86,7 @@ struct FeCanvas {
                float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
     void game(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1);
     void sprite(float sx0, float sy0, float sx1, float sy1, float dx0, float dy0, float dx1, float dy1, int page = -1,
-                bool clip = false);
+                bool clip = false, const float* skip = nullptr);
     void video(const std::string& course, float x0, float y0, float x1, float y1);   // remade course preview
 
     // components shared by every redrawn screen

@@ -29,7 +29,10 @@
 //                      BUY-CONFIRM / BUY-PARTS-CONF / PUTON (see below)
 //   MAKER-USED-SELL,   selling the car in use: the 3D car, the price offered,
 //   SELL-CONFIRM, SELL "Do you want to sell?", "has been sold"
-// The car description pages are still the game's (they are pictures).
+//   CI<car>            a car's description (INFO): the game's page is one picture
+//                      with the text baked in; its text is read from the disc by
+//                      tools/hd_carinfo.py into hd/carinfo.txt (without that file,
+//                      or for a page not in it, the game's own page is shown)
 // Car data: GTMENU's car table (fe_gt_car), new price +388 / 100.
 #include "rt.h"
 #include "front_end.h"
@@ -39,6 +42,12 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
 constexpr uint32_t PAGE = 0x8009A754u, INFO_CAR = 0x80080792u, USED_CAR = 0x8007DB0Au, LOC_TABLE = 0x800A7600u, LOC_COUNT = 0x800A75F4u,
@@ -111,7 +120,7 @@ const Maker* maker_of_code(char ch) {
 }
 
 enum Kind { K_NONE, K_MAIN, K_NEW, K_INFO, K_USED, K_USEDLIST, K_SPEC, K_CONFIRM, K_BOUGHT, K_POOR,
-            K_SHOP, K_CAT, K_PART, K_PARTBUY, K_PARTFIT, K_PUTON, K_PARTPOOR, K_SELL, K_SELLCONF, K_SOLD };
+            K_SHOP, K_CAT, K_PART, K_PARTBUY, K_PARTFIT, K_PUTON, K_PARTPOOR, K_SELL, K_SELLCONF, K_SOLD, K_DESC };
 enum InfoKind { I_NEW, I_USED, I_SPECIAL };
 struct View {
     Page page;
@@ -129,6 +138,41 @@ struct View {
 bool g_used_info = false;
 uint32_t g_info_price = 0;   // the price the last info page showed
 int info_car() { return mem_r16(g_used_info ? USED_CAR : INFO_CAR) & 0xFFF; }
+
+// The car descriptions (hd/carinfo.txt, tools/hd_carinfo.py): per page
+// ("[CINQ15N]"), its title, more title lines (sub=) and paragraphs (p=).
+struct CarText { std::string title; std::vector<std::string> sub, paras; };
+const CarText* car_text(const std::string& page) {
+    static std::map<std::string, CarText> texts;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        std::string path = "hd/carinfo.txt";
+#ifdef _WIN32
+        char buf[MAX_PATH];
+        if (GetModuleFileNameA(nullptr, buf, MAX_PATH)) {
+            path = buf;
+            path = path.substr(0, path.find_last_of("\\/") + 1) + "hd\\carinfo.txt";
+        }
+#endif
+        if (FILE* f = fopen(path.c_str(), "rb")) {
+            char line[4096];
+            CarText* cur = nullptr;
+            while (fgets(line, sizeof line, f)) {
+                std::string l = line;
+                while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+                if (l.size() > 2 && l[0] == '[' && l.back() == ']') cur = &texts[l.substr(1, l.size() - 2)];
+                else if (!cur) continue;
+                else if (l.compare(0, 6, "title=") == 0) cur->title = l.substr(6);
+                else if (l.compare(0, 4, "sub=") == 0) cur->sub.push_back(l.substr(4));
+                else if (l.compare(0, 2, "p=") == 0) cur->paras.push_back(l.substr(2));
+            }
+            fclose(f);
+        }
+    }
+    auto it = texts.find(page);
+    return it != texts.end() && !it->second.paras.empty() ? &it->second : nullptr;
+}
 
 // ---- the tuning shops ---------------------------------------------------------------
 //
@@ -256,6 +300,8 @@ bool classify_shop(View& v, const std::string& n) {
     return true;
 }
 
+int link_index(const Page& p, const std::string& to);
+
 bool classify(View& v) {
     if (!read_page(v.page)) return false;
     const std::string& n = v.page.name;
@@ -284,6 +330,13 @@ bool classify(View& v) {
         if (!v.maker || !car.ok) return false;
         v.kind = K_SELL;
         g_sell_car = car;
+        return true;
+    }
+    if (n.size() > 3 && n.compare(0, 2, "CI") == 0 && link_index(v.page, "INFO_BACK") >= 0) {   // a car's description
+        if (!car_text(n)) return false;
+        FeGtCar car = fe_gt_car(info_car());
+        v.kind = K_DESC;
+        v.maker = car.ok && !car.code.empty() ? maker_of_code(car.code[0]) : nullptr;
         return true;
     }
     if (classify_shop(v, n)) return true;
@@ -476,7 +529,7 @@ bool gt_dealer_page() {
 }
 bool gt_dealer_showroom() {
     refresh();
-    return g_view_ok && (g_view_kind == K_INFO || g_view_kind == K_SELL || g_view_kind == K_PART);
+    return g_view_ok && (g_view_kind == K_INFO || g_view_kind == K_SELL || g_view_kind == K_PART || g_view_kind == K_DESC);
 }
 
 #ifdef GT_HEADLESS_ONLY
@@ -709,11 +762,14 @@ void lineup(FeCanvas& c, const View& v) {
         bool sel = cur == s.link;
         if (sel) shown = &s.car;
         panel(c, x0, y0, x1, y1, sel, 14);
-        // the game's thumbnail from its card (left part of the link's area)
+        // the game's thumbnail from its card (left part of the link's area), without the
+        // game's pointer (and its shadow), which glides over the cards when the selection
+        // changes: the thumbnail is one picture larger than the pointer's 32 x 32 sprites
         const Link& L = v.page.links[s.link];
+        const float skip[4] = {-1e4f, -1e4f, 1e4f, 1e4f};
         float th = ch - 24 * u, tw = th * 1.15f, tx0 = x0 + 12 * u, ty0 = y0 + 12 * u;
         c.rrect(tx0 - 2 * u, ty0 - 2 * u, tx0 + tw + 2 * u, ty0 + th + 2 * u, 8 * u, rgba(0, 0, 0, 160), rgba(0, 0, 0, 160));
-        c.sprite((L.x0 + 5) * 0.5f, (L.y0 + 5) * 0.5f, (L.x0 + 63) * 0.5f, (L.y1 - 5) * 0.5f, tx0, ty0, tx0 + tw, ty0 + th, -1, true);
+        c.sprite((L.x0 + 5) * 0.5f, (L.y0 + 5) * 0.5f, (L.x0 + 63) * 0.5f, (L.y1 - 5) * 0.5f, tx0, ty0, tx0 + tw, ty0 + th, -1, true, skip);
         c.layer();
         float tx = tx0 + tw + 22 * u, room = x1 - tx - 20 * u;
         if (s.car.ok) {
@@ -871,6 +927,90 @@ void car_info(FeCanvas& c, const View& v) {
     if (i_more >= 0) action(c, tx + half + 18 * u, ay0, px1 - 40 * u, ay0 + ah, "INFO", "About this car", cur == i_more, false);
     if (i_buy >= 0) action(c, tx, py1 - 130 * u, px1 - 40 * u, py1 - 34 * u, "BUY", after.c_str(), cur == i_buy, true);
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
+}
+
+// ---- a car's description (INFO) -----------------------------------------------------
+//
+// The game's page: the car's name as a picture, the 3D car turning (about x 120..250,
+// y 40..105 of 320 x 240), the text baked into the page's picture. Here: the 3D car,
+// the car's numbers, and the text (hd/carinfo.txt) in two columns.
+void car_desc(FeCanvas& c, const View& v) {
+    float u = c.u;
+    const CarText* t = car_text(v.page.name);
+    FeGtCar car = fe_gt_car(info_car());
+    std::string title = t && !t->title.empty() ? t->title : car.ok ? car.name : "ABOUT THIS CAR";
+    gt_frame(c, "fe_garage", 0.3f, crumb(v, "ABOUT THIS CAR"), fe_upper(title));
+    gt_rail(c, 0, false);
+    // the car
+    float sx0 = 110, sy0 = 36, sx1 = 260, sy1 = 108, k = 3.6f * u;
+    float dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, cx = c.X0 + 700 * u, dy0 = 214 * u;
+    c.disc(cx, dy0 + dh * 0.8f, dw * 0.46f, rgba(255, 255, 255, 14), rgba(255, 255, 255, 0));
+    c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy0, cx + dw * 0.5f, dy0 + dh);
+    // the car's panel at the right
+    float px0 = c.X0 + 1240 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 560 * u;
+    c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
+    c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
+    float tx = px0 + 36 * u, w = px1 - px0 - 72 * u;
+    if (car.ok && car.logo) {
+        c.disc(px1 - 70 * u, py0 + 66 * u, 38 * u, rgba(250, 251, 255), rgba(206, 212, 226));
+        c.layer();
+        c.logo(car.logo, px1 - 70 * u, py0 + 66 * u, 58 * u);
+    }
+    c.layer();
+    c.text(v.maker ? v.maker->name : "ABOUT THIS CAR", tx, py0 + 50 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
+    if (car.ok) {
+        c.text(car.name, tx, py0 + 108 * u, fit(c, car.name, 34 * u, w - 80 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+        c.text(car.grade, tx, py0 + 148 * u, fit(c, car.grade, 20 * u, w, 1), SOFT, SOFT, -1, 1);
+        c.stat(tx, px1 - 36 * u, py0 + 206 * u, "POWER", std::to_string(hp_of(car.ps)) + " HP", 22 * u);
+        c.stat(tx, px1 - 36 * u, py0 + 248 * u, "WEIGHT", thousands((uint32_t)lb_of(car.kg)) + " lb", 22 * u);
+        c.stat(tx, px1 - 36 * u, py0 + 290 * u, "NEW PRICE", thousands(car.price) + " Cr.", 22 * u);
+    }
+    // the description
+    float bx0 = c.X0 + 300 * u, bx1 = c.X1 - 96 * u, by0 = 590 * u, by1 = 960 * u;
+    c.slant(bx0, by0, bx1, by1, 0, PANEL, PANEL_D, 1.5f * u);
+    c.rect(bx0, by0, bx1, by0 + 6 * u, DEALER, DEALER_D);
+    float ty0 = by0 + 44 * u;
+    if (t) {
+        for (const std::string& s : t->sub) {
+            c.text(s, bx0 + 44 * u, ty0, 22 * u, rgba(255, 206, 120), rgba(255, 176, 70), -1, 1);
+            ty0 += 36 * u;
+        }
+        // two columns, the paragraphs flowing from the first into the second; the text is
+        // made smaller until it fits
+        float gap = 56 * u, colw = (bx1 - bx0 - 88 * u - gap) / 2, room = by1 - 30 * u - ty0;
+        std::vector<std::pair<std::string, bool>> lines;   // a line, the last of its paragraph
+        float cap = 22 * u, lh = 0;
+        for (; cap > 14 * u; cap -= 1 * u) {
+            lines.clear();
+            for (const std::string& p : t->paras) {
+                std::vector<std::string> ws = fe_wrap(p, cap, colw);
+                for (size_t i = 0; i < ws.size(); i++) lines.push_back({ws[i], i + 1 == ws.size()});
+            }
+            lh = cap * 1.6f;
+            float h = 0;
+            for (const auto& l : lines) h += lh + (l.second ? lh * 0.4f : 0);
+            if (h / 2 + lh <= room) break;
+        }
+        // split near the middle, at a line
+        float total = 0;
+        for (const auto& l : lines) total += lh + (l.second ? lh * 0.4f : 0);
+        float y = ty0 + cap * 0.5f, x = bx0 + 44 * u, acc = 0;
+        bool second = false;
+        for (const auto& l : lines) {
+            if (!second && acc >= total / 2 - lh * 0.5f) {
+                second = true;
+                x += colw + gap;
+                y = ty0 + cap * 0.5f;
+            }
+            c.text(l.first, x, y, cap, SOFT, SOFT, -1, 1);
+            float step = lh + (l.second ? lh * 0.4f : 0);
+            y += step;
+            acc += step;
+        }
+        float gx = bx0 + 44 * u + colw + gap * 0.5f;
+        c.rect(gx, ty0 - 10 * u, gx + 1.5f * u, by1 - 40 * u, rgba(255, 255, 255, 24), rgba(255, 255, 255, 24));
+    }
+    c.footer({{1, "Back"}});
 }
 
 // ---- used: buy or sell ---------------------------------------------------------------
@@ -1483,6 +1623,7 @@ bool gt_dealer_build(FeCanvas& c) {
     case K_PARTBUY: case K_PARTFIT: case K_PUTON: case K_PARTPOOR: part_dialog(c, v); return true;
     case K_SELL: sell_page(c, v); return true;
     case K_SELLCONF: case K_SOLD: sell_dialog(c, v); return true;
+    case K_DESC: car_desc(c, v); return true;
     default: return false;
     }
 }

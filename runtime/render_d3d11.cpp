@@ -1690,6 +1690,8 @@ public:
                     if (op.clip ? (f.x1 <= sx0 || f.x0 >= sx1 || f.y1 <= sy0 || f.y0 >= sy1)
                                 : (cx < sx0 || cx > sx1 || cy < sy0 || cy > sy1)) continue;
                     if (op.page >= 0 && (int)((f.v[0].tex & 15) | 0) != op.page) continue;
+                    if (op.skip[2] > op.skip[0] && f.x1 - f.x0 <= 40 && f.y1 - f.y0 <= 40 && f.x0 >= op.skip[0] * nx &&
+                        f.x0 <= op.skip[2] * nx && f.y0 >= op.skip[1] * ny && f.y0 <= op.skip[3] * ny) continue;
                     HwVtx q[6];
                     for (int i = 0; i < f.n; i++) {
                         q[i] = f.v[i];
