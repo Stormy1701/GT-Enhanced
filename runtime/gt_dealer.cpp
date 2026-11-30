@@ -120,7 +120,8 @@ const Maker* maker_of_code(char ch) {
 }
 
 enum Kind { K_NONE, K_MAIN, K_NEW, K_INFO, K_USED, K_USEDLIST, K_SPEC, K_CONFIRM, K_BOUGHT, K_POOR,
-            K_SHOP, K_CAT, K_PART, K_PARTBUY, K_PARTFIT, K_PUTON, K_PARTPOOR, K_SELL, K_SELLCONF, K_SOLD, K_DESC };
+            K_SHOP, K_CAT, K_PART, K_PARTBUY, K_PARTFIT, K_PUTON, K_PARTPOOR, K_SELL, K_SELLCONF, K_SOLD, K_DESC,
+            K_GETIN, K_GOTIN };   // a car bought with one in use: BUY-CAR-CONF "get into it now?", CHANGE
 enum InfoKind { I_NEW, I_USED, I_SPECIAL };
 struct View {
     Page page;
@@ -326,10 +327,10 @@ bool classify(View& v) {
     if (n.size() > 10 && n.compare(n.size() - 10, 10, "-USED-SELL") == 0) {
         for (const Maker& m : kMakers)
             if (n == std::string(m.key) + "-USED-SELL") v.maker = &m;
-        FeGtCar car = fe_gt_current_car();
-        if (!v.maker || !car.ok) return false;
+        if (!v.maker) return false;
         v.kind = K_SELL;
-        g_sell_car = car;
+        g_sell_car = fe_gt_current_car();   // not ok: no car in use (an empty garage, or back here after a sale)
+        if (!g_sell_car.ok) g_sell_price = 0;
         return true;
     }
     if (n.size() > 3 && n.compare(0, 2, "CI") == 0 && link_index(v.page, "INFO_BACK") >= 0) {   // a car's description
@@ -347,6 +348,13 @@ bool classify(View& v) {
         v.sub = n == "CAR-SPEC2" ? 2 : 1;
         FeGtCar car = fe_gt_car(info_car());
         v.maker = car.ok && !car.code.empty() ? maker_of_code(car.code[0]) : nullptr;
+        return true;
+    }
+    if (n == "BUY-CAR-CONF" || n == "CHANGE") {
+        FeGtCar car = n == "CHANGE" ? fe_gt_current_car() : fe_gt_car(info_car());
+        if (!car.ok) return false;
+        v.kind = n == "CHANGE" ? K_GOTIN : K_GETIN;
+        v.maker = maker_of_code(car.code[0]);
         return true;
     }
     if (n == "BUY-CONFIRM" || n == "BUY" || n == "MORE-MONEY") {
@@ -1209,6 +1217,42 @@ void buy_dialog(FeCanvas& c, const View& v, bool bought, bool poor = false) {
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
 
+// A car bought while another is in use: "get into it now?" (BUY-CAR-CONF), then CHANGE.
+void getin_dialog(FeCanvas& c, const View& v) {
+    float u = c.u;
+    bool done = v.kind == K_GOTIN;
+    FeGtCar car = done ? fe_gt_current_car() : fe_gt_car(info_car());
+    gt_frame(c, "fe_dealer", 0.6f, crumb(v), done ? "YOUR NEW CAR" : "YOU HAVE BOUGHT");
+    int cur = v.sel;
+    float x0 = c.X0 + 420 * u, x1 = c.X1 - 420 * u, y0 = 330 * u, y1 = 820 * u;
+    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
+    c.rect(x0, y0, x1, y0 + 6 * u, GREEN, rgba(40, 150, 80));
+    float lx = x0 + 150 * u, ly = y0 + 170 * u;
+    if (car.logo) {
+        c.disc(lx, ly, 96 * u, rgba(250, 251, 255), rgba(206, 212, 226));
+        c.layer();
+        c.logo(car.logo, lx, ly, 150 * u);
+        c.layer();
+    }
+    float tx = lx + 150 * u, w = x1 - tx - 60 * u;
+    c.text(done ? "YOU HAVE GOTTEN INTO" : "HAS BEEN PURCHASED", tx, y0 + 82 * u, 18 * u, GREEN, GREEN, -1, 1);
+    c.text(car.name, tx, y0 + 140 * u, fit(c, car.name, 44 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+    c.text(car.grade, tx, y0 + 188 * u, fit(c, car.grade, 24 * u, w, 1), SOFT, SOFT, -1, 1);
+    c.stat(tx, x1 - 60 * u, y0 + 270 * u, "CREDITS LEFT", thousands(mem_r32(CREDITS)) + " Cr.", 26 * u);
+    c.text(done ? "It is now the car you drive." : "Will you get into the car now?", tx, y0 + 330 * u, 19 * u,
+           done ? SOFT : rgba(255, 196, 90), done ? SOFT : rgba(255, 196, 90), -1, 1);
+    float by0 = y1 - 130 * u, by1 = y1 - 40 * u, bw = 300 * u;
+    if (done) {
+        int i_ok = link_index(v.page, "OK");
+        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
+    } else {
+        int i_yes = link_index(v.page, "BUY_CHANGE_OK"), i_no = link_index(v.page, "CANCEL");
+        action(c, x1 - 60 * u - 2 * bw - 30 * u, by0, x1 - 60 * u - bw - 30 * u, by1, "YES", "Drive it now", i_yes >= 0 && cur == i_yes, true);
+        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "NO", "Keep my car", i_no >= 0 && cur == i_no, false);
+    }
+    c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
+}
+
 // ---- tuning shops -------------------------------------------------------------------------
 
 const char* shop_name(const View& v) {
@@ -1537,14 +1581,28 @@ void sell_page(FeCanvas& c, const View& v) {
     std::string offer;
     for (const TextRow& t : text_rows(380, 320, 640, 395)) offer += digits(row_text(t));
     if (!offer.empty()) g_sell_price = (uint32_t)std::strtoul(offer.c_str(), nullptr, 10);
+    float px0 = c.X1 - 96 * u - 560 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 900 * u;
+    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
+    int i_sell = button_link(v, "USED_SELL");
+    if (!car.ok) {   // no car in use: the game shows an empty spot and an offer of 0
+        c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
+        c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
+        c.layer();
+        c.text("TRADE IN", tx, py0 + 56 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
+        c.text("NO CAR IN USE", tx, py0 + 128 * u, fit(c, "NO CAR IN USE", 40 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+        c.text(car.count ? "Choose a car in your garage to sell it." : "Your garage is empty.", tx, py0 + 172 * u,
+               fit(c, "Choose a car in your garage to sell it.", 20 * u, w, 1), SOFT, SOFT, -1, 1);
+        c.stat(tx, px1 - 40 * u, py0 + 270 * u, "YOUR CREDITS", thousands(mem_r32(CREDITS)) + " Cr.", 22 * u);
+        if (i_sell >= 0) action(c, tx, py1 - 120 * u, px1 - 40 * u, py1 - 30 * u, "SELL", "No car to sell", cur == i_sell, false);
+        c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
+        return;
+    }
     // the car: the game's 3D layer (its spot: x 108..305, y 33..163 of 320 x 240)
     float sx0 = 108, sy0 = 40, sx1 = 306, sy1 = 160, k = 3.4f * u;
     float cx = c.X0 + 830 * u, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy0 = 290 * u;
     c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy0, cx + dw * 0.5f, dy0 + dh);
-    float px0 = c.X1 - 96 * u - 560 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 900 * u;
     c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
     c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
     if (car.logo) {
         c.disc(px1 - 76 * u, py0 + 70 * u, 40 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
@@ -1558,7 +1616,6 @@ void sell_page(FeCanvas& c, const View& v) {
     c.text(g_sell_price ? thousands(g_sell_price) + " Cr." : "", tx, py0 + 330 * u, 52 * u, rgba(255, 206, 120), rgba(255, 176, 70), -1, 0, 0, 3 * u);
     uint32_t credits = mem_r32(CREDITS);
     c.stat(tx, px1 - 40 * u, py0 + 410 * u, "CREDITS AFTER", thousands(credits + g_sell_price) + " Cr.", 22 * u);
-    int i_sell = button_link(v, "USED_SELL");
     if (i_sell >= 0) action(c, tx, py1 - 120 * u, px1 - 40 * u, py1 - 30 * u, "SELL", "Sell this car to the dealer", cur == i_sell, true);
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
@@ -1624,6 +1681,7 @@ bool gt_dealer_build(FeCanvas& c) {
     case K_SELL: sell_page(c, v); return true;
     case K_SELLCONF: case K_SOLD: sell_dialog(c, v); return true;
     case K_DESC: car_desc(c, v); return true;
+    case K_GETIN: case K_GOTIN: getin_dialog(c, v); return true;
     default: return false;
     }
 }
