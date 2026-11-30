@@ -25,6 +25,9 @@
 //                   a special event); the event's name and description are
 //                   pictures: the texts here are this file's
 //   RACE-INFO       the event's courses and prize money (strings)
+//   LOADSAVE        LOAD, SAVE, EXIT (my home) and the shortcuts
+//   SAVE-*, LOAD-*, TRADE-*  the memory card pages (kCardPages): pictures with
+//                   their texts baked in, so the texts are this file's
 // The licence an event needs is shown by GTMENU's message screen 0x292 (with
 // the event's screen as the previous one: cups 0x0E..0x11 in S C G W order,
 // special events 0x17..0x1D), redrawn by gt_screens.cpp licence_needed.
@@ -40,7 +43,7 @@
 namespace {
 constexpr uint32_t GARAGE = 0x8009BA9C, GARAGE_CUR = 0x8009B908, GARAGE_N = 0x8009B90A;
 
-enum Kind { K_NONE, K_HOME, K_GARAGE, K_GCAR, K_GTF, K_LEAGUE, K_SPECIAL, K_SPOT, K_TT, K_TT2, K_EVENT, K_INFO };
+enum Kind { K_NONE, K_HOME, K_GARAGE, K_GCAR, K_GTF, K_LEAGUE, K_SPECIAL, K_SPOT, K_TT, K_TT2, K_EVENT, K_INFO, K_LOADSAVE, K_CARD };
 
 struct Event {
     const char* page;
@@ -110,8 +113,80 @@ int tt_index(const std::string& to) {   // COURSEn, or COURSEnR (reverse)
     return -1;
 }
 
+// Load & Save and Trade: the memory card pages, each one picture in the game
+// (its texts baked in). The card choice and the Yes / No of the pages without
+// links are GTMENU's own cursors (u16): 0x8009ACE0 the card (0 = card 1),
+// 0x8009ACE6 Yes / No (0 = Yes). Pages with links (OK / CANCEL) use the
+// button table, except on the trade pages: their two choices are a cursor of
+// their own, u16 0x80080602 (0 = OK at the left; moved by 0x80014658), the
+// table's stays 1. Loading goes LOAD-LOADING -> LOADSAVE (no page of its own).
+constexpr uint32_t CARD_CUR = 0x8009ACE0, YESNO_CUR = 0x8009ACE6, TRADE_CUR = 0x80080602;
+struct CardPage {
+    const char* page;
+    char title;          // S save, L load, T trade
+    char icon;           // c the cards, k done, b busy, x faulty, u unformatted, n no card, q no data, f full,
+                         // t trade (garage <- card 2), g the garage, m money
+    char choice;         // C a card (game cursor), Y yes / no (game cursor), L the links, 0 none (a message)
+    const char* msg;
+    const char* sub;
+    const char* ok;      // the labels of the links OK / CANCEL (SAVEDONE_OK: OK)
+    const char* cancel;
+};
+const CardPage kCardPages[] = {
+    {"SAVE", 'S', 'c', 'C', "Choose the memory card to save to.", nullptr, nullptr, nullptr},
+    {"SAVE-CONFIRM", 'S', 'c', 'Y', "Do you want to save?", "Your garage, credits and licenses are saved to the memory card.", nullptr, nullptr},
+    {"SAVE-OVERWRITE", 'S', 'c', 'L', "This will overwrite the existing data.", "Is this OK?", "Overwrite", "Cancel"},
+    {"SAVE-SAVING", 'S', 'b', 0, "Saving...", "Please do not remove the memory card.", nullptr, nullptr},
+    {"SAVE-COMPLETE", 'S', 'k', 'L', "Save completed successfully.", nullptr, "OK", nullptr},
+    {"SAVEDONE", 'S', 'k', 'L', "Save completed successfully.", nullptr, "OK", nullptr},
+    {"SAVE-ERROR", 'S', 'x', 'Y', "An error occurred while saving to the memory card.", "Do you want to try again?", nullptr, nullptr},
+    {"SAVE-CARDBREAK", 'S', 'x', 'Y', "This memory card is faulty.", "Do you want to try saving on another memory card?", nullptr, nullptr},
+    {"SAVE-FORMAT", 'S', 'u', 'L', "The memory card has not been formatted.", "Do you want to format it?", "Format", "Cancel"},
+    {"SAVE-FORMATTING", 'S', 'b', 0, "Formatting...", "Please do not remove the memory card.", nullptr, nullptr},
+    {"SAVE-FORMATERROR", 'S', 'u', 0, "Format error.", nullptr, nullptr, nullptr},
+    {"SAVE-FULL", 'S', 'f', 0, "Not enough space on the memory card.",
+     "Please insert another memory card, or use the console's memory card manager to delete data you do not need.", nullptr, nullptr},
+    {"SAVE-NOCARD", 'S', 'n', 0, "No memory card detected.", "Please insert a memory card.", nullptr, nullptr},
+    {"SAVE-UNFORMAT", 'S', 'u', 0, "Memory card not formatted.", nullptr, nullptr, nullptr},
+    {"LOAD", 'L', 'c', 'C', "Choose the memory card to load from.", nullptr, nullptr, nullptr},
+    {"LOAD-CONFIRM", 'L', 'c', 'Y', "Do you want to load?", "Anything not saved since your last save will be lost.", nullptr, nullptr},
+    {"LOAD-LOADING", 'L', 'b', 0, "Loading...", "Please do not remove the memory card.", nullptr, nullptr},
+    {"LOAD-NOTFOUND", 'L', 'q', 0, "No game data was found.", nullptr, nullptr, nullptr},
+    {"LOAD-ERROR", 'L', 'x', 'Y', "There has been an error in reading the data.", "Do you want to reload?", nullptr, nullptr},
+    {"LOAD-CARDBREAK", 'L', 'x', 'Y', "The data on the memory card is corrupt.", "Load data from another memory card?", nullptr, nullptr},
+    {"LOAD-FORMAT", 'L', 'u', 'Y', "The memory card is not formatted.", "Do you want to choose another memory card?", nullptr, nullptr},
+    {"LOAD-INCORRECTDATA", 'L', 'x', 'Y', "The game data is incorrect.", "Do you want to load from another memory card?", nullptr, nullptr},
+    {"LOAD-NOCARD", 'L', 'n', 0, "No memory card detected.", "Please insert a memory card.", nullptr, nullptr},
+    {"TRADE", 'T', 't', 'L', "Please insert the memory card of the garage you are trading with into memory card slot 2.",
+     "This trades cars from a memory card.", "Yes", "No"},
+    {"TRADE-NOCARD", 'T', 'n', 'L', "No memory card is inserted in memory card slot 2.", nullptr, "Exit", nullptr},
+    {"TRADE-LOADING", 'T', 'b', 0, "Reading garage data from memory card 2...", nullptr, nullptr, nullptr},
+    {"TRADE-ERROR", 'T', 'x', 'L', "Reading of garage data from memory card 2 failed.", "Do you want to retry?", "Yes", "No"},
+    {"TRADE-CARDBREAK", 'T', 'x', 'Y', "Memory card 2: this memory card is faulty.",
+     "Do you wish to insert another memory card and try reading again?", nullptr, nullptr},
+    {"TRADE-INCORRECTDATA", 'T', 'x', 'L', "The game data on memory card 2 is incorrect.",
+     "Do you want to insert another memory card and try reading again?", "Yes", "No"},
+    {"TRADE-NODATA", 'T', 'q', 'L', "There is no game data on memory card 2.",
+     "Do you want to insert another memory card and try reading again?", "Yes", "No"},
+    {"TRADE-NOCAR", 'T', 'g', 'L', "There is no car in the garage on memory card 2.",
+     "Do you want to insert another memory card and try reading again?", "Yes", "No"},
+    {"TRADE-UNFORMAT", 'T', 'u', 'L', "Memory card 2 has not been formatted.",
+     "Do you want to insert another memory card and try reading again?", "Yes", "No"},
+    {"TRADE-MONEY", 'T', 'm', 'L', "You don't have enough money.", nullptr, "OK", "Cancel"},
+    {"TRADE-FULL", 'T', 'g', 'L', "The garage is full.", nullptr, "OK", nullptr},
+    // TRADE-INFO (the cars on card 2), TRADE-BUY-CONF and TRADE-BUY stay the
+    // game's: they need a memory card in slot 2, which this build never has.
+};
+const CardPage* card_page_of(const std::string& page) {
+    for (const CardPage& e : kCardPages)
+        if (page == e.page) return &e;
+    return nullptr;
+}
+
 Kind kind_of(const std::string& n) {
     if (n == "HOME") return K_HOME;
+    if (n == "LOADSAVE") return K_LOADSAVE;
+    if (card_page_of(n)) return K_CARD;
     if (n == "GARAGE") return K_GARAGE;
     if (n == "GARAGE-CAR") return K_GCAR;
     if (n == "GTF") return K_GTF;
@@ -140,6 +215,7 @@ bool page_ok(const FeGtPage& p, Kind k) {
     case K_TT2: return n == 16;
     case K_EVENT: return n == 2 || n == 3;
     case K_INFO: return n == 5;
+    case K_LOADSAVE: return n == 7;
     default: return false;
     }
 }
@@ -162,9 +238,17 @@ void refresh() {
     g_page_at = now;
     g_kind = K_NONE;
     if (!in_gtmenu()) return;
-    if (!fe_gt_page(g_page)) return;
+    g_page.name.clear();
+    bool ok = fe_gt_page(g_page);
     Kind k = kind_of(g_page.name);
-    if (k == K_NONE || !page_ok(g_page, k)) return;
+    if (k == K_CARD) {
+        // a memory card page: most have no links, so the button table stays the
+        // last page's; with links, nothing is selected until the table is theirs
+        if (!ok) { g_page.btn.clear(); g_page.sel = -1; }
+        g_kind = k;
+        return;
+    }
+    if (!ok || k == K_NONE || !page_ok(g_page, k)) return;
     g_kind = k;
     if (k == K_EVENT) g_last_event = event_of(g_page.name);
 }
@@ -1139,6 +1223,219 @@ void race_info(FeCanvas& c, const FeGtPage& p) {
     c.footer({{1, "Back"}});
 }
 
+// ---- Load & Save, Trade ---------------------------------------------------------------------
+
+uint32_t with_alpha(uint32_t col, int a) { return (col & 0x00FFFFFFu) | ((uint32_t)a << 24); }
+
+// An arrow from (x0, y) to (x1, y), the head at x1.
+void arrow(FeCanvas& c, float x0, float x1, float y, float w, uint32_t col) {
+    float d = x1 > x0 ? 1.0f : -1.0f, hl = w * 2.2f;
+    c.line(x0, y, x1 - d * hl * 0.8f, y, w, col);
+    c.quad(x1, y, x1 - d * hl, y - w * 1.5f, x1 - d * hl, y + w * 1.5f, x1, y, col, col);
+}
+
+// A memory card h tall: its digit in the label window, and a state:
+// 0 fine, x faulty, u unformatted, n not there ("NO"), q no data ("?"), k saved, f full.
+void mem_card(FeCanvas& c, float cx, float cy, float h, char digit, char state, bool lit, bool dim) {
+    float w = h * 0.78f;
+    int a = dim ? 80 : 255;
+    uint32_t body = with_alpha(lit ? rgba(240, 243, 250) : rgba(176, 182, 196), a),
+             body_d = with_alpha(lit ? rgba(196, 204, 222) : rgba(120, 126, 142), a), dark = with_alpha(rgba(18, 20, 28), a);
+    if (lit) c.disc(cx, cy, h * 0.78f, rgba(40, 110, 255, 60), rgba(40, 110, 255, 0));
+    c.rrect(cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f, h * 0.07f, body, body_d);
+    c.quad(cx - w * 0.13f, cy - h * 0.37f, cx + w * 0.13f, cy - h * 0.37f, cx, cy - h * 0.45f, cx, cy - h * 0.45f, dark, dark);
+    c.rrect(cx - w * 0.36f, cy - h * 0.31f, cx + w * 0.36f, cy + h * 0.12f, h * 0.03f, dark, dark);
+    for (int i = 0; i < 5; i++) {
+        float x = cx - w * 0.34f + i * w * 0.15f;
+        c.rect(x, cy + h * 0.24f, x + w * 0.08f, cy + h * 0.41f, dark, dark);
+    }
+    c.layer();
+    float wy = cy - h * 0.095f;
+    if (state == 'n') c.text("NO", cx, wy, h * 0.17f, with_alpha(rgba(255, 96, 80), a), with_alpha(rgba(255, 96, 80), a), 0, 0);
+    else if (state == 'q') c.text("?", cx, wy, h * 0.24f, with_alpha(ACCENT, a), with_alpha(ACCENT, a), 0, 0);
+    else if (state == 'f') {
+        for (int i = 0; i < 4; i++) {
+            float y = cy - h * 0.27f + i * h * 0.095f;
+            c.rect(cx - w * 0.3f, y, cx + w * 0.3f, y + h * 0.06f, with_alpha(rgba(255, 96, 80), a), with_alpha(rgba(200, 50, 40), a));
+        }
+    } else if (digit) {
+        char d[2] = {digit, 0};
+        c.text(d, cx, wy, h * 0.2f, with_alpha(rgba(120, 170, 255), a), with_alpha(rgba(70, 120, 230), a), 0, 0);
+    }
+    if (state == 'x') {
+        uint32_t x = rgba(255, 96, 80);
+        c.line(cx - w * 0.62f, cy - h * 0.52f, cx + w * 0.62f, cy + h * 0.52f, h * 0.05f, x);
+        c.line(cx - w * 0.62f, cy + h * 0.52f, cx + w * 0.62f, cy - h * 0.52f, h * 0.05f, x);
+    } else if (state == 'u') {   // a bolt over the card, struck through
+        uint32_t y = rgba(255, 206, 70);
+        float bx = cx + w * 0.38f, by = cy - h * 0.34f, s = h * 0.5f;
+        c.quad(bx - s * 0.1f, by - s * 0.3f, bx + s * 0.32f, by - s * 0.3f, bx + s * 0.06f, by + s * 0.02f, bx - s * 0.24f, by + s * 0.02f, y, y);
+        c.quad(bx - s * 0.02f, by - s * 0.02f, bx + s * 0.28f, by - s * 0.02f, bx - s * 0.3f, by + s * 0.46f, bx - s * 0.02f, by - s * 0.02f, y, y);
+        c.line(cx - w * 0.6f, cy + h * 0.5f, cx + w * 0.6f, cy - h * 0.5f, h * 0.045f, rgba(255, 70, 60));
+    } else if (state == 'k') {   // rays round a saved card
+        for (int i = 0; i < 8; i++) {
+            float an = i * 3.14159f / 4;
+            float r0 = h * 0.72f, r1 = h * 0.88f;
+            c.line(cx + std::cos(an) * r0, cy + std::sin(an) * r0, cx + std::cos(an) * r1, cy + std::sin(an) * r1, h * 0.04f, ACCENT);
+        }
+    }
+}
+
+// Twelve dots round (cx, cy), the bright one going round.
+void spinner(FeCanvas& c, float cx, float cy, float r, float dot) {
+    int head = (int)(c.t / 5) % 12;
+    for (int i = 0; i < 12; i++) {
+        float an = i * 3.14159f / 6 - 1.5708f;
+        int k = (head - i + 12) % 12;
+        int a = std::max(40, 255 - k * 28);
+        c.disc(cx + std::cos(an) * r, cy + std::sin(an) * r, dot, rgba(255, 140, 60, a), rgba(255, 112, 28, a));
+    }
+}
+
+// A row of choice buttons centred on cx; sel = the lit one (-1 none).
+void choice_row(FeCanvas& c, const std::vector<std::string>& labels, int sel, float cx, float y0, float y1) {
+    float u = c.u, bw = 280 * u, gap = 40 * u, n = (float)labels.size(), x = cx - (bw * n + gap * (n - 1)) * 0.5f;
+    for (size_t i = 0; i < labels.size(); i++, x += bw + gap) {
+        bool on = (int)i == sel;
+        c.card(x, y0, x + bw, y1, on, false, on ? ACCENT : rgba(255, 255, 255, 60));
+        uint32_t tc = on ? INK : WHITE;
+        c.layer();
+        c.text(fe_upper(labels[i]), x + bw * 0.5f + 8 * u, (y0 + y1) * 0.5f, 26 * u, tc, tc, 0, 1);
+    }
+}
+
+const char* kCrumbHome = "SIMULATION MODE  /  MY HOME";
+
+void load_save(FeCanvas& c, const FeGtPage& p) {
+    float u = c.u;
+    gt_frame(c, "fe_home", 0.45f, kCrumbHome, "LOAD & SAVE");
+    rail(c, p);
+    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u;
+    car_banner(c, x0, 236 * u, x1, 410 * u);
+    struct Item { const char* to; const char* name; const char* desc; bool save; };
+    static const Item kItems[2] = {
+        {"LOAD", "LOAD", "Load a saved game from a memory card: your garage, credits and licenses as you saved them.", false},
+        {"SAVE", "SAVE", "Save your progress to the memory card in slot 1 to carry on later.", true},
+    };
+    float gap = 40 * u, cw = (x1 - x0 - gap) / 2, y0 = 450 * u, y1 = 900 * u;
+    for (int i = 0; i < 2; i++) {
+        const Item& it = kItems[i];
+        if (button_of(p, it.to) < 0) continue;
+        bool sel = selected(p, it.to);
+        float a = x0 + i * (cw + gap), lift = sel ? 12 * u : 0, ty0 = y0 - lift, ty1 = y1 - lift;
+        tile(c, a, ty0, a + cw, ty1, sel, HOME_C, HOME_D);
+        float cx = a + cw * 0.5f, cy = ty0 + 160 * u;
+        c.disc(cx, cy, 120 * u, sel ? rgba(40, 110, 255, 70) : rgba(255, 255, 255, 16), rgba(255, 255, 255, 0));
+        uint32_t ic = sel ? WHITE : SOFT;
+        // load: the card's data out to the garage; save: the garage into the card
+        float gx = cx - 130 * u, mx = cx + 130 * u;
+        garage_icon(c, gx, cy + 10 * u, 130 * u, ic);
+        mem_card(c, mx, cy, 150 * u, '1', 0, sel, false);
+        if (it.save) arrow(c, gx + 62 * u, mx - 72 * u, cy, 12 * u, ACCENT);
+        else arrow(c, mx - 72 * u, gx + 62 * u, cy, 12 * u, ACCENT);
+        c.layer();
+        c.text(it.name, a + 36 * u, ty0 + 320 * u, 34 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+        para(c, it.desc, a + 36 * u, ty0 + 372 * u, 20 * u, cw - 72 * u, sel ? SOFT : DIM);
+    }
+    c.footer({{2, "Move"}, {0, "Enter"}, {1, "Back"}});
+}
+
+// A memory card page: the cards (or the page's picture), its message and its choices.
+void card_page(FeCanvas& c, const FeGtPage& p, const CardPage& e) {
+    float u = c.u;
+    bool trade = e.title == 'T';
+    const char* title = trade ? "TRADE" : e.title == 'S' ? "SAVE" : "LOAD";
+    gt_frame(c, "fe_home", 0.6f, std::string(kCrumbHome) + (trade ? "  /  TRADE" : "  /  LOAD & SAVE"), title);
+    float px0 = c.X0 + 360 * u, px1 = c.X1 - 360 * u, py0 = 236 * u, py1 = 900 * u, cx = (px0 + px1) * 0.5f;
+    c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
+    c.rect(px0, py0, px1, py0 + 6 * u, HOME_C, HOME_D);
+    int card = mem_r16(CARD_CUR) == 1 ? 1 : 0;   // the card chosen (or under the cursor)
+    float iy = py0 + 170 * u, ih = 180 * u;
+    char ic = e.icon;
+    if (ic == 't') {   // the garage <- memory card 2
+        garage_icon(c, cx - 170 * u, iy + 12 * u, 170 * u, SOFT);
+        arrow(c, cx + 80 * u, cx - 70 * u, iy, 14 * u, ACCENT);
+        mem_card(c, cx + 170 * u, iy, ih, '2', 0, true, false);
+    } else if (ic == 'g') {
+        garage_icon(c, cx, iy + 12 * u, 200 * u, SOFT);
+    } else if (ic == 'm') {
+        c.disc(cx, iy, 96 * u, rgba(255, 200, 60), rgba(200, 130, 10));
+        c.disc(cx, iy, 78 * u, rgba(236, 170, 30), rgba(255, 210, 90));
+        c.layer();
+        c.text("Cr.", cx, iy, 58 * u, rgba(120, 70, 0), rgba(90, 50, 0), 0, 0);
+    } else if (trade) {   // card 2 alone
+        if (ic == 'b') spinner(c, cx, iy, ih * 0.78f, 9 * u);
+        mem_card(c, cx, iy, ih, '2', ic == 'b' ? 0 : ic, true, false);
+    } else if (ic == 'c' || ic == 'u' || ic == 'n') {   // the two cards
+        for (int i = 0; i < 2; i++) {
+            float x = cx + (i ? 170 : -170) * u;
+            // this build has no memory card in slot 2 (the game shows it dark too)
+            bool absent = i == 1 && ic != 'n';
+            char st = ic == 'n' ? 'n' : ic == 'u' ? 'u' : 0;
+            bool lit = i == card && !absent && ic != 'n';
+            if (i == card && e.choice == 'C') {   // the card under the cursor (card 2 too, though it is not there)
+                float pulse = 0.5f + 0.5f * (float)std::sin((double)c.t / 60.0 * 4.0);
+                c.rrect(x - ih * 0.5f, iy - ih * 0.62f, x + ih * 0.5f, iy + ih * 0.62f + 60 * u, 18 * u, rgba(255, 112, 28, (int)(40 + 50 * pulse)),
+                        rgba(255, 112, 28, 10));
+            }
+            mem_card(c, x, iy, ih, (char)('1' + i), absent ? 0 : st, lit, absent || (e.choice != 'C' && i != card && ic == 'c'));
+            c.layer();
+            char nm[16];
+            snprintf(nm, sizeof nm, "MEMORY CARD %d", i + 1);
+            uint32_t tc = absent ? DIM : lit ? WHITE : SOFT;
+            c.text(nm, x, iy + ih * 0.5f + 34 * u, 18 * u, tc, tc, 0, 1);
+            if (absent) c.text("NO CARD", x, iy + ih * 0.5f + 62 * u, 15 * u, DIM, DIM, 0, 1);
+        }
+    } else {   // the chosen card alone, in a state (busy: with a spinner round it)
+        if (ic == 'b') spinner(c, cx, iy, ih * 0.78f, 9 * u);
+        mem_card(c, cx, iy, ih, (char)('1' + card), ic == 'b' ? 0 : ic, true, false);
+    }
+    c.layer();
+    // the message
+    float my = py0 + 390 * u, room = px1 - px0 - 200 * u;
+    for (const std::string& l : fe_wrap(e.msg, 34 * u, room)) {
+        c.text(l, cx, my, 34 * u, WHITE, rgba(210, 218, 234), 0, 0, 0, 2 * u);
+        my += 48 * u;
+    }
+    if (e.sub) {
+        my += 6 * u;
+        for (const std::string& l : fe_wrap(e.sub, 22 * u, room)) {
+            c.text(l, cx, my, 22 * u, SOFT, SOFT, 0, 1);
+            my += 34 * u;
+        }
+    }
+    // the choices
+    float by0 = py1 - 120 * u, by1 = py1 - 50 * u;
+    if (e.choice == 'Y') {
+        choice_row(c, {"Yes", "No"}, mem_r16(YESNO_CUR) == 1 ? 1 : 0, cx, by0, by1);
+        c.footer({{2, "Choose"}, {0, "OK"}});
+    } else if (e.choice == 'L') {
+        std::vector<std::string> labels;
+        int sel = -1;
+        for (const char* to : {"OK", "CANCEL"}) {
+            const FeGtLink* l = nullptr;
+            for (const FeGtLink& k : p.links)
+                if (k.to == to || (to[0] == 'O' && k.to == "SAVEDONE_OK")) l = &k;
+            if (!l) continue;
+            const char* lab = to[0] == 'O' ? e.ok : e.cancel;
+            if (!lab) lab = to[0] == 'O' ? "OK" : "Cancel";
+            if (p.sel >= 0 && &p.links[(size_t)p.sel] == l) sel = (int)labels.size();
+            labels.push_back(lab);
+        }
+        if (labels.size() == 1) sel = 0;
+        else if (trade && labels.size() == 2) sel = mem_r16(TRADE_CUR) == 1 ? 1 : 0;
+        choice_row(c, labels, sel, cx, by0, by1);
+        if (labels.size() > 1) c.footer({{2, "Choose"}, {0, "OK"}});
+        else c.footer({{0, "OK"}});
+    } else if (e.choice == 'C') {
+        c.footer({{2, "Choose"}, {0, "OK"}, {1, "Back"}});
+    } else if (ic != 'b') {
+        c.footer({{0, "OK"}});
+    } else {
+        c.footer({});
+    }
+}
+
 }  // namespace
 
 bool gt_race_build(FeCanvas& c) {
@@ -1152,6 +1449,8 @@ bool gt_race_build(FeCanvas& c) {
     case K_SPOT: case K_TT: case K_TT2: courses(c, g_page, g_kind); return true;
     case K_EVENT: if (const Event* e = event_of(g_page.name)) { event_page(c, g_page, *e); return true; } return false;
     case K_INFO: race_info(c, g_page); return true;
+    case K_LOADSAVE: load_save(c, g_page); return true;
+    case K_CARD: if (const CardPage* e = card_page_of(g_page.name)) { card_page(c, g_page, *e); return true; } return false;
     default: return false;
     }
 }
