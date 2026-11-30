@@ -2039,7 +2039,8 @@ public:
         // (the hold screen between the title and GT mode also covers a frozen
         // 24-bit frame and the blanked display between the two programs)
         // (and the licence briefing held after Back while GTMAIN blanks the display to leave)
-        if (((d.enabled && d.w && d.h && (!d.depth24 || fe_screen() == FE_TITLE)) || fe_screen() == FE_HOLD ||
+        // (and GTMAIN loading with the display blanked)
+        if (((d.enabled && d.w && d.h && (!d.depth24 || fe_screen() == FE_TITLE)) || fe_screen() == FE_HOLD || fe_screen() == FE_LOADING ||
              (fe_screen() == FE_GTBRIEF && gt_brief_holding())) &&
             fe_compose(d)) {
             // a redrawn front-end screen (front_end.h)

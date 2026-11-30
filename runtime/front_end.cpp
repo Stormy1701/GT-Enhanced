@@ -170,6 +170,21 @@ bool loading_now() {
     return custom_race_active() && gt_track_last_vblank() == ~0ull && now - g_exec_vblank < 60 * 60;
 }
 
+// GTMAIN's loading task draws for only a few frames; the game then loads
+// with nothing on screen (a licence test: ~200 frames until the briefing).
+// The loading screen holds over that, and over GTMAIN's start before the
+// task draws, until the game shows a screen (any detected one ends it), the
+// track draws, or 30 s.
+bool g_load_hold = false;
+bool loading_held() {
+    if (strcmp(module(), "gtmain") != 0) return false;
+    uint64_t now = vblank(), tr = gt_track_last_vblank();
+    if (g_load_vblank == ~0ull) return now - g_exec_vblank < 90 && tr == ~0ull;   // GTMAIN starting up
+    if (!g_load_hold) return false;
+    if ((tr != ~0ull && tr >= g_load_vblank) || now - g_load_vblank > 60 * 30) g_load_hold = false;
+    return g_load_hold;
+}
+
 int detect_base() {
 #ifdef GT_HEADLESS_ONLY
     static const bool on = false;
@@ -181,15 +196,21 @@ int detect_base() {
     if (loading_now() && (on || custom_race_active())) return FE_LOADING;
     if (!on) return FE_NONE;
     if (strcmp(module(), "gtmain") == 0) {
-        if (gt_prize_active()) return FE_GTPRIZE;
-        if (gt_result_active()) return FE_GTRESULT;
-        if (gt_brief_active()) return FE_GTBRIEF;
-        if (gt_keyboard_active()) return FE_GTKEYS;
-        if (gt_files_active()) return FE_GTFILES;
-        if (gt_card_active()) return FE_GTCARD;
-        if (gt_records_active()) return FE_GTRECORDS;
-        if (gt_post_active()) return FE_GTPOST;
-        return gt_prerace_active() ? FE_GTPRE : FE_NONE;
+        int g = gt_prize_active()      ? FE_GTPRIZE
+                : gt_result_active()   ? FE_GTRESULT
+                : gt_brief_active()    ? FE_GTBRIEF
+                : gt_keyboard_active() ? FE_GTKEYS
+                : gt_files_active()    ? FE_GTFILES
+                : gt_card_active()     ? FE_GTCARD
+                : gt_records_active()  ? FE_GTRECORDS
+                : gt_post_active()     ? FE_GTPOST
+                : gt_prerace_active()  ? FE_GTPRE
+                                       : FE_NONE;
+        if (g != FE_NONE) {
+            g_load_hold = false;
+            return g;
+        }
+        return loading_held() ? FE_LOADING : FE_NONE;
     }
     // the title screen: its four items are uploaded over the movie every frame
     if (g_title_items_vblank != ~0ull && vblank() - g_title_items_vblank <= 8 && strcmp(module(), "gtos") == 0)
@@ -353,6 +374,7 @@ void fe_vblank() {
         last = module();
         g_exec_vblank = vblank();
         g_load_vblank = ~0ull;
+        g_load_hold = false;
     }
 }
 
@@ -360,6 +382,7 @@ void fe_vblank() {
 // screen takes its place).
 extern "C" void hook_loading_text(CPU* c, RecompFunc orig) {
     g_load_vblank = vblank();
+    g_load_hold = true;
     orig(c);
 }
 

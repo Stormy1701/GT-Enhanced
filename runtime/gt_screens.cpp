@@ -884,28 +884,17 @@ void metal_rev(FeCanvas& c, int a, float cx, float y0, float y1, F w, int cols, 
         }
     }
 }
-void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255, bool sparkle = false) {
+void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255) {
     a = std::clamp(a, 0, 3);
     if (a == 0) alpha = alpha * 110 / 255;
     const float pi = 3.14159265f, E = 0.24f;
     int cols = std::clamp((int)(s / 4), 12, 128), rows = std::clamp((int)(s / 40), 4, 14);
+    cy += 0.1f * s;   // no plinth: the cup (top .. foot) centred on cy
     float top = cy - 0.5f * s, W = 0.30f * s, lip = 0.035f * s, bowl = 0.40f * s;
     float b0 = top + lip, b1 = b0 + bowl;                       // the bowl
-    float st1 = cy + 0.17f * s, f1 = cy + 0.255f * s, fr1 = cy + 0.285f * s, base1 = cy + 0.5f * s;
-    // shadow under the plinth
-    c.disc(cx, base1 + 0.01f * s, 0.36f * s, rgba(0, 0, 0, alpha * 90 / 255), rgba(0, 0, 0, 0));
-    // the plinth: lacquered black, a metal plate
-    float pw0 = 0.25f * s, pw1 = 0.29f * s;
-    c.quad(cx - pw0, fr1, cx + pw0, fr1, cx + pw1, base1, cx - pw1, base1, rgba(46, 42, 44, alpha), rgba(10, 9, 10, alpha));
-    c.quad(cx - pw0, fr1, cx + pw0, fr1, cx + pw0 * 1.01f, fr1 + 0.012f * s, cx - pw0 * 1.01f, fr1 + 0.012f * s,
-           rgba(120, 116, 120, alpha * 160 / 255), rgba(120, 116, 120, 0));
-    c.quad(cx - pw1, base1 - 0.03f * s, cx + pw1, base1 - 0.03f * s, cx + pw1, base1, cx - pw1, base1, rgba(70, 64, 66, alpha),
-           rgba(22, 20, 22, alpha));
-    float py = (fr1 + base1) * 0.5f - 0.01f * s, ph = 0.05f * s, pl = 0.15f * s;
-    for (int i = 0; i < 16; i++) {   // the plate, lit across
-        float x0 = cx - pl + 2 * pl * i / 16, x1 = cx - pl + 2 * pl * (i + 1) / 16, n = -1 + 2 * (i + 0.5f) / 16;
-        c.rect(x0, py - ph, x1, py + ph, metal_col(a, n * 0.7f, 0, alpha), metal_col(a, n * 0.7f, 0.8f, alpha));
-    }
+    float st1 = cy + 0.17f * s, f1 = cy + 0.255f * s, fr1 = cy + 0.285f * s;
+    // shadow under the foot
+    c.disc(cx, fr1 + 0.04f * s, 0.30f * s, rgba(0, 0, 0, alpha * 80 / 255), rgba(0, 0, 0, 0));
     // the foot: its rim, then the flare up to the stem
     metal_rev(c, a, cx, f1, fr1, [&](float) { return 0.215f * s; }, cols, 1, alpha, E, 0.9f);
     metal_rev(c, a, cx, st1, f1, [&](float t) { return 0.05f * s + 0.16f * s * t * t; }, cols, rows, alpha, E);
@@ -965,17 +954,6 @@ void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255,
     metal_rev(c, a, cx, b0, b1, [&](float t) { return W * (0.13f + 0.87f * std::sqrt(std::max(0.0f, 1 - t * t * 0.96f))); }, cols,
               rows * 2, alpha, E);
     metal_rev(c, a, cx, top, b0, [&](float) { return W * 1.0f; }, cols, 1, alpha, E, 1.08f);
-    if (sparkle && a) {   // a glint on the highlight
-        float p = 0.5f + 0.5f * (float)std::sin((double)c.t / 60.0 * 2.6);
-        float gx = cx - W * 0.5f, gy = b0 + bowl * 0.28f, r = s * (0.05f + 0.05f * p);
-        uint32_t g = rgba(255, 255, 250, (int)(alpha * (0.55f + 0.45f * p))), z = rgba(255, 255, 250, 0);
-        c.disc(gx, gy, r * 0.9f, rgba(255, 255, 240, (int)(alpha * 0.5f * p)), z);
-        for (int k = 0; k < 2; k++) {   // two crossed rays, thin at their tips
-            float dx = k ? r * 1.8f : 0, dy = k ? 0 : r * 1.8f;
-            c.line(gx - dx, gy - dy, gx + dx, gy + dy, r * 0.08f, g);
-            c.line(gx - dx * 0.5f, gy - dy * 0.5f, gx + dx * 0.5f, gy + dy * 0.5f, r * 0.2f, g);
-        }
-    }
 }
 
 void licence_classes(FeCanvas& c) {
@@ -1464,7 +1442,7 @@ void licence_prize(FeCanvas& c) {
     }
     c.layer();
     float s = 560 * u * (0.72f + 0.28f * ease), rise = (1 - ease) * 60 * u;
-    hd_trophy(c, a, cx, cy + rise, s, (int)(255 * ease), k >= 1);
+    hd_trophy(c, a, cx, cy + rise, s, (int)(255 * ease));
     c.layer();
     if (g_prize_timer >= 31) {
         float f = std::clamp((g_prize_timer - 31) / 12.0f, 0.0f, 1.0f);
@@ -1538,8 +1516,6 @@ void medal(FeCanvas& c, int a, float cx, float cy, float r) {
            rib, rib);
     c.disc(cx, cy, r, kAwardCol[a], kAwardCol2[a]);
     c.disc(cx, cy, r * 0.74f, kAwardCol2[a], kAwardCol[a]);
-    c.layer();
-    c.text(a == 3 ? "1" : a == 2 ? "2" : "3", cx, cy, r * 0.8f, rgba(255, 255, 255, 235), rgba(255, 255, 255, 205), 0, 0);
 }
 
 // The item's icon and colour, by its words.
