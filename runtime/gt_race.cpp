@@ -17,7 +17,10 @@
 //                   and GTF-SPECIAL2 (the next page, still the game's)
 //   GTF-SPOT        five courses (GTF-SPOT-HIGH / GRAND / AUTUM / TRIAL / DEEP)
 //   GTF-TT          eleven courses (COURSE1..COURSEB: straight into GTMAIN)
-//                   and GTF-TT2 (the next page, still the game's)
+//                   and GTF-TT2, the next page
+//   GTF-TT2         the ten reverse courses (COURSE1R..COURSEBR, no test
+//                   course) and GTF-TT back. It has 16 buttons like the town
+//                   map: front_end.cpp tells them apart by the screen id
 //   an event        CHAMP_xx / SPOT_xx (ENTRY), EXIT, RACE_INFO (a cup or
 //                   a special event); the event's name and description are
 //                   pictures: the texts here are this file's
@@ -37,7 +40,7 @@
 namespace {
 constexpr uint32_t GARAGE = 0x8009BA9C, GARAGE_CUR = 0x8009B908, GARAGE_N = 0x8009B90A;
 
-enum Kind { K_NONE, K_HOME, K_GARAGE, K_GCAR, K_GTF, K_LEAGUE, K_SPECIAL, K_SPOT, K_TT, K_EVENT, K_INFO };
+enum Kind { K_NONE, K_HOME, K_GARAGE, K_GCAR, K_GTF, K_LEAGUE, K_SPECIAL, K_SPOT, K_TT, K_TT2, K_EVENT, K_INFO };
 
 struct Event {
     const char* page;
@@ -98,8 +101,8 @@ const TtCourse kTt[11] = {
     {"DEEP FOREST", "test_in2"}, {"TEST COURSE", "speed"}, {"SPECIAL STAGE R5", "highway"},
     {"GRAND VALLEY", "circuit"}, {"SPECIAL STAGE R11", "outbahn"},
 };
-int tt_index(const std::string& to) {
-    if (to.size() != 7 || to.compare(0, 6, "COURSE") != 0) return -1;
+int tt_index(const std::string& to) {   // COURSEn, or COURSEnR (reverse)
+    if ((to.size() != 7 && !(to.size() == 8 && to[7] == 'R')) || to.compare(0, 6, "COURSE") != 0) return -1;
     char ch = to[6];
     if (ch >= '1' && ch <= '9') return ch - '1';
     if (ch == 'A') return 9;
@@ -116,6 +119,7 @@ Kind kind_of(const std::string& n) {
     if (n == "GTF-SPECIAL") return K_SPECIAL;
     if (n == "GTF-SPOT") return K_SPOT;
     if (n == "GTF-TT") return K_TT;
+    if (n == "GTF-TT2") return K_TT2;
     if (n == "RACE-INFO") return K_INFO;
     if (event_of(n)) return K_EVENT;
     return K_NONE;
@@ -133,6 +137,7 @@ bool page_ok(const FeGtPage& p, Kind k) {
     case K_SPECIAL: return n == 13;
     case K_SPOT: return n == 10;
     case K_TT: return n == 17;
+    case K_TT2: return n == 16;
     case K_EVENT: return n == 2 || n == 3;
     case K_INFO: return n == 5;
     default: return false;
@@ -888,9 +893,11 @@ void league(FeCanvas& c, const FeGtPage& p, Kind k) {
 // Spot race and time trial: courses as tiles with their maps.
 void courses(FeCanvas& c, const FeGtPage& p, Kind k) {
     float u = c.u;
-    bool tt = k == K_TT;
-    gt_frame(c, "fe_race", 0.4f, kCrumbRace, tt ? "TIME TRIAL" : "SPOT RACE");
-    c.text(tt ? "Beat the record: alone on the course, against the clock" : "No license required: try out these races for fun, and to learn",
+    bool tt = k == K_TT || k == K_TT2, rev = k == K_TT2;
+    gt_frame(c, "fe_race", 0.4f, kCrumbRace, rev ? "TIME TRIAL  REVERSE" : tt ? "TIME TRIAL" : "SPOT RACE");
+    c.text(rev  ? "The same courses the other way round: beat the record, against the clock"
+           : tt ? "Beat the record: alone on the course, against the clock"
+                : "No license required: try out these races for fun, and to learn",
            c.X0 + 96 * u, 176 * u, 22 * u, SOFT, SOFT, -1, 1);
     rail(c, p);
     float ax0 = c.X0 + 760 * u, ax1 = c.X1 - 96 * u, ay0 = 236 * u, ay1 = 900 * u;
@@ -903,10 +910,11 @@ void courses(FeCanvas& c, const FeGtPage& p, Kind k) {
         bool sel = t.k == p.sel;
         std::string name, file;
         if (tt) {
-            if (l.to.compare(0, 6, "GTF-TT") == 0) {   // the next page
-                float bx1 = ax1, bx0 = bx1 - 200 * u, by0 = ay0 - 4 * u, by1 = by0 + 46 * u;
+            if (l.to.compare(0, 6, "GTF-TT") == 0) {   // the other page: reverse courses / back to the normal ones
+                const char* lab = rev ? "NORMAL COURSES" : "REVERSE COURSES";
+                float bx1 = ax1, bx0 = bx1 - 70 * u - c.text_w(lab, 18 * u, 1), by0 = ay0 - 4 * u, by1 = by0 + 46 * u;
                 c.card(bx0, by0, bx1, by1, sel, false, ACCENT);
-                c.text("NEXT PAGE", bx0 + 48 * u, (by0 + by1) * 0.5f, 18 * u, sel ? INK : WHITE, sel ? INK : WHITE, -1, 1);
+                c.text(lab, bx0 + 48 * u, (by0 + by1) * 0.5f, 18 * u, sel ? INK : WHITE, sel ? INK : WHITE, -1, 1);
                 continue;
             }
             int i = tt_index(l.to);
@@ -940,7 +948,7 @@ void courses(FeCanvas& c, const FeGtPage& p, Kind k) {
     float lx0 = c.X0 + 300 * u, lx1 = ax0 - 40 * u;
     side_panel(c, lx0, ay0, lx1, ay1, RACE, RACE_D);
     if (!cur_name.empty()) {
-        c.text(tt ? "TIME TRIAL" : "SPOT RACE", lx0 + 40 * u, ay0 + 56 * u, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+        c.text(rev ? "TIME TRIAL  /  REVERSE" : tt ? "TIME TRIAL" : "SPOT RACE", lx0 + 40 * u, ay0 + 56 * u, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
         float y = ay0 + 110 * u;
         for (const std::string& l : fe_wrap(cur_name, 36 * u, lx1 - lx0 - 80 * u)) {
             c.text(l, lx0 + 40 * u, y, 36 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2.5f * u);
@@ -1141,7 +1149,7 @@ bool gt_race_build(FeCanvas& c) {
     case K_GCAR: garage_car(c, g_page); return true;
     case K_GTF: gtf(c, g_page); return true;
     case K_LEAGUE: case K_SPECIAL: league(c, g_page, g_kind); return true;
-    case K_SPOT: case K_TT: courses(c, g_page, g_kind); return true;
+    case K_SPOT: case K_TT: case K_TT2: courses(c, g_page, g_kind); return true;
     case K_EVENT: if (const Event* e = event_of(g_page.name)) { event_page(c, g_page, *e); return true; } return false;
     case K_INFO: race_info(c, g_page); return true;
     default: return false;

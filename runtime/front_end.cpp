@@ -193,8 +193,10 @@ int detect_base() {
     if (g_title_items_vblank != ~0ull && vblank() - g_title_items_vblank <= 8 && strcmp(module(), "gtos") == 0)
         return FE_TITLE;
     if (strcmp(module(), "gtmenu") == 0) {
+        // 0x80028B18 runs on the GTHTML pages too, and a page can have 16 buttons
+        // as well (the time trial's second page): the screen id tells the map.
         bool map = g_gt_map_vblank != ~0ull && vblank() - g_gt_map_vblank <= 4 && mem_r32(GT_LOC_COUNT) == 16 &&
-                   ram_ptr(mem_r32(GT_LOC_TABLE));
+                   (mem_r32(GT_SCR_ID) & 0xFFFF) == 1 && ram_ptr(mem_r32(GT_LOC_TABLE));
         if (map) return FE_GT_HOME;
         uint32_t id = mem_r32(GT_SCR_ID);
         {   // debug: GT_SCRLOG=1 logs the GTMENU screen as it changes
