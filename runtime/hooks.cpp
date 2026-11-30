@@ -329,12 +329,54 @@ extern "C" void hook_prim_buffer(CPU* c, RecompFunc orig) {
 // the same distance. With full_detail_cars, cars the game draws at all use
 // model 0 and wheel level 0; the game's own far cut-off is kept.
 constexpr uint32_t RA_CAR_BODY_LOD = 0x8006CC90, RA_CAR_WHEEL = 0x80021D14;
+constexpr uint32_t RA_OBJECT_LOD = 0x8002F388;   // 0x8002F254: one course object (draw_sections' flag-bit groups)
 
 static int car_lod_natural = -2;   // body model the game picked for the car being drawn
 
-extern "C" void hook_model_lod(CPU* c, RecompFunc orig) {
-    uint32_t ra = c->r[31];
+// Course objects the game would have culled by distance must not cost
+// emulated time either (Grand Valley East went from 2 to 3 vblanks a frame):
+// hook_course_objects runs the pass with events frozen and gives back the
+// cycles from each rescued object's model pick to the next pick (its
+// transform, frustum test and draw), or to the end of the pass.
+static bool obj_pass;
+static uint64_t obj_slice_start, obj_rescued_cycles;
+static bool obj_slice_open;
+
+static void obj_slice_close(CPU* c) {
+    if (obj_slice_open) obj_rescued_cycles += c->cycles - obj_slice_start;
+    obj_slice_open = false;
+}
+
+extern "C" void hook_course_objects(CPU* c, RecompFunc orig) {
+    if (!g_cfg.full_track) { orig(c); return; }
+    events_freeze(c);
+    obj_pass = true;
+    obj_rescued_cycles = 0;
+    obj_slice_open = false;
     orig(c);
+    obj_slice_close(c);
+    obj_pass = false;
+    c->cycles -= obj_rescued_cycles;
+    events_thaw(c);
+}
+
+extern "C" void hook_model_lod(CPU* c, RecompFunc orig) {
+    uint32_t ra = c->r[31], table = c->r[4];
+    orig(c);
+    // Course objects (distance boards, gantries, the start gantry; drawn
+    // after draw_sections for the flag bits of the sections it listed) have
+    // one model and nothing past its limit, so with the whole track drawn
+    // the Test Course's gantries still popped in a few hundred metres out.
+    // With full_track they keep their farthest model; 0x8002F254's own
+    // frustum test still drops what is off screen.
+    if (ra == RA_OBJECT_LOD && obj_pass) {
+        obj_slice_close(c);
+        if ((int32_t)c->r[2] < 0 && mem_r16(table) > 0) {
+            c->r[2] = mem_r16(table) - 1u;
+            obj_slice_open = true;
+            obj_slice_start = c->cycles;
+        }
+    }
     if (ra == RA_CAR_BODY_LOD) car_lod_natural = (int32_t)c->r[2];
     if (g_cfg.full_detail_cars && ra == RA_CAR_BODY_LOD && (int32_t)c->r[2] > 0) c->r[2] = 0;
 }

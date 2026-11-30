@@ -56,6 +56,7 @@ HOOKS = {
         0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one
         0x800288BC: "hook_loading_text",    # () the loading task's draw: "Loading..." centred (front_end.cpp HD loading screen)
         0x8007029C: "hook_prim_buffer",     # (i) select GPU packet arena i for the frame
+        0x8002F6B4: "hook_course_objects",  # (view, section flags) course objects (gantries, boards) for the drawn sections' flag bits
         0x80070810: "hook_model_lod",       # (lod table, view offset, scale) -> model index by distance, -1 = culled
         0x800219AC: "hook_car_draw",        # (car, ...) draw one car (body via 0x8006CB7C, then the wheels)
         0x8006D2A4: "hook_wheel_lod",       # (view, ?, wheel detail 0-4) draw one wheel
