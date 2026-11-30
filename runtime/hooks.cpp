@@ -128,7 +128,11 @@ static const char* module_at_entry() {
 // With full_track, the current section's list is swapped for the whole
 // course for the duration of the call: its own entries first, then every
 // other section nearest first (minus the ones extra_section_hidden drops).
-// The game's frustum test still drops what is behind the camera.
+// The game's frustum test still drops what is behind the camera. The list
+// marks its farthest sections class 3 (the top 2 bits): for those the game
+// draws only their scenery objects (0x8002720C), not the road, so the far end
+// of a straight showed a gap and its gantries popped in as their sections
+// moved up a class (B-1's run up to the 100 m board). They become class 2.
 constexpr uint32_t COURSE_TABLE = 0x800BC1D8, CUR_SECTION = 0x8008F760;
 constexpr uint32_t SEC_VIS_LIST = 160;
 
@@ -201,6 +205,7 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
     for (int k = 0; k < cnt && k < 256; k++) {
         uint16_t e = (uint16_t)mem_r16(list + 2 + 2 * k);
         if ((e & 0x3FFF) < (uint32_t)n) have[e & 0x3FFF] = true;
+        if ((e >> 14) == 3) e = (uint16_t)((e & 0x3FFF) | 0x8000);   // far: draw the road too (class 2)
         ents.push_back(e);
     }
     // The rest of the course, nearest to the camera first. draw_sections keeps
@@ -241,10 +246,18 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
     g_gte_far = true;
     orig(c);
     g_gte_far = false;
-    if (stats && vblank_now(c) % 30 == 0) {
+    static unsigned stat_n;
+    if (stats && ++stat_n % 20 == 0) {
         uint32_t fr = c->r[29] - 920;   // the call's frame: the print's arguments are still there
-        rt_log(0, "secstats: sec %u list %d extra %d -> in %d crossing %d other %d", cur, cnt, (int)ents.size() - cnt,
-               (int)mem_r32(fr + 16), (int)mem_r32(fr + 20), (int)mem_r32(fr + 24));
+        int cls[4] = {};
+        std::string c3;
+        for (int k = 0; k < cnt; k++) {
+            cls[ents[(size_t)k] >> 14]++;
+            if (ents[(size_t)k] >> 14 == 3) c3 += " " + std::to_string(ents[(size_t)k] & 0x3FFF);
+        }
+        rt_log(0, "secstats: sec %u list %d (class 0-3: %d %d %d %d;%s) extra %d -> in %d crossing %d other %d", cur, cnt,
+               cls[0], cls[1], cls[2], cls[3], c3.c_str(), (int)ents.size() - cnt, (int)mem_r32(fr + 16), (int)mem_r32(fr + 20),
+               (int)mem_r32(fr + 24));
     }
     uint64_t used = c->cycles - c0;
     if (!ents.empty()) c->cycles = c0 + used * (uint64_t)cnt / ents.size();

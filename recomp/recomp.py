@@ -50,6 +50,7 @@ HOOKS = {
     },
     "gtmenu": {
         0x80028B18: "hook_gt_map_input",       # (pad, ?) GT mode town map: per-frame input (front_end.cpp HD town map)
+        0x8001B93C: "hook_gt_page",            # (page) a screen's page set-up: buttons, pointer to the middle (gt_screens.cpp)
     },
     "gtmain": {
         0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one
@@ -120,6 +121,8 @@ HOOKS = {
         0x8003C958: "hook_card_keyboard",   # (ot, keyboard, x, y, alpha) the name entry
         0x800395B4: "hook_records",         # (ot, x, y, alpha, session, list, records) the post-test records screen
         0x80038FF8: "hook_post_test",       # (ot, x, y, ?, alpha) licence post-test screen
+        0x8003B91C: "hook_list_input",      # (menu, pad) GTMAIN list menu input -> -1 none, -2 back, else the item
+        0x800298F0: "hook_brief_input",     # () licence briefing input: 0 none, 1 start the test, 2 (unused) back
         # GT mode's car settings before a race (runtime/gt_prerace.cpp)
         0x8004BD78: "hook_parts_table",     # (ot, table, x, y, ?, ?, alpha, row mode) Parts Settings / Change Parts table
         0x8004D998: "hook_parts_slider",    # (ot, item, x, y, alpha, selected) one setting's slider (SUSPENSION:DAMPER ...)

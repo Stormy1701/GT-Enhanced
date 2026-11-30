@@ -58,13 +58,96 @@ bool gt_screen_redrawn(uint32_t id) {
 
 // Per frame in GTMENU. Debug: GT_DIRTY_CAR=1 makes the car in use dirty on
 // the car wash screen (a new car is clean, and WASH does nothing then).
+void gt_licence_track();
+void gt_licence_taken(int cls, int test);
 void gt_screens_vblank() {
+    gt_licence_track();
     static const bool dirty = getenv("GT_DIRTY_CAR") != nullptr;
     static bool done = false;
     if (!dirty || done || mem_r32(SCR_ID) != S_WASH) return;
     if (uint32_t e = current_entry()) {
         mem_w16(e + 90, 300);
         done = true;
+    }
+}
+
+// ---- where the pointer starts on the licence screens ------------------------------------
+//
+// GTMENU sets each screen's page up in 0x8001B93C (its buttons through
+// 0x80024AE8), which ends by putting the pointer on the button nearest the
+// middle of the screen: A-Class on the class screen, test 5 on the lists.
+// Instead the class screen starts on B-Class, or on the class whose tests it
+// comes back from; a list starts on test 1, or on the test just taken when
+// it comes back from one.
+namespace {
+int g_lic_class = -1;               // the class whose tests were opened last
+int g_lic_test[3] = {-1, -1, -1};   // the test picked on each list
+uint32_t g_lic_last = 0;            // the GTMENU screen shown last
+
+void put_pointer(int i) {   // as 0x8001067C: the button under the pointer, the pointer on its middle
+    uint32_t t = mem_r32(LOC_TABLE) + 8u * (uint32_t)i;
+    uint32_t x = mem_r16(t) + (mem_r16(t + 4) >> 1), y = mem_r16(t + 2) + (mem_r16(t + 6) >> 1);
+    mem_w32(LOC_CUR, (uint32_t)i);
+    mem_w32(ARROW_X, x);
+    mem_w32(0x800A7604, x);
+    mem_w32(ARROW_Y, y);
+    mem_w32(0x800A75EC, y);
+    mem_w32(0x80056794, 0);
+}
+// Where the pointer goes as screen `id` opens, -1 where the game's choice stands.
+int lic_start(uint32_t id) {
+    if (id == S_LIC_CLASSES) return g_lic_last >= S_LIC_B && g_lic_last <= S_LIC_IA && g_lic_class >= 0 ? g_lic_class : 0;
+    if (id >= S_LIC_B && id <= S_LIC_IA) {
+        int t = g_lic_test[id - S_LIC_B];
+        return g_lic_last != id || t < 0 || t > 7 ? 0 : t;
+    }
+    return -1;
+}
+uint32_t g_page = ~0u;             // the page set up last
+uint64_t g_page_frame = ~0ull;     // and the frame it was
+uint64_t now_frame() { return g_cpu.cycles / CYCLES_PER_FRAME; }
+uint32_t g_days = 0;               // the day on the licence screens, before a test
+}  // namespace
+
+// The button to show as selected on licence screen `id`. GTMENU draws a
+// screen's first frames before its page is set up (still on the last
+// screen's pointer), so those show where the pointer is about to go.
+int gt_lic_cursor(uint32_t id) {
+    if (g_page != id || now_frame() - g_page_frame > 2) {
+        int s = lic_start(id);
+        if (s >= 0) return s;
+    }
+    return (int)mem_r32(LOC_CUR);
+}
+
+extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
+    static const bool log = getenv("GT_MENULOG") != nullptr;
+    orig(c);   // it runs every frame; a new page is a new screen id, or the first frame back from GTMAIN
+    void gt_brief_back_done(uint32_t days_before);
+    gt_brief_back_done(g_days);
+    uint32_t id = mem_r32(SCR_ID) & 0xFFFF;
+    uint64_t now = now_frame();
+    bool entry = id != g_page || now - g_page_frame > 2;
+    g_page = id;
+    g_page_frame = now;
+    if (!entry) return;
+    int n = (int)mem_r32(LOC_COUNT);
+    if (log) rt_log(0, "gt page %x (last %x), %d buttons, cursor %d, frame %llu", id, g_lic_last, n, (int)mem_r32(LOC_CUR), (unsigned long long)now);
+    int s = lic_start(id);
+    if (s >= 0 && n == (id == S_LIC_CLASSES ? 8 : 9)) put_pointer(s);
+    if (id >= S_LIC_B && id <= S_LIC_IA) g_lic_class = (int)(id - S_LIC_B);
+    g_lic_last = id;
+}
+
+void gt_licence_taken(int cls, int test) { g_lic_test[cls] = test; }
+
+// The test picked on a list, kept while it shows (the pointer is back on it after the test).
+void gt_licence_track() {
+    uint32_t id = mem_r32(SCR_ID) & 0xFFFF;
+    int cur = (int)mem_r32(LOC_CUR);
+    if (id >= S_LIC_B && id <= S_LIC_IA && mem_r32(LOC_COUNT) == 9 && cur >= 0 && cur <= 7) {
+        g_lic_test[id - S_LIC_B] = cur;
+        g_days = mem_r32(DAYS);
     }
 }
 
@@ -79,27 +162,98 @@ struct BriefWord { int x, y; std::string s; };
 struct Brief { std::string code, title; std::vector<BriefWord> words; };
 Brief g_brief_pending, g_brief_shown;
 uint64_t g_brief_frame = ~0ull, g_brief_seen = ~0ull;
+// The results right after a test (0x8002A124): "Test Results" (0x8002A198),
+// the time (0x8002A1E4, only while *(0x800BF55C) holds one), "Pass" / "Fail"
+// (0x8002A21C; s8 0x8008F8D7 == 1 is a pass) and "Press Any Button".
+uint64_t g_result_seen = ~0ull;
+std::string g_result_time;
+bool g_result_pass = false;
 constexpr uint32_t BRIEF_MT = 0x8008F8D1;
+uint64_t g_brief_back = ~0ull;   // the frame Back was pressed on the briefing
 uint64_t frame_no() { return g_cpu.cycles / CYCLES_PER_FRAME; }
 }  // namespace
 
 void gt_brief_text(uint32_t ra, int x, int y, const std::string& s) {
     uint64_t now = frame_no();
+    static const bool log = getenv("GT_BRIEFLOG") != nullptr;   // debug: the strings each frame
+    if (log && now != g_brief_frame)
+        rt_log(0, "brief frame %llu: code '%s' title '%s' words %d", (unsigned long long)g_brief_frame,
+               g_brief_pending.code.c_str(), g_brief_pending.title.c_str(), (int)g_brief_pending.words.size());
+    if (g_brief_back != ~0ull) return;   // Back: the briefing stays as it was until GTMENU
     if (now != g_brief_frame) {   // a new frame of the briefing: the last one's strings become current
         if (!g_brief_pending.code.empty()) g_brief_shown = std::move(g_brief_pending);
         g_brief_pending = Brief{};
         g_brief_frame = now;
     }
     switch (ra) {
+    case 0x8002A198u: g_result_seen = now; g_result_time.clear(); return;   // "Test Results": the time follows, if any
+    case 0x8002A1E4u: g_result_time = s; return;
+    case 0x8002A21Cu: g_result_pass = s == "Pass"; return;
     case 0x80029560u: g_brief_pending.code = s; g_brief_seen = now; break;
     case 0x800291A4u: g_brief_pending.title = s; break;
     case 0x800292C0u: if (g_brief_pending.words.size() < 400) g_brief_pending.words.push_back({x, y, s}); break;
     }
 }
 
-bool gt_brief_active() {
-    return g_brief_seen != ~0ull && frame_no() - g_brief_seen <= 4 && !g_brief_shown.code.empty();
+// The briefing's input (0x800298F0, per frame): left / right pick AT / MT,
+// Cross or Circle (0x6000 in the pad edges at 0x800BC1F8) returns 1 and the
+// test starts; nothing goes back. Back here: Triangle (Circle on the redrawn
+// briefing) sets the licence exit code 0x800B63F0 to 4 (the pause menu's
+// Exit), which ends the test before it starts and shows the post-test menu;
+// its list input (0x8003B91C: menu, pad -> -1 none, -2 back, else the item)
+// then answers EXIT, which goes back to the test list. The briefing stays on
+// screen until GTMENU is back (no post-test menu in between).
+namespace {
+constexpr uint32_t POST_MENU = 0x800920C0u;
+}  // namespace
+
+extern "C" void hook_brief_input(CPU* c, RecompFunc orig) {
+    uint16_t edge = (uint16_t)mem_r16(0x800BC1F8);
+    orig(c);
+    static const bool log = getenv("GT_BRIEFLOG") != nullptr;
+    if (log && edge) rt_log(0, "brief input %04x -> %d, state %d", edge, (int)c->r[2], (int16_t)mem_r16(0x800B6406));
+    if (c->r[2] == 0 && (edge & 0x1000)) {
+        mem_w8(0x800B63F0, 4);
+        g_brief_back = frame_no();
+    }
 }
+
+extern "C" void hook_list_input(CPU* c, RecompFunc orig) {
+    uint32_t m = c->r[4];
+    orig(c);
+    if (g_brief_back == ~0ull || m != POST_MENU) return;
+    int n = (int8_t)mem_r8(m);
+    for (int i = 0; i < n && i < 16; i++) {
+        uint32_t str = mem_r32(mem_r32(m + 4) + 8u * (uint32_t)i + 4);
+        bool exit = str >= 0x80000000u && str < 0x80200000u;
+        for (int k = 0; exit && k < 5; k++) exit = mem_r8(str + (uint32_t)k) == (uint8_t)"Exit"[k];
+        if (exit) {
+            mem_w8(m + 1, (uint8_t)i);
+            c->r[2] = (uint32_t)i;
+            return;
+        }
+    }
+}
+
+bool gt_brief_holding() { return g_brief_back != ~0ull; }
+
+// GTMENU is back: Back from the briefing is done. Leaving the test counts a
+// day as a test taken does; a test not driven gives it back.
+void gt_brief_back_done(uint32_t days_before) {
+    if (g_brief_back == ~0ull) return;
+    g_brief_back = ~0ull;
+    if (days_before && mem_r32(DAYS) == days_before + 1) mem_w32(DAYS, days_before);
+}
+
+bool gt_brief_active() {
+    // held after Back until GTMENU shows (it goes through the post-test menu)
+    if (g_brief_back != ~0ull && frame_no() - g_brief_back < 1200 && !g_brief_shown.title.empty()) return true;
+    // the results after the test print "License/B-1" too, but no test name
+    return g_brief_seen != ~0ull && frame_no() - g_brief_seen <= 4 && !g_brief_shown.code.empty() &&
+           !g_brief_shown.title.empty();
+}
+
+bool gt_result_active() { return g_result_seen != ~0ull && frame_no() - g_result_seen <= 4; }
 
 // ---- the licence post-test screen (GTMAIN) ----------------------------------------------
 //
@@ -221,6 +375,8 @@ extern "C" void hook_post_test(CPU* c, RecompFunc orig) {
         }
     }
     g_post_seen = frame_no();
+    int cl = mem_r8(LIC_CLASS), t = mem_r8(LIC_TEST);
+    if (cl <= 2 && t <= 7) gt_licence_taken(cl, t);   // the list comes back on it
     orig(c);
 }
 
@@ -445,6 +601,7 @@ extern "C" void hook_records(CPU* c, RecompFunc orig) {
 #ifdef GT_HEADLESS_ONLY
 void gt_screen_build(FeCanvas&) {}
 void gt_brief_build(FeCanvas&) {}
+void gt_result_build(FeCanvas&) {}
 void gt_post_build(FeCanvas&) {}
 void gt_records_build(FeCanvas&) {}
 void gt_card_build(FeCanvas&) {}
@@ -569,7 +726,7 @@ const char* kRailName[5] = {"EXIT", "MAP", "GO RACE", "MY HOME", "LOAD & SAVE"};
 // EXIT (button `first`) and, with shortcuts, the four after it, down the left side.
 void rail(FeCanvas& c, int first, bool shortcuts) {
     float u = c.u, x = c.X0 + 96 * u + 34 * u, y = 268 * u, r = 34 * u;
-    int cur = cursor();
+    int cur = gt_lic_cursor(mem_r32(SCR_ID) & 0xFFFF);
     for (int i = 0; i < (shortcuts ? 5 : 1); i++, y += 92 * u) {
         bool sel = cur == first + i;
         if (sel) {
@@ -600,7 +757,6 @@ void lic_badge(FeCanvas& c, int cls, float cx, float cy, float s, bool dim = fal
     } else {
         uint32_t c0 = cls == 0 ? LIC_BLUE : LIC_RED, c1 = cls == 0 ? LIC_BLUE_D : LIC_RED_D;
         c.rrect(cx - h, cy - h * 0.78f, cx + h, cy + h * 0.78f, r, A(c0), A(c1));
-        c.rrect(cx - h, cy - h * 0.78f, cx + h, cy - h * 0.3f, r, A(rgba(255, 255, 255, 40)), A(rgba(255, 255, 255, 0)));
         c.text(cls == 0 ? "B" : "A", cx, cy, s * 0.62f, A(WHITE), A(rgba(214, 220, 232)), 0, 0, 0, s * 0.02f);
     }
 }
@@ -637,7 +793,7 @@ void licence_classes(FeCanvas& c) {
     frame(c, "fe_licence", 0.45f, "SIMULATION MODE  /  LICENSE CENTER", "LICENSE");
     c.text("Get your licenses for race participation", c.X0 + 96 * u, 176 * u, 22 * u, SOFT, SOFT, -1, 1);
     rail(c, 3, true);
-    int cur = cursor();
+    int cur = gt_lic_cursor(S_LIC_CLASSES);
     float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u, gap = 40 * u, cw = (x1 - x0 - 2 * gap) / 3, y0 = 268 * u, y1 = 808 * u;
     double t = (double)c.t / 60.0;
     for (int i = 0; i < 3; i++) {
@@ -677,7 +833,7 @@ void licence_tests(FeCanvas& c, int cls) {
     const LicClass& L = kLic[cls];
     frame(c, "fe_licence", 0.55f, "SIMULATION MODE  /  LICENSE CENTER", std::string(L.name));
     rail(c, 8, false);
-    int cur = cursor(), n = btn_count();
+    int cur = gt_lic_cursor(S_LIC_B + (uint32_t)cls), n = btn_count();
     // the times the game prints: one per test (in the test's row), then the total
     std::string times[8], total;
     Btn rows[8];
@@ -1035,7 +1191,67 @@ void licence_brief(FeCanvas& c) {
         c.text(i ? "You shift up and down yourself." : "The car shifts for you.", x0 + 190 * u, (by0 + by1) * 0.5f + 14 * u, 19 * u,
                dc, dc, -1, 1);
     }
-    c.footer({{2, "Transmission"}, {0, "Start the test"}});
+    c.footer({{2, "Transmission"}, {0, "Start the test"}, {1, "Back"}});
+}
+
+// "Test Results" right after a test, over the game's own view of the car:
+// PASS / FAIL and the time, with the test it was.
+void licence_result(FeCanvas& c) {
+    float u = c.u;
+    std::string code = g_brief_shown.code;   // the header the results print too: "License/B-1"
+    size_t sl = code.find('/');
+    if (sl != std::string::npos) code = code.substr(sl + 1);
+    int cls = code.rfind("IA", 0) == 0 ? 2 : code.rfind("A", 0) == 0 ? 1 : 0;
+    size_t dash = code.find('-');
+    int test = dash == std::string::npos ? 0 : std::clamp(atoi(code.c_str() + dash + 1) - 1, 0, 7);
+    bool pass = g_result_pass;
+    c.brand = "GRAN TURISMO  SIMULATION";
+    // the game's view (the car where it stopped), the full output
+    c.rect(0, 0, c.W, c.H, rgba(0, 0, 0), rgba(0, 0, 0));
+    c.game(0, 0, 320, 240, c.X0, 0, c.X1, c.H);
+    c.rect(0, 0, c.W, 300 * u, rgba(0, 0, 0, 200), rgba(0, 0, 0, 0));
+    c.rect(0, c.H - 520 * u, c.W, c.H, rgba(0, 0, 0, 0), rgba(0, 0, 0, 225));
+    c.layer();
+    c.header("SIMULATION MODE  /  LICENSE TEST", "TEST RESULTS");
+    // the test, bottom left
+    float y0 = 640 * u, y1 = 930 * u, lx0 = c.X0 + 96 * u, lx1 = lx0 + 760 * u;
+    c.slant(lx0, y0, lx1, y1, 0, PANEL, PANEL_D, 1.5f * u);
+    c.rect(lx0, y0, lx1, y0 + 6 * u, cls == 0 ? LIC_BLUE : LIC_RED, cls == 0 ? LIC_BLUE_D : LIC_RED_D);
+    lic_badge(c, cls, lx0 + 150 * u, (y0 + y1) * 0.5f, 190 * u);
+    c.layer();
+    float tx = lx0 + 290 * u;
+    c.text("LICENSE TEST", tx, y0 + 62 * u, 18 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    c.text(code, tx, y0 + 132 * u, 70 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 4 * u);
+    float ty = y0 + 204 * u;
+    for (const std::string& l : fe_wrap(kLic[cls].tests[test], 23 * u, lx1 - tx - 30 * u)) {
+        c.text(l, tx, ty, 23 * u, SOFT, SOFT, -1, 1);
+        ty += 34 * u;
+    }
+    // the result, bottom right
+    float rx1 = c.X1 - 96 * u, rx0 = rx1 - 780 * u;
+    uint32_t r0 = pass ? rgba(40, 190, 110) : rgba(226, 32, 36), r1 = pass ? rgba(14, 120, 66) : rgba(140, 14, 20);
+    double t = (double)c.t / 60.0;
+    float p = 0.5f + 0.5f * (float)std::sin(t * 3.0);
+    c.slant(rx0 - 10 * u, y0 - 10 * u, rx1 + 10 * u, y0 + 170 * u, 40 * u, (r0 & 0x00FFFFFFu) | ((uint32_t)(40 + 40 * p) << 24),
+            r0 & 0x00FFFFFFu, 14 * u);
+    c.slant(rx0, y0, rx1, y0 + 160 * u, 36 * u, r0, r1, 1.5f * u);
+    c.slant(rx0, y0, rx1, y0 + 40 * u, 9 * u, rgba(255, 255, 255, 50), rgba(255, 255, 255, 0), 1.5f * u);
+    c.layer();
+    c.text(pass ? "PASS" : "FAIL", (rx0 + rx1) * 0.5f + 18 * u, y0 + 80 * u, 104 * u, WHITE, rgba(226, 232, 244), 0, 0, 0, 5 * u);
+    c.text(pass ? "License test cleared" : "License test not cleared", (rx0 + rx1) * 0.5f, y0 + 210 * u, 22 * u, SOFT, SOFT, 0, 1);
+    if (!g_result_time.empty()) {   // the game's "0:25:200" as "0'25.200"
+        std::string tm;
+        int colons = 0;
+        for (char ch : g_result_time) {
+            if (ch == ' ') continue;
+            tm += ch == ':' ? (colons++ == 0 ? '\'' : '.') : ch;
+        }
+        c.slant(rx0 + 120 * u, y0 + 240 * u, rx1, y1, 0, PANEL, PANEL_D, 1.5f * u);
+        c.layer();
+        c.text("TIME", rx0 + 160 * u, (y0 + 240 * u + y1) * 0.5f, 20 * u, DIM, DIM, -1, 1);
+        c.text(tm, rx1 - 40 * u, (y0 + 240 * u + y1) * 0.5f, 44 * u, WHITE, rgba(210, 218, 234), 1, 0, 0, 2 * u);
+    }
+    c.footer({{0, "Continue"}});
 }
 
 // A licence the tests need first (the message GTMENU shows over the A / IA tests).
@@ -1104,34 +1320,67 @@ void medal(FeCanvas& c, int a, float cx, float cy, float r) {
 }
 
 // The item's icon and colour, by its words.
-void post_icon(FeCanvas& c, const std::string& label, float cx, float cy, float r, uint32_t col) {
-    float u = r / 30.0f;
-    if (label.rfind("Replay", 0) == 0) icon(c, I_GO, cx, cy, r, col);
-    else if (label.rfind("Save", 0) == 0) icon(c, I_SAVE, cx, cy, r, col);
-    else if (label.rfind("Exit", 0) == 0) icon(c, I_EXIT, cx, cy, r, col);
-    else if (label.rfind("Records", 0) == 0) {   // a cup
-        c.quad(cx - 15 * u, cy - 16 * u, cx + 15 * u, cy - 16 * u, cx + 8 * u, cy + 4 * u, cx - 8 * u, cy + 4 * u, col, col);
-        c.rect(cx - 3 * u, cy + 3 * u, cx + 3 * u, cy + 12 * u, col, col);
-        c.rect(cx - 11 * u, cy + 12 * u, cx + 11 * u, cy + 17 * u, col, col);
-        c.line(cx - 15 * u, cy - 12 * u, cx - 21 * u, cy - 4 * u, 3 * u, col);
-        c.line(cx + 15 * u, cy - 12 * u, cx + 21 * u, cy - 4 * u, 3 * u, col);
-    } else if (label.rfind("Try Again", 0) == 0) {   // a turning arrow
-        const float pi = 3.14159f;
-        for (int i = 0; i < 12; i++) {
-            float a0 = pi * (0.15f + 1.45f * i / 12.0f), a1 = pi * (0.15f + 1.45f * (i + 1) / 12.0f);
-            c.line(cx + std::cos(a0) * 14 * u, cy - std::sin(a0) * 14 * u, cx + std::cos(a1) * 14 * u, cy - std::sin(a1) * 14 * u,
-                   3.4f * u, col);
-        }
-        float ax = cx + std::cos(pi * 1.6f) * 14 * u, ay = cy - std::sin(pi * 1.6f) * 14 * u;
-        c.quad(ax - 9 * u, ay - 4 * u, ax + 8 * u, ay - 6 * u, ax + 1 * u, ay + 9 * u, ax - 9 * u, ay - 4 * u, col, col);
-    } else icon(c, I_RACE, cx, cy, r, col);
-}
 uint32_t post_colour(const std::string& label) {
     if (label.rfind("Replay", 0) == 0) return rgba(255, 140, 30);
-    if (label.rfind("Save", 0) == 0) return rgba(60, 120, 255);
-    if (label.rfind("Records", 0) == 0) return rgba(40, 200, 120);
-    if (label.rfind("Exit", 0) == 0) return rgba(230, 200, 40);
-    return rgba(230, 40, 44);
+    if (label.rfind("Save", 0) == 0) return rgba(40, 110, 255);
+    if (label.rfind("Records", 0) == 0) return rgba(24, 178, 104);
+    if (label.rfind("Exit", 0) == 0) return rgba(110, 116, 132);   // as EXIT on the Simulation Home screen
+    if (label.rfind("Try Again", 0) == 0) return rgba(226, 28, 28);
+    return rgba(30, 32, 40);                                        // Try Session: the GO RACE flag's
+}
+// The item's badge, in the Simulation Home screen's style: a round badge in
+// the item's colour with a white glyph (EXIT is that screen's own).
+void post_icon(FeCanvas& c, const std::string& label, float x, float y, float r, int a = 255) {
+    if (label.rfind("Exit", 0) == 0) { fe_gt_exit_icon(c, x, y, r, a); return; }
+    uint32_t col = post_colour(label) & 0x00FFFFFFu, w = rgba(255, 255, 255, a), cb = col | ((uint32_t)a << 24);
+    c.disc(x, y + r * 0.12f, r * 1.12f, rgba(0, 0, 0, a * 120 / 255), rgba(0, 0, 0, 0));   // shadow
+    c.disc(x, y, r, cb, col | ((uint32_t)(a * 220 / 255) << 24));
+    float s = r * 0.5f, lw = r * 0.13f;
+    const float pi = 3.14159265f;
+    if (label.rfind("Replay", 0) == 0) {   // a play arrow
+        c.quad(x - s * 0.55f, y - s * 0.85f, x + s * 0.95f, y, x - s * 0.55f, y + s * 0.85f, x - s * 0.55f, y - s * 0.85f, w, w,
+               0.6f * c.u);
+    } else if (label.rfind("Save", 0) == 0) {   // a memory card
+        c.rrect(x - s * 0.66f, y - s * 0.9f, x + s * 0.66f, y + s * 0.9f, s * 0.14f, w, w);
+        c.rrect(x - s * 0.42f, y - s * 0.66f, x + s * 0.42f, y - s * 0.1f, s * 0.06f, cb, cb);
+        for (int i = 0; i < 4; i++) {
+            float px = x - s * 0.45f + i * s * 0.26f;
+            c.rect(px, y + s * 0.42f, px + s * 0.14f, y + s * 0.74f, cb, cb);
+        }
+    } else if (label.rfind("Records", 0) == 0) {   // a cup
+        c.disc(x, y - s * 0.25f, s * 0.62f, w, w);
+        c.rect(x - s * 0.62f, y - s * 0.85f, x + s * 0.62f, y - s * 0.25f, w, w);
+        for (int k = -1; k <= 1; k += 2) {   // handles
+            float hx = x + k * s * 0.64f, hy = y - s * 0.5f;
+            for (int i = 0; i < 10; i++) {
+                float a0 = -pi * 0.5f + pi * i / 10.0f, a1 = -pi * 0.5f + pi * (i + 1) / 10.0f;
+                c.line(hx + k * std::cos(a0) * s * 0.3f, hy + std::sin(a0) * s * 0.3f, hx + k * std::cos(a1) * s * 0.3f,
+                       hy + std::sin(a1) * s * 0.3f, lw * 0.8f, w);
+            }
+        }
+        c.rect(x - s * 0.12f, y + s * 0.3f, x + s * 0.12f, y + s * 0.62f, w, w);
+        c.rrect(x - s * 0.5f, y + s * 0.6f, x + s * 0.5f, y + s * 0.86f, s * 0.06f, w, w);
+    } else if (label.rfind("Try Again", 0) == 0) {   // an arrow turning back round
+        float rr = s * 0.72f, a0 = pi * 0.3f, a1 = pi * 1.85f;
+        const int n = 28;
+        for (int i = 0; i < n; i++) {
+            float p = a0 + (a1 - a0) * i / n, q = a0 + (a1 - a0) * (i + 1) / n;
+            c.line(x + std::cos(p) * rr, y - std::sin(p) * rr, x + std::cos(q) * rr, y - std::sin(q) * rr, lw, w);
+        }
+        float ex = x + std::cos(a1) * rr, ey = y - std::sin(a1) * rr;   // the head, at the end of the arc
+        float tx = -std::sin(a1), ty = -std::cos(a1);                    // the way it turns
+        float nx = std::cos(a1), ny = -std::sin(a1), h = s * 0.5f;      // out from the middle
+        c.quad(ex + nx * h * 0.75f, ey + ny * h * 0.75f, ex + tx * h, ey + ty * h, ex - nx * h * 0.75f, ey - ny * h * 0.75f,
+               ex + nx * h * 0.75f, ey + ny * h * 0.75f, w, w, 0.6f * c.u);
+    } else {   // Try Session: the GO RACE chequered flag, 4 x 4
+        uint32_t dark = rgba(10, 11, 15, a);
+        float q = s * 0.5f;
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                uint32_t cc = ((i + j) & 1) ? dark : w;
+                c.rect(x - 2 * q + j * q, y - 2 * q + i * q, x - q + j * q, y - q + i * q, cc, cc);
+            }
+    }
 }
 
 void post_test(FeCanvas& c) {
@@ -1189,11 +1438,14 @@ void post_test(FeCanvas& c) {
         bool sel = i == m.cur, session = it.type == 8;
         std::string label = session ? "Try Session" : it.label;
         float shift = sel ? 18 * u : 0;
-        uint32_t col = post_colour(label);
-        c.card(rx0 + shift, ry, rx1, ry + rh, sel, it.dim, col);
+        uint32_t col = post_colour(label) & 0x00FFFFFFu;
+        c.card(rx0 + shift, ry, rx1, ry + rh, sel, it.dim, 0);   // no stripe: a smooth one below
+        float sh = rh - 20 * u, sx = rx0 + shift + 10 * u;
+        if (session) col = rgba(200, 204, 214) & 0x00FFFFFFu;   // the flag's badge is near black: a light stripe
+        c.slant(sx, ry + 10 * u, sx + 10 * u, ry + rh - 10 * u, sh * 0.22f, col | 0xFF000000u, col | 0xC0000000u, 1.2f * u);
         uint32_t tc = sel ? rgba(16, 18, 24) : it.dim ? DIM : WHITE, dc = sel ? rgba(60, 64, 76) : DIM;
         float yy = ry + rh * 0.5f;
-        post_icon(c, label, rx0 + shift + 76 * u, yy, 30 * u, sel ? rgba(16, 18, 24) : col);
+        post_icon(c, label, rx0 + shift + 76 * u, yy, std::min(27 * u, rh * 0.38f), it.dim ? 150 : 255);
         c.layer();
         std::string up = fe_upper(label);
         bool more = up.size() > 4 && up.compare(up.size() - 4, 4, " ...") == 0;
@@ -1492,6 +1744,7 @@ void card_dialog(FeCanvas& c) {
 }  // namespace
 
 void gt_brief_build(FeCanvas& c) { licence_brief(c); }
+void gt_result_build(FeCanvas& c) { licence_result(c); }
 void gt_post_build(FeCanvas& c) { post_test(c); }
 void gt_records_build(FeCanvas& c) { records(c); }
 void gt_card_build(FeCanvas& c) { card_dialog(c); }

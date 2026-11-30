@@ -181,6 +181,7 @@ int detect_base() {
     if (loading_now() && (on || custom_race_active())) return FE_LOADING;
     if (!on) return FE_NONE;
     if (strcmp(module(), "gtmain") == 0) {
+        if (gt_result_active()) return FE_GTRESULT;
         if (gt_brief_active()) return FE_GTBRIEF;
         if (gt_keyboard_active()) return FE_GTKEYS;
         if (gt_files_active()) return FE_GTFILES;
@@ -333,7 +334,7 @@ int fe_screen() {
 // Back) there.
 bool fe_circle_is_back() {
     int s = fe_screen();
-    return s == FE_ARCADE || s == FE_DIFFICULTY || s == FE_MAKER || s == FE_CAR || s == FE_COURSE || s == FE_TEXTSCR ||
+    return s == FE_ARCADE || s == FE_DIFFICULTY || s == FE_MAKER || s == FE_CAR || s == FE_COURSE || s == FE_TEXTSCR || s == FE_GTBRIEF ||
            s == FE_GTSCR;
 }
 
@@ -1824,6 +1825,9 @@ void text_screen(FeCanvas& c) {
 
 }  // namespace
 
+// The Simulation Home screen's EXIT badge, for the other GT screens.
+void fe_gt_exit_icon(FeCanvas& c, float x, float y, float r, int a) { place_icon(c, P_EXIT, x, y, r, a); }
+
 const std::vector<FeString>& fe_strings() { return g_pstr_shown; }
 const std::vector<FeBox>& fe_boxes() { return g_box_shown; }
 const std::vector<FeSprite>& fe_sprites() { return g_spr_shown; }
@@ -1850,6 +1854,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_TEXTSCR: text_screen(c); break;
     case FE_GTSCR: gt_screen_build(c); break;
     case FE_GTBRIEF: gt_brief_build(c); break;
+    case FE_GTRESULT: gt_result_build(c); break;
     case FE_GTPOST: gt_post_build(c); break;
     case FE_GTRECORDS: gt_records_build(c); break;
     case FE_GTCARD: gt_card_build(c); break;

@@ -35,7 +35,7 @@ struct FeOp {
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE };
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE };
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();
@@ -175,6 +175,7 @@ bool gt_race_build(FeCanvas& c);
 int gt_race_licence_needed(uint32_t prev_screen);
 // Parts of the licence screens shared with the race screens (gt_screens.cpp).
 void gt_lic_badge(FeCanvas& c, int cls, float cx, float cy, float s, bool dim = false);
+void fe_gt_exit_icon(FeCanvas& c, float x, float y, float r, int a = 255);   // the Simulation Home screen's EXIT badge
 int gt_cursor();
 // The licence screens' parts (gt_screens.cpp): backdrop + header + credits / day /
 // car in use, and the EXIT (button `first`) + shortcut rail down the left.
@@ -185,6 +186,9 @@ void gt_screens_vblank();
 // The licence test briefing GTMAIN shows before each test (its strings come
 // through gt_hud.cpp's string hook): up now, and drawn the new way.
 bool gt_brief_active();
+bool gt_brief_holding();          // ... held after Back until GTMENU is back
+bool gt_result_active();           // GTMAIN: "Test Results" right after a licence test
+void gt_result_build(FeCanvas& c);
 void gt_brief_build(FeCanvas& c);
 bool gt_post_active();             // GTMAIN: the menu after a licence test
 void gt_post_build(FeCanvas& c);

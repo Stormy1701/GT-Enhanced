@@ -357,7 +357,7 @@ void gt_hud_commit(uint64_t) {
 
 // ---- text capture -------------------------------------------------------------
 
-void gt_brief_text(uint32_t ra, int x, int y, const std::string& s);   // gt_screens.cpp: the licence test briefing
+void gt_brief_text(uint32_t ra, int x, int y, const std::string& s);   // gt_screens.cpp: the licence test briefing + results
 bool gt_card_drawing();                                                 // gt_screens.cpp: the memory card dialog
 void gt_card_string(uint32_t ra, int x, int y, const std::string& s);
 void gt_prerace_text(uint32_t ra, int x, int y, const std::string& s);  // gt_prerace.cpp: the menus before a race
@@ -392,7 +392,8 @@ extern "C" void hook_text_string(CPU* c, RecompFunc orig) {
     }
     {   // the licence test briefing's strings (gt_screens.cpp redraws it)
         uint32_t ra = c->r[31] == 0x8006CA20u ? mem_r32(c->r[29] + 24) : c->r[31];
-        if (ra == 0x80029560u || ra == 0x800295C8u || ra == 0x800291A4u || ra == 0x800292C0u || ra == 0x800296C4u) {
+        if (ra == 0x80029560u || ra == 0x800295C8u || ra == 0x800291A4u || ra == 0x800292C0u || ra == 0x800296C4u ||
+            ra == 0x8002A198u || ra == 0x8002A1E4u || ra == 0x8002A21Cu) {
             gt_brief_text(ra, (int)c->r[6], (int)c->r[7], read_str(mem_r32(c->r[29] + 16)));
         }
         if (gt_card_drawing()) gt_card_string(ra, (int)c->r[6], (int)c->r[7], read_str(mem_r32(c->r[29] + 16)));
