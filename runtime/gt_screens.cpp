@@ -123,6 +123,11 @@ struct PostItem { int type; int colour; bool dim; std::string label; };
 struct PostMenu { std::vector<PostItem> items; int cur = 0; };
 PostMenu g_post;
 uint64_t g_post_seen = ~0ull, g_post_menu_seen = ~0ull, g_other_menu_seen = ~0ull;   // other: a list menu elsewhere
+// The car settings menu before a race (Save / Load Settings open the same memory card dialog): when it
+// was the last list menu, and the item chosen.
+constexpr uint32_t RA_SETTINGS_MENU = 0x80044CA4u;
+uint64_t g_settings_menu_seen = ~0ull;
+std::string g_settings_item;
 
 std::string ram_str(uint32_t p, int max = 64) {
     std::string t;
@@ -194,6 +199,12 @@ extern "C" void hook_gen_menu(CPU* c, RecompFunc orig) {
         g_post_menu_seen = frame_no();
     } else if (c->r[31] != RA_FILE_MENU) {   // the memory card's file list is part of the same flow
         g_other_menu_seen = frame_no();
+        if (c->r[31] == RA_SETTINGS_MENU) {
+            g_settings_menu_seen = g_other_menu_seen;
+            uint32_t m = c->r[5];
+            int n = (int8_t)mem_r8(m), cur = (int8_t)mem_r8(m + 1);
+            if (cur >= 0 && cur < n) g_settings_item = ram_str(mem_r32(mem_r32(m + 4) + 8u * (uint32_t)cur + 4));
+        }
     }
     orig(c);
 }
@@ -252,7 +263,15 @@ void card_frame() {
 // also runs it after races, where the screens around it are the game's.
 // While it reads or writes the card the game draws nothing for a while:
 // the dialog stays up until something else draws.
+bool settings_flow() {   // the dialog from CAR SETTINGS (Save / Load Settings)
+    return g_settings_menu_seen != ~0ull && g_settings_menu_seen == g_other_menu_seen &&
+           (g_post_menu_seen == ~0ull || g_settings_menu_seen > g_post_menu_seen);
+}
 bool gt_card_active() {
+    if (g_card_seen != ~0ull && settings_flow()) {
+        uint64_t since = frame_no() - g_card_seen;
+        return since <= 4 || (since <= 300 && g_settings_menu_seen < g_card_seen);
+    }
     if (g_card_seen == ~0ull || g_post_menu_seen == ~0ull) return false;
     if (g_other_menu_seen != ~0ull && g_other_menu_seen > g_post_menu_seen) return false;
     uint64_t since = frame_no() - g_card_seen;
@@ -316,8 +335,8 @@ void files_text(int x, int y, const std::string& s) {
 bool licence_flow() { return g_post_menu_seen != ~0ull && (g_other_menu_seen == ~0ull || g_post_menu_seen > g_other_menu_seen); }
 }  // namespace
 
-bool gt_files_active() { return g_files_seen != ~0ull && frame_no() - g_files_seen <= 4 && licence_flow(); }
-bool gt_keyboard_active() { return g_kb_seen != ~0ull && frame_no() - g_kb_seen <= 4 && licence_flow(); }
+bool gt_files_active() { return g_files_seen != ~0ull && frame_no() - g_files_seen <= 4 && (licence_flow() || settings_flow()); }
+bool gt_keyboard_active() { return g_kb_seen != ~0ull && frame_no() - g_kb_seen <= 4 && (licence_flow() || settings_flow()); }
 
 extern "C" void hook_card_files(CPU* c, RecompFunc orig) {
     files_frame();
@@ -1267,6 +1286,11 @@ void records(FeCanvas& c) {
 
 // The title both card screens take from the post-test menu ("SAVE REPLAY").
 std::string card_title() {
+    if (settings_flow()) {
+        std::string l = g_settings_item;
+        while (!l.empty() && (l.back() == '.' || l.back() == ' ')) l.pop_back();
+        return l.empty() ? std::string("MEMORY CARD") : fe_upper(l);
+    }
     if (g_post.cur >= 0 && g_post.cur < (int)g_post.items.size()) {
         std::string l = g_post.items[(size_t)g_post.cur].label;
         if (l.rfind("Save", 0) == 0) {
@@ -1300,8 +1324,8 @@ void card_files(FeCanvas& c) {
     float u = c.u;
     const Files& f = g_files_shown;
     c.brand = "GRAN TURISMO  SIMULATION";
-    c.backdrop("fe_licence", 0.62f);
-    c.header("SIMULATION MODE  /  LICENSE TEST", card_title());
+    c.backdrop(settings_flow() ? "fe_race" : "fe_licence", 0.62f);
+    c.header(settings_flow() ? "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS" : "SIMULATION MODE  /  LICENSE TEST", card_title());
     float py0 = 236 * u, py1 = 900 * u;
     card_car(c, c.X0 + 96 * u, py0, c.X0 + 760 * u, py1);
     float rx0 = c.X0 + 800 * u, rx1 = c.X1 - 96 * u;
@@ -1363,11 +1387,11 @@ void card_keyboard(FeCanvas& c) {
     float u = c.u;
     const Keyboard& k = g_kb;
     c.brand = "GRAN TURISMO  SIMULATION";
-    c.backdrop("fe_licence", 0.66f);
-    c.header("SIMULATION MODE  /  LICENSE TEST", card_title());
+    c.backdrop(settings_flow() ? "fe_race" : "fe_licence", 0.66f);
+    c.header(settings_flow() ? "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS" : "SIMULATION MODE  /  LICENSE TEST", card_title());
     float x0 = c.X0 + 230 * u, x1 = c.X1 - 230 * u;
     // the name
-    c.text("NAME THE REPLAY", x0, 250 * u, 18 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    c.text(settings_flow() ? "NAME THE SETTINGS" : "NAME THE REPLAY", x0, 250 * u, 18 * u, ACCENT, rgba(255, 150, 80), -1, 1);
     float fy0 = 272 * u, fy1 = 360 * u;
     c.slant(x0, fy0, x1, fy1, 0, PANEL, PANEL_D, 1.5f * u);
     c.rect(x0, fy1 - 4 * u, x1, fy1, ACCENT, ACCENT_D);
@@ -1411,10 +1435,24 @@ void card_dialog(FeCanvas& c) {
     float u = c.u;
     const Card& d = g_card_shown;
     c.brand = "GRAN TURISMO  SIMULATION";
-    c.backdrop("fe_licence", 0.62f);
-    c.header("SIMULATION MODE  /  LICENSE TEST", card_title());
+    bool settings = settings_flow();
+    c.backdrop(settings ? "fe_race" : "fe_licence", settings ? 0.5f : 0.62f);
+    c.header(settings ? "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS" : "SIMULATION MODE  /  LICENSE TEST", card_title());
     float px0 = c.X0 + 96 * u, px1 = c.X0 + 1060 * u, py0 = 236 * u, py1 = 900 * u;
-    card_car(c, px0, py0, px1, py1);
+    if (settings) {   // no 3D car here: the car the settings are for, and what is kept
+        c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
+        c.rect(px0, py0, px1, py0 + 6 * u, rgba(60, 120, 255), rgba(30, 70, 190));
+        float cx = (px0 + px1) * 0.5f, cy = py0 + 250 * u;
+        c.disc(cx, cy, 130 * u, rgba(24, 27, 35), rgba(24, 27, 35));
+        c.image("parttile_suspension", cx - 110 * u, cy - 110 * u, cx + 110 * u, cy + 110 * u);
+        c.layer();
+        c.text("YOUR CAR", px0 + 50 * u, py1 - 200 * u, 16 * u, DIM, DIM, -1, 1);
+        std::string car = gt_prerace_car();
+        c.text(car, px0 + 50 * u, py1 - 150 * u, 34 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+        c.text("Its settings, kept in a slot on the memory card.", px0 + 50 * u, py1 - 90 * u, 22 * u, SOFT, SOFT, -1, 1);
+    } else {
+        card_car(c, px0, py0, px1, py1);
+    }
     // right: the dialog
     float rx0 = px1 + 40 * u, rx1 = c.X1 - 96 * u;
     c.slant(rx0, py0, rx1, py1, 0, PANEL, PANEL_D, 1.5f * u);

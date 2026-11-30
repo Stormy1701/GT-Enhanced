@@ -120,6 +120,9 @@ HOOKS = {
         0x8003C958: "hook_card_keyboard",   # (ot, keyboard, x, y, alpha) the name entry
         0x800395B4: "hook_records",         # (ot, x, y, alpha, session, list, records) the post-test records screen
         0x80038FF8: "hook_post_test",       # (ot, x, y, ?, alpha) licence post-test screen
+        # GT mode's car settings before a race (runtime/gt_prerace.cpp)
+        0x8004BD78: "hook_parts_table",     # (ot, table, x, y, ?, ?, alpha, row mode) Parts Settings / Change Parts table
+        0x8004D998: "hook_parts_slider",    # (ot, item, x, y, alpha, selected) one setting's slider (SUSPENSION:DAMPER ...)
     },
     "gtend": {},
 }

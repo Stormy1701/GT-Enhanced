@@ -204,6 +204,7 @@ void gt_prerace_menu(uint32_t ra, uint32_t menu);                       // gt_sc
 void gt_prerace_big(uint32_t caller, int x, int y, const std::string& s);
 void gt_prerace_text(uint32_t ra, int x, int y, const std::string& s);   // gt_hud.cpp
 void gt_prerace_choice(const std::string& a, const std::string& b, int cur);
+std::string gt_prerace_car();   // the car the car settings are for ("S13 SILVIA '88 Q's")
 // A course name as GTMAIN / GTMENU print it ("GRAND VALLEY EAST") as its COURSE.DAT name, nullptr if unknown.
 const char* fe_gt_course_file(const std::string& name);
 
