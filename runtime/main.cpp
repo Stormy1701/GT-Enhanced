@@ -31,6 +31,7 @@ static void usage() {
             "  --log MASK            log channels (hex): 1 bios 2 cd 4 dma 8 irq 10 gpu 20 spu 40 mem 80 dispatch\n"
             "  --unlock-tracks       every Arcade course selectable (testing; the save is not changed)\n"
             "  --launcher / --no-launcher   show / skip the settings window\n"
+            "  --data DIR            keep settings, saves, screenshots and the log in DIR\n"
             "  --original-ai / --original-handling   the game's own opponents / player-car handling\n"
             "  --no-widescreen --no-pgxp --no-filter\n");
 }
@@ -71,7 +72,30 @@ std::string find_disc() {
     return fallback;
 }
 
+// The wrong disc: say so and exit with code 3 (RecompLauncher explains that code).
+[[noreturn]] static void wrong_disc(const char* why) {
+    rt_log(0, "wrong disc: %s", why);
+    host_error_box("That disc image isn't Gran Turismo (USA), SCUS-94194, the only release this "
+                   "recompilation runs. Pick that disc's .cue file.");
+    exit(3);
+}
+
 int main(int argc, char** argv) {
+    // One folder for everything the game writes (settings, saves, screenshots, the log),
+    // which are all relative to the working directory: --data DIR, or the folder
+    // RecompLauncher passes in RECOMPLAUNCHER_DATA. Without either, nothing changes.
+    {
+        std::string data;
+        if (const char* e = getenv("RECOMPLAUNCHER_DATA")) data = e;
+        for (int i = 1; i + 1 < argc; i++)
+            if (std::string(argv[i]) == "--data") data = argv[i + 1];
+        if (!data.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(data, ec);
+            std::filesystem::current_path(data, ec);
+            if (ec) fprintf(stderr, "cannot use data folder %s: %s\n", data.c_str(), ec.message().c_str());
+        }
+    }
 #ifndef GT_HEADLESS_ONLY
     config_load("gtrecomp.ini");
     // Settings launcher, unless the command line already says what to run.
@@ -103,6 +127,7 @@ int main(int argc, char** argv) {
         else if (a == "--log") g_log_mask = (uint32_t)std::stoul(next(), nullptr, 16);
         else if (a == "--no-widescreen") g_cfg.widescreen = false;
         else if (a == "--launcher" || a == "--no-launcher") {}
+        else if (a == "--data") next();  // used above
         else if (a == "--no-full-track") g_cfg.full_track = false;
         else if (a == "--no-full-detail-cars") g_cfg.full_detail_cars = false;
         else if (a == "--original-ai") g_cfg.smart_ai = false;
@@ -172,7 +197,7 @@ int main(int argc, char** argv) {
 
     std::vector<uint8_t> exe;
     if (!iso_read_file("SCUS_941.94", exe) || exe.size() < 0x800 || memcmp(exe.data(), "PS-X EXE", 8) != 0)
-        rt_fatal("SCUS_941.94 not found: this build targets Gran Turismo (NTSC-U, SCUS-94194)");
+        wrong_disc("SCUS_941.94 not found");
     uint32_t pc, gp, taddr, tsize;
     memcpy(&pc, &exe[0x10], 4); memcpy(&gp, &exe[0x14], 4);
     memcpy(&taddr, &exe[0x18], 4); memcpy(&tsize, &exe[0x1C], 4);
@@ -180,10 +205,10 @@ int main(int argc, char** argv) {
     // The boot executable is PSLZ-packed like the others: unpack in place.
     uint32_t boot_size = 0;
     uint32_t entry = pslz_unpack(pc, &boot_size);
-    if (!entry) rt_fatal("SCUS_941.94 is not the packed executable this build expects");
+    if (!entry) wrong_disc("SCUS_941.94 is not the packed executable this build expects");
     const char* boot_mod = nullptr;
     if (!dispatch_lookup(entry, &boot_mod))
-        rt_fatal("executable differs from the recompiled build (wrong region or revision?)");
+        wrong_disc("executable differs from the recompiled build (wrong region or revision?)");
     rt_log(0, "boot: %s, entry %08x (%x bytes)", boot_mod, entry, boot_size);
 
     host_init(0);

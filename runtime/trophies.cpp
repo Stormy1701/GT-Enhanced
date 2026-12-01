@@ -91,8 +91,12 @@ void trophy_unlock(const char* id) {
     if (got.count(id) || !find(id)) return;
     got[id] = (long long)time(nullptr);
     save();
-    gameplay_notify(std::string("Trophy unlocked: ") + find(id)->name);
-    host_audio_chime();
+    // (no toast or chime while recording footage, GT_RECORD in render_d3d11.cpp)
+    static const bool quiet = getenv("GT_RECORD") != nullptr;
+    if (!quiet) {
+        gameplay_notify(std::string("Trophy unlocked: ") + find(id)->name);
+        host_audio_chime();
+    }
     rt_log(0, "trophy: %s", id);
     if (std::string(id) != "platinum") {
         bool all = true;

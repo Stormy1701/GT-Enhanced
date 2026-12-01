@@ -1,0 +1,242 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Gran Turismo Enhanced",
+  "repo": "Stormy1701/GT-Enhanced",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image of the North American release, Gran Turismo (USA, Rev 1), serial SCUS-94194: pick the .cue file, with its .bin tracks beside it.",
+      "formats": [{ "type": "file", "extensions": ["cue"] }],
+      "check": { "iso9660": "SCUS_941.94" }
+    }
+  ],
+  "start": {
+    "program": ["gtrecomp.exe"],
+    "args": ["--data", "{data}", "--disc", "{input:game}"]
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d11": "11_0" } }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/gtrecomp.ini" }],
+      "game_path": "game/disc"
+    }
+  ],
+  "saves": ["{data}/saves", "{data}/gtrecomp.ini"],
+  "folders": {
+    "saves": [{ "path": "{data}/saves" }],
+    "screenshots": [{ "path": "{data}/screenshots" }],
+    "logs": [{ "path": "{data}" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Memory card", "help": "Your memory card, saves/card1.mcd, plus Custom Race and trophy files.", "open": "saves" },
+    { "id": "screenshots", "label": "Screenshots", "help": "Pictures taken with F12.", "open": "screenshots" }
+  ],
+  "exit_codes": {
+    "2": "It couldn't find your disc image. Pick your .cue file again on the game's page.",
+    "3": "That disc image isn't Gran Turismo (USA), SCUS-94194, the only release this recompilation runs. Pick that disc's .cue file on the game's page."
+  },
+  "settings": [
+    {
+      "id": "resolution", "label": "Internal resolution", "group": "Video",
+      "help": "What the game draws at. Native is the PlayStation's own 320 x 240.",
+      "choices": [
+        { "label": "Native (320 x 240)", "set": { "video/render_width": "320", "video/render_height": "240" } },
+        { "label": "2x (640 x 480)", "set": { "video/render_width": "640", "video/render_height": "480" } },
+        { "label": "720p", "set": { "video/render_width": "1280", "video/render_height": "720" } },
+        { "label": "1080p", "set": { "video/render_width": "1920", "video/render_height": "1080" } },
+        { "label": "1440p", "set": { "video/render_width": "2560", "video/render_height": "1440" } },
+        { "label": "4K", "set": { "video/render_width": "3840", "video/render_height": "2160" } }
+      ],
+      "defaults": { "video/render_width": "2560", "video/render_height": "1440" }
+    },
+    {
+      "id": "display", "label": "Display mode", "group": "Video",
+      "help": "F11 switches while playing.",
+      "choices": [
+        { "label": "Window", "set": { "video/fullscreen": "0" } },
+        { "label": "Borderless fullscreen", "set": { "video/fullscreen": "1" } }
+      ],
+      "defaults": { "video/fullscreen": "0" }
+    },
+    {
+      "id": "widescreen", "label": "Widescreen (16:9)", "group": "Video",
+      "help": "Races and replays in true 16:9; menus stay 4:3.",
+      "choices": [
+        { "label": "On", "set": { "video/widescreen": "1" } },
+        { "label": "Off (4:3)", "set": { "video/widescreen": "0" } }
+      ],
+      "defaults": { "video/widescreen": "1" }
+    },
+    {
+      "id": "hud", "label": "Widescreen HUD", "group": "Video",
+      "help": "Where the race HUD sits on a widescreen.",
+      "when": { "video/widescreen": "1" },
+      "choices": [
+        { "label": "Pulled to the edges", "set": { "video/hud": "2" } },
+        { "label": "4:3, centred", "set": { "video/hud": "1" } },
+        { "label": "Stretched", "set": { "video/hud": "0" } }
+      ],
+      "defaults": { "video/hud": "2" }
+    },
+    {
+      "id": "draw", "label": "Draw distance", "group": "Video",
+      "help": "Whole track draws everything to the horizon, with no pop-in.",
+      "choices": [
+        { "label": "Original (PS1)", "set": { "video/full_track": "0" } },
+        { "label": "Whole track", "set": { "video/full_track": "1" } }
+      ],
+      "defaults": { "video/full_track": "1" }
+    },
+    {
+      "id": "pgxp", "label": "Geometry correction", "group": "Video",
+      "help": "No wobbly polygons or swimming textures.",
+      "choices": [
+        { "label": "On", "set": { "video/pgxp": "1" } },
+        { "label": "Off (like the PS1)", "set": { "video/pgxp": "0" } }
+      ],
+      "defaults": { "video/pgxp": "1" }
+    },
+    {
+      "id": "filter", "label": "Textures", "group": "Video",
+      "help": "Smooth (bilinear) or the sharp PS1 texels on the 3D scenery.",
+      "choices": [
+        { "label": "Smooth", "set": { "video/texture_filter": "1" } },
+        { "label": "Sharp", "set": { "video/texture_filter": "0" } }
+      ],
+      "defaults": { "video/texture_filter": "1" }
+    },
+    {
+      "id": "cars", "label": "Opponent car detail", "group": "Video",
+      "help": "Full detail keeps every car's near model at any distance.",
+      "advanced": true,
+      "choices": [
+        { "label": "Full detail", "set": { "video/full_detail_cars": "1" } },
+        { "label": "The game's own", "set": { "video/full_detail_cars": "0" } }
+      ],
+      "defaults": { "video/full_detail_cars": "1" }
+    },
+    {
+      "id": "hud_style", "label": "Race HUD", "group": "HD presentation",
+      "help": "Redrawn at full resolution, or the original PS1 artwork.",
+      "choices": [
+        { "label": "HD", "set": { "video/hud_style": "1" } },
+        { "label": "Original", "set": { "video/hud_style": "0" } }
+      ],
+      "defaults": { "video/hud_style": "1" }
+    },
+    {
+      "id": "menu_art", "label": "HD menus", "group": "HD presentation",
+      "help": "Redrawn title, Arcade and GT mode screens, course maps and previews.",
+      "choices": [
+        { "label": "On", "set": { "video/menu_art": "1" } },
+        { "label": "Off", "set": { "video/menu_art": "0" } }
+      ],
+      "defaults": { "video/menu_art": "1" }
+    },
+    {
+      "id": "hd_sky", "label": "HD sky", "group": "HD presentation",
+      "help": "An HD sky for each course in races.",
+      "choices": [
+        { "label": "On", "set": { "video/hd_sky": "1" } },
+        { "label": "Off", "set": { "video/hd_sky": "0" } }
+      ],
+      "defaults": { "video/hd_sky": "1" }
+    },
+    {
+      "id": "controller", "label": "Controller", "group": "Controls",
+      "help": "What the game is told is plugged in. DualShock gives analogue steering, gas and brake.",
+      "choices": [
+        { "label": "DualShock (analogue)", "set": { "input/controller": "dualshock" } },
+        { "label": "Digital pad", "set": { "input/controller": "digital" } }
+      ],
+      "defaults": { "input/controller": "dualshock" }
+    },
+    {
+      "id": "vibration", "label": "Vibration", "group": "Controls",
+      "help": "Rumble strength in percent. 0 turns it off.",
+      "slider": { "key": "input/vibration", "min": 0, "max": 100, "step": 10, "format": "%.0f" },
+      "defaults": { "input/vibration": "100" }
+    },
+    {
+      "id": "triggers", "label": "DualSense adaptive triggers", "group": "Controls",
+      "help": "Throttle and brake resistance.",
+      "choices": [
+        { "label": "On", "set": { "input/trigger_effects": "1" } },
+        { "label": "Off", "set": { "input/trigger_effects": "0" } }
+      ],
+      "defaults": { "input/trigger_effects": "1" }
+    },
+    {
+      "id": "ffb", "label": "Wheel force feedback", "group": "Controls",
+      "help": "Overall strength for a racing wheel, in percent. 0 turns it off.",
+      "slider": { "key": "wheel/ffb", "min": 0, "max": 100, "step": 10, "format": "%.0f" },
+      "defaults": { "wheel/ffb": "100" }
+    },
+    {
+      "id": "unlock_all", "label": "Everything unlocked in Arcade", "group": "Game",
+      "help": "Every course and maker. Your memory card save is not changed.",
+      "choices": [
+        { "label": "On", "set": { "game/unlock_all": "1" } },
+        { "label": "Off", "set": { "game/unlock_all": "0" } }
+      ],
+      "defaults": { "game/unlock_all": "1" }
+    },
+    {
+      "id": "extra_courses", "label": "Extra Arcade courses", "group": "Game",
+      "help": "Special Stage Route 11, Autumn Ring Mini and Sunset Coast Road.",
+      "choices": [
+        { "label": "On", "set": { "game/arcade_extra_courses": "1" } },
+        { "label": "Off", "set": { "game/arcade_extra_courses": "0" } }
+      ],
+      "defaults": { "game/arcade_extra_courses": "1" }
+    },
+    {
+      "id": "smart_ai", "label": "Smarter opponents", "group": "Game",
+      "help": "Varied lines, safer braking, and they race you.",
+      "choices": [
+        { "label": "On", "set": { "game/smart_ai": "1" } },
+        { "label": "The game's own", "set": { "game/smart_ai": "0" } }
+      ],
+      "defaults": { "game/smart_ai": "1" }
+    },
+    {
+      "id": "stable_braking", "label": "Stable braking", "group": "Game",
+      "help": "No snap when you brake or lift off with the wheel turned.",
+      "choices": [
+        { "label": "On", "set": { "game/stable_braking": "1" } },
+        { "label": "The game's own", "set": { "game/stable_braking": "0" } }
+      ],
+      "defaults": { "game/stable_braking": "1" }
+    },
+    {
+      "id": "open_pits", "label": "Open pit lanes", "group": "Game",
+      "help": "Drive into the pits; Custom Race stops for tyres and fuel.",
+      "choices": [
+        { "label": "On", "set": { "game/open_pits": "1" } },
+        { "label": "Off", "set": { "game/open_pits": "0" } }
+      ],
+      "defaults": { "game/open_pits": "1" }
+    },
+    {
+      "id": "intro", "label": "Intro movie", "group": "Game",
+      "choices": [
+        { "label": "Play it", "set": { "game/skip_intro": "0" } },
+        { "label": "Skip it", "set": { "game/skip_intro": "1" } }
+      ],
+      "defaults": { "game/skip_intro": "0" }
+    },
+    {
+      "id": "speed_units", "label": "Speed units", "group": "Game",
+      "choices": [
+        { "label": "km/h", "set": { "game/speed_units": "kph" } },
+        { "label": "mph", "set": { "game/speed_units": "mph" } }
+      ],
+      "defaults": { "game/speed_units": "kph" }
+    }
+  ]
+}

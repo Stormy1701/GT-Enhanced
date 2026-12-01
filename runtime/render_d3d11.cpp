@@ -2111,6 +2111,7 @@ public:
             ctx->RSSetScissorRects(1, &full);
             overlay.draw_ui(ctx, g_ui, out_w, out_h);
         }
+        if (!again) record_frame();
         if (g_capture_next) {
             capture(g_capture_path);
             g_capture_next = false;
@@ -2699,6 +2700,58 @@ public:
                 }
                 write_jpeg_scaled(cfg.dir + name, px.data(), w, h, w * 4, cfg.w, cfg.h, 0.93f);
                 ctx->Unmap(st, 0);
+            }
+            st->Release();
+        }
+        bb->Release();
+    }
+
+    // Debug / tools: GT_RECORD=<dir>,<from>,<to>[,<w>,<h>] writes the whole
+    // presented picture (HUD, cockpit and overlays included) at every vblank
+    // between those vblanks, scaled to w x h (default 1920 x 1080), as
+    // <dir>/<vblank>.jpg: video footage (60 fps, in step with --record-wav).
+    void record_frame() {
+        struct Cfg { std::string dir; uint64_t from = 0, to = 0; int w = 1920, h = 1080; bool on = false; };
+        static Cfg cfg = [] {
+            Cfg c;
+            const char* e = getenv("GT_RECORD");
+            if (!e) return c;
+            char dir[512] = {};
+            unsigned long long a = 0, b = 0;
+            int w = 1920, h = 1080;
+            if (sscanf(e, "%511[^,],%llu,%llu,%d,%d", dir, &a, &b, &w, &h) < 3) return c;
+            c.dir = dir; c.from = a; c.to = b; c.w = w; c.h = h;
+            CreateDirectoryA(c.dir.c_str(), nullptr);
+            c.on = w > 0 && h > 0;
+            return c;
+        }();
+        if (!cfg.on) return;
+        uint64_t vb = g_cpu.cycles / CYCLES_PER_FRAME;
+        static uint64_t last = ~0ull;
+        if (vb < cfg.from || vb > cfg.to || vb == last) return;
+        last = vb;
+        ID3D11Texture2D* bb = nullptr;
+        swap->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb);
+        if (!bb) return;
+        D3D11_TEXTURE2D_DESC td;
+        bb->GetDesc(&td);
+        td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
+        ID3D11Texture2D* st = nullptr;
+        if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &st))) {
+            ctx->CopyResource(st, bb);
+            D3D11_MAPPED_SUBRESOURCE m;
+            if (SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+                int w = (int)td.Width, h = (int)td.Height;
+                std::vector<uint8_t> px((size_t)w * h * 4);   // RGBA back buffer -> BGRA
+                for (int y = 0; y < h; y++) {
+                    const uint8_t* s = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
+                    uint8_t* o = px.data() + (size_t)y * w * 4;
+                    for (int x = 0; x < w; x++) { o[4 * x] = s[4 * x + 2]; o[4 * x + 1] = s[4 * x + 1]; o[4 * x + 2] = s[4 * x]; o[4 * x + 3] = 255; }
+                }
+                ctx->Unmap(st, 0);
+                char name[64];
+                snprintf(name, sizeof name, "/%06llu.jpg", (unsigned long long)vb);
+                write_jpeg_scaled(cfg.dir + name, px.data(), w, h, w * 4, cfg.w, cfg.h, 0.95f);
             }
             st->Release();
         }
