@@ -164,6 +164,12 @@ bool gt_screen_redrawn(uint32_t id);
 bool gt_dealer_page();
 bool gt_dealer_showroom();   // ... and one with the game's 3D car (a car's info page)
 bool gt_dealer_build(FeCanvas& c);
+// Pages whose new layout is not the game's (a tune shop's part list, a part page) move
+// the pointer the new way: dir 0 up, 1 right, 2 down, 3 left -> the button to go to,
+// -1 for the game's own move. gt_dealer_frame (per frame) places the pointer as one opens.
+int gt_dealer_nav(int dir);
+void gt_dealer_frame();
+void gt_put_pointer(int i);   // gt_screens.cpp: button i under the pointer, the pointer on it
 // GTMENU's page now (a compiled GTHTML page, gt_dealer.cpp): its name ("GTF-GT-S"),
 // its links, the button table matched to them (btn[i] = link of button i) and the
 // link under the pointer. False when there is no page or the table is not its own yet.

@@ -397,9 +397,42 @@ extern "C" void hook_loading_text(CPU* c, RecompFunc orig) {
 }
 
 // 0x80028B18 (pad, ?): GT mode's town map takes the pad this frame.
+// Pad object a0: +2 the directions as they repeat (0x10 up, 0x20 right, 0x40 down, 0x80 left),
+// +4 new presses. On the dealer pages laid out anew the move is ours (gt_dealer_nav).
 extern "C" void hook_gt_map_input(CPU* c, RecompFunc orig) {
     g_gt_map_vblank = vblank();
+    uint32_t pad = c->r[4];
+    static const bool plog = getenv("GT_PADLOG") != nullptr;   // debug: the pad object's words as they change
+    if (plog && ram_ptr(pad)) {
+        static uint64_t last = 0;
+        uint64_t w = (uint64_t)mem_r16(pad + 2) | (uint64_t)mem_r16(pad + 4) << 16 | (uint64_t)mem_r16(pad + 6) << 32 | (uint64_t)mem_r16(pad + 8) << 48;
+        if (w != last) rt_log(0, "gt pad +2 %04x +4 %04x +6 %04x +8 %04x", (unsigned)(w & 0xFFFF), (unsigned)(w >> 16 & 0xFFFF),
+                              (unsigned)(w >> 32 & 0xFFFF), (unsigned)(w >> 48));
+        last = w;
+    }
+    uint16_t d = ram_ptr(pad) ? (uint16_t)(mem_r16(pad + 2) & 0xF0) : 0;
+    static uint16_t held = 0;
+    static uint64_t held_since = 0;
+    uint64_t now = vblank();
+    bool press = ram_ptr(pad) && (mem_r16(pad + 4) & 0xF0);
+    if (d != held || press) { held = d; held_since = now; press = d != 0; }
+    else if (d && now - held_since >= 24 && (now - held_since) % 5 == 0) press = true;   // held: repeat
+    int to = -1;
+    if (d) to = gt_dealer_nav(d & 0x10 ? 0 : d & 0x20 ? 1 : d & 0x40 ? 2 : 3);
+    if (to < 0) {
+        orig(c);
+        return;
+    }
+    if (!press) to = (int)mem_r32(GT_LOC_CUR);   // held between repeats: no move, and none of the game's
+    uint16_t w2 = (uint16_t)mem_r16(pad + 2), w4 = (uint16_t)mem_r16(pad + 4), w8 = (uint16_t)mem_r16(pad + 8);
+    mem_w16(pad + 2, w2 & ~0xF0);
+    mem_w16(pad + 4, w4 & ~0xF0);
+    mem_w16(pad + 8, w8 & ~0xF0);
     orig(c);
+    mem_w16(pad + 2, w2);
+    mem_w16(pad + 4, w4);
+    mem_w16(pad + 8, w8);
+    if (to != (int)mem_r32(GT_LOC_CUR)) gt_put_pointer(to);
 }
 
 // 0x8001F178 (ot, x, y, string, ?) / 0x8001E338 (ot, x, y, time string): the

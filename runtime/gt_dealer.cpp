@@ -121,7 +121,9 @@ const Maker* maker_of_code(char ch) {
 
 enum Kind { K_NONE, K_MAIN, K_NEW, K_INFO, K_USED, K_USEDLIST, K_SPEC, K_CONFIRM, K_BOUGHT, K_POOR,
             K_SHOP, K_CAT, K_PART, K_PARTBUY, K_PARTFIT, K_PUTON, K_PARTPOOR, K_SELL, K_SELLCONF, K_SOLD, K_DESC,
-            K_GETIN, K_GOTIN };   // a car bought with one in use: BUY-CAR-CONF "get into it now?", CHANGE
+            K_GETIN, K_GOTIN,     // a car bought with one in use: BUY-CAR-CONF "get into it now?", CHANGE
+            K_PARTDO, K_PUTON2,   // a part bought and fitted at once: BUY-PARTS-CONF2, PUTON2
+            K_PARTNEED };         // NEEDST<n>: the stage under it is needed first
 enum InfoKind { I_NEW, I_USED, I_SPECIAL };
 struct View {
     Page page;
@@ -306,9 +308,15 @@ int link_index(const Page& p, const std::string& to);
 bool classify(View& v) {
     if (!read_page(v.page)) return false;
     const std::string& n = v.page.name;
-    if (n == "BUY-PARTS-CONF" || n == "PUTON" || ((n == "BUY-CONFIRM" || n == "MORE-MONEY") && g_part_flow)) {
+    // Parts that cannot come off again (port polishing, engine balancing, racing modification,
+    // weight reduction) are bought and fitted in one go: BUY-PARTS-CONF2 (DO_OK / CANCEL) -> PUTON2 (OK).
+    // NEEDST<n>: a later stage picked before the one under it ("Stage 1 weight reduction required").
+    bool need = n.compare(0, 6, "NEEDST") == 0 && g_part_flow;
+    if (n == "BUY-PARTS-CONF" || n == "PUTON" || n == "BUY-PARTS-CONF2" || n == "PUTON2" || need ||
+        ((n == "BUY-CONFIRM" || n == "MORE-MONEY") && g_part_flow)) {
         if (!part_of(g_part_id)) return false;
-        v.kind = n == "PUTON" ? K_PUTON : n == "BUY-PARTS-CONF" ? K_PARTFIT : n == "MORE-MONEY" ? K_PARTPOOR : K_PARTBUY;
+        v.kind = need ? K_PARTNEED : n == "PUTON" ? K_PUTON : n == "PUTON2" ? K_PUTON2 : n == "BUY-PARTS-CONF" ? K_PARTFIT
+               : n == "BUY-PARTS-CONF2" ? K_PARTDO : n == "MORE-MONEY" ? K_PARTPOOR : K_PARTBUY;
         v.shop = g_part_shop;
         v.part = g_part_id;
         v.sub = category_of(g_part_id);
@@ -538,6 +546,175 @@ bool gt_dealer_page() {
 bool gt_dealer_showroom() {
     refresh();
     return g_view_ok && (g_view_kind == K_INFO || g_view_kind == K_SELL || g_view_kind == K_PART || g_view_kind == K_DESC);
+}
+
+// ---- moving the pointer the new way ---------------------------------------------------
+//
+// The game moves its pointer to the nearest button in the pressed direction on its own
+// layout. A tune shop's part list (two columns there, one list here) and a part page
+// (variants under the picture, BUY on the right) are laid out differently, so there the
+// move is worked out from the new layout. The rail is the EXIT button and the four
+// shortcuts, top to bottom on the left.
+namespace {
+int table_of(const View& v, int link) {
+    for (size_t i = 0; i < v.btn.size(); i++)
+        if (v.btn[i] == link) return (int)i;
+    return -1;
+}
+// A part list's items as table indices, in the order drawn (top to bottom).
+std::vector<int> cat_items(const View& v) {
+    std::vector<int> r;
+    for (int i = 0; i < own_links(v); i++)
+        if (!part_target(v.shop, v.page.links[i].to).empty()) {
+            int t = table_of(v, i);
+            if (t >= 0) r.push_back(t);
+        }
+    return r;
+}
+// A part page's variant chips (links to its sibling pages), in rows as drawn: tire types,
+// then the versions. Versions named "<side> <kind>" on two sides or more (the stabilizers'
+// "Front Soft" ... "Rear Hard") get a row per side, labelled with it, the chips with the kind.
+struct Chip { int link; std::string label; bool active; };
+struct ChipRow { std::string label; std::vector<Chip> chips; };
+std::vector<ChipRow> part_chip_rows(const View& v) {
+    std::vector<Chip> types, vars;
+    std::string group = part_of(v.part) ? part_of(v.part)->name : "";
+    bool tyre = v.sub >= 0 && std::string(kCats[v.sub].key) == "TYRE";
+    for (int i = 0; i < own_links(v); i++) {
+        const Link& L = v.page.links[i];
+        std::string id = part_target(v.shop, L.to);
+        if (id.empty()) continue;
+        const Part* q = part_of(id);
+        if (tyre && L.circle) types.push_back({i, q->name, group == q->name});
+        else vars.push_back({i, q->variant, id == v.part});
+    }
+    std::vector<ChipRow> rows;
+    if (!types.empty()) rows.push_back({"", types});
+    std::vector<std::string> sides;
+    bool split = vars.size() > 3;
+    for (const Chip& ch : vars) {
+        size_t sp = ch.label.find(' ');
+        if (sp == std::string::npos) { split = false; break; }
+        std::string side = ch.label.substr(0, sp);
+        if (std::find(sides.begin(), sides.end(), side) == sides.end()) sides.push_back(side);
+    }
+    if (split && sides.size() >= 2) {
+        for (const std::string& side : sides) {
+            ChipRow r{side, {}};
+            for (const Chip& ch : vars)
+                if (ch.label.compare(0, side.size() + 1, side + " ") == 0) r.chips.push_back({ch.link, ch.label.substr(side.size() + 1), ch.active});
+            rows.push_back(r);
+        }
+    } else if (!vars.empty()) {
+        rows.push_back({"", vars});
+    }
+    return rows;
+}
+// ... as rows of table indices, for moving between them.
+std::vector<std::vector<int>> part_rows(const View& v) {
+    std::vector<std::vector<int>> rows;
+    for (const ChipRow& r : part_chip_rows(v)) {
+        std::vector<int> t;
+        for (const Chip& ch : r.chips)
+            if (table_of(v, ch.link) >= 0) t.push_back(table_of(v, ch.link));
+        if (!t.empty()) rows.push_back(t);
+    }
+    return rows;
+}
+int g_nav_last_own = -1;          // the page's own button the pointer was on last (back from the rail)
+std::string g_nav_page;           // the page the pointer was placed on as it opened
+}  // namespace
+
+int gt_dealer_nav(int dir) {
+    View v;
+    if (!current(v) || (v.kind != K_CAT && v.kind != K_PART)) return -1;
+    int n = (int)v.btn.size(), cur = (int)mem_r32(LOC_CUR);
+    if (v.rail < 0 || v.rail + 5 > n) return -1;
+    if (cur < 0 || cur >= n) cur = v.rail;
+    bool rail = cur >= v.rail;
+    auto clampi = [](int x, int a, int b) { return x < a ? a : x > b ? b : x; };
+    if (rail && (dir == 0 || dir == 2)) return clampi(cur + (dir == 0 ? -1 : 1), v.rail, v.rail + 4);
+    if (v.kind == K_CAT) {
+        std::vector<int> items = cat_items(v);
+        if (items.empty()) return cur;
+        if (rail) {
+            if (dir != 1) return cur;
+            return std::find(items.begin(), items.end(), g_nav_last_own) != items.end() ? g_nav_last_own : items[0];
+        }
+        int k = (int)(std::find(items.begin(), items.end(), cur) - items.begin());
+        if (k >= (int)items.size()) return items[0];
+        if (dir == 3) return v.rail;
+        if (dir == 1) return cur;
+        return items[(size_t)clampi(k + (dir == 0 ? -1 : 1), 0, (int)items.size() - 1)];
+    }
+    // a part page
+    std::vector<std::vector<int>> rows = part_rows(v);
+    int buy = table_of(v, link_index(v.page, "BUY"));
+    if (rail) {
+        if (dir != 1) return cur;
+        if (g_nav_last_own >= 0 && g_nav_last_own < v.rail) return g_nav_last_own;
+        return !rows.empty() ? rows.back()[0] : buy >= 0 ? buy : cur;
+    }
+    if (cur == buy) {
+        if (dir == 3) return !rows.empty() ? rows.back().back() : v.rail;
+        return cur;
+    }
+    for (size_t r = 0; r < rows.size(); r++) {
+        auto it = std::find(rows[r].begin(), rows[r].end(), cur);
+        if (it == rows[r].end()) continue;
+        int k = (int)(it - rows[r].begin());
+        if (dir == 3) return k > 0 ? rows[r][(size_t)k - 1] : v.rail;
+        if (dir == 1) return k + 1 < (int)rows[r].size() ? rows[r][(size_t)k + 1] : buy >= 0 ? buy : cur;
+        int r2 = (int)r + (dir == 0 ? -1 : 1);
+        if (r2 < 0 || r2 >= (int)rows.size()) return cur;
+        return rows[(size_t)r2][(size_t)std::min(k, (int)rows[(size_t)r2].size() - 1)];
+    }
+    return buy >= 0 ? buy : cur;
+}
+
+// Per frame: as a part list or a part page opens the pointer goes on its first item (the
+// part just looked at, back from it) or on BUY, not on whatever lay nearest the last
+// page's pointer (often a shortcut on the rail).
+void gt_dealer_frame() {
+    View v;
+    if (!current(v) || (v.kind != K_CAT && v.kind != K_PART)) {
+        if (!v.page.name.empty() && v.page.name != g_nav_page) g_nav_page.clear();
+        return;
+    }
+    int cur = (int)mem_r32(LOC_CUR);
+    if (v.page.name == g_nav_page) {   // open: the page's own button the pointer is on
+        if (cur >= 0 && cur < v.rail) g_nav_last_own = cur;
+        return;
+    }
+    static std::string prev_part;   // the part page open before, if the last page was one
+    bool from_sibling = v.kind == K_PART && !prev_part.empty() && category_of(prev_part) == v.sub && prev_part != v.part;
+    prev_part = v.kind == K_PART ? v.part : "";
+    g_nav_page = v.page.name;
+    g_nav_last_own = -1;
+    int to = -1;
+    if (from_sibling)   // another version picked: the pointer stays on the versions, on this one
+        for (int i = 0; i < own_links(v) && to < 0; i++)
+            if (part_target(v.shop, v.page.links[(size_t)i].to) == v.part) to = table_of(v, i);
+    if (to >= 0) {
+    } else if (v.kind == K_CAT) {
+        std::vector<int> items = cat_items(v);
+        const Part* last = part_of(g_part_id);
+        for (int t : items) {   // back from a part: the item for it (an item links to the part's first version)
+            const Part* p = part_of(part_target(v.shop, v.page.links[(size_t)v.btn[(size_t)t]].to));
+            if (last && p && category_of(g_part_id) == v.sub && std::string(p->name) == last->name) { to = t; break; }
+        }
+        if (to < 0 && !items.empty()) to = items[0];
+    } else {
+        to = table_of(v, link_index(v.page, "BUY"));
+        if (to < 0) {
+            std::vector<std::vector<int>> rows = part_rows(v);
+            if (!rows.empty()) to = rows.back()[0];
+        }
+    }
+    if (to >= 0) {
+        g_nav_last_own = to;
+        if (to != cur) gt_put_pointer(to);
+    }
 }
 
 #ifdef GT_HEADLESS_ONLY
@@ -1442,26 +1619,19 @@ void shop_part(FeCanvas& c, const View& v) {
         c.image(pic, cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f);
     }
     c.layer();
-    // the variants: the page's links to its siblings (tires: type circles, compound boxes)
-    struct Chip { int link; std::string label; bool active; bool type; };
-    std::vector<Chip> chips;
-    std::string group = p->name;
-    for (int i = 0; i < own_links(v); i++) {
-        const Link& L = v.page.links[i];
-        std::string id = part_target(v.shop, L.to);
-        if (id.empty()) continue;
-        const Part* q = part_of(id);
-        bool tire_type = cat.key == std::string("TYRE") && L.circle;
-        if (tire_type) chips.push_back({i, q->name, group == q->name, true});
-        else chips.push_back({i, q->variant, id == v.part, false});
-    }
+    // the variants: the page's links to its siblings (tires: type circles, compound boxes;
+    // stabilizers: a row per side)
     float cy = 618 * u;
-    for (int pass = 0; pass < 2; pass++) {   // tire types first, then the variants
+    for (const ChipRow& row : part_chip_rows(v)) {
         float cx = ix0;
-        bool any = false;
-        for (const Chip& ch : chips) {
-            if (ch.type != (pass == 0)) continue;
-            any = true;
+        if (!row.label.empty()) {
+            std::string l = row.label;
+            for (char& ch : l) ch = (char)std::toupper((unsigned char)ch);
+            c.text(l, cx, cy + 26 * u, 16 * u, DIM, DIM, -1, 1);
+            cx += 84 * u;
+        }
+        bool any = !row.chips.empty();
+        for (const Chip& ch : row.chips) {
             bool sel = cur == ch.link;
             float w = c.text_w(ch.label, 20 * u, 1) + 56 * u, x1 = cx + w;
             if (sel) c.slant(cx - 6 * u, cy - 6 * u, x1 + 6 * u, cy + 58 * u, 10 * u, rgba(255, 112, 28, 80), rgba(255, 112, 28, 30), 10 * u);
@@ -1509,45 +1679,72 @@ void shop_part(FeCanvas& c, const View& v) {
 void part_dialog(FeCanvas& c, const View& v) {
     float u = c.u;
     const Part* p = part_of(v.part);
-    const char* title = v.kind == K_PUTON ? "PART FITTED" : v.kind == K_PARTFIT ? "FIT IT NOW?" : v.kind == K_PARTPOOR ? "NOT ENOUGH CREDITS" : "BUY THIS PART?";
+    bool fitted = v.kind == K_PUTON || v.kind == K_PUTON2;
+    bool need = v.kind == K_PARTNEED;
+    const char* title = fitted ? "PART FITTED" : v.kind == K_PARTFIT ? "FIT IT NOW?" : v.kind == K_PARTPOOR ? "NOT ENOUGH CREDITS"
+                      : v.kind == K_PARTDO ? "BUY AND FIT?" : need ? "NOT YET" : "BUY THIS PART?";
     gt_frame(c, "fe_workshop", 0.6f, shop_crumb(v, v.sub >= 0 ? kCats[v.sub].name : nullptr), title);
     int cur = v.sel;
     uint32_t credits = mem_r32(CREDITS);
     FeGtCar car = fe_gt_current_car();
     float x0 = c.X0 + 420 * u, x1 = c.X1 - 420 * u, y0 = 330 * u, y1 = 820 * u;
-    uint32_t top = v.kind == K_PUTON ? GREEN : v.kind == K_PARTPOOR ? rgba(220, 36, 40) : DEALER;
+    uint32_t top = fitted ? GREEN : v.kind == K_PARTPOOR || need ? rgba(220, 36, 40) : DEALER;
     c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
     c.rect(x0, y0, x1, y0 + 6 * u, top, top);
     float tx = x0 + 60 * u, w = x1 - x0 - 120 * u;
-    const char* kicker = v.kind == K_PUTON ? "INSTALLED SUCCESSFULLY" : v.kind == K_PARTFIT ? "PURCHASED" : v.kind == K_PARTPOOR ? "YOU CANNOT AFFORD IT YET" : "WILL YOU BUY?";
+    const char* kicker = fitted ? "INSTALLED SUCCESSFULLY" : v.kind == K_PARTFIT ? "PURCHASED" : v.kind == K_PARTPOOR ? "YOU CANNOT AFFORD IT YET"
+                       : v.kind == K_PARTDO ? "WILL YOU BUY? IT IS FITTED STRAIGHT AWAY" : need ? "ONE STAGE AT A TIME" : "WILL YOU BUY?";
     c.text(kicker, tx, y0 + 70 * u, 18 * u, top, top, -1, 1);
     c.text(p->name, tx, y0 + 128 * u, fit(c, p->name, 44 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
     std::string line = *p->variant ? std::string(p->variant) : "";
     if (car.ok) line += (line.empty() ? "" : "  /  ") + std::string("for ") + car.name;
     c.text(line, tx, y0 + 178 * u, 22 * u, SOFT, SOFT, -1, 1);
-    if (v.kind == K_PUTON) {
-        // the power before and after, as the game prints them (two "nnnHP" strings)
-        std::vector<std::string> hp;
-        for (const TextRow& t : text_rows(0, 0, 640, 400)) {
-            std::string s = row_text(t);
-            size_t k = 0;
-            while ((k = s.find("HP", k)) != std::string::npos) {
-                size_t b = k;
-                while (b > 0 && std::isdigit((unsigned char)s[b - 1])) b--;
-                if (b < k) hp.push_back(s.substr(b, k - b));
-                k += 2;
+    if (fitted) {
+        // before and after, as the game prints them: two "nnnHP" strings (weight reduction: kg)
+        std::vector<std::string> vals;
+        std::string unit;
+        for (const char* un : {"HP", "kg", "KG", "lb"}) {
+            if (vals.size() >= 2) break;
+            vals.clear();
+            for (const TextRow& t : text_rows(0, 0, 640, 400)) {
+                std::string s = row_text(t);
+                size_t k = 0;
+                while ((k = s.find(un, k)) != std::string::npos) {
+                    size_t b = k, e = k;
+                    while (e > 0 && s[e - 1] == ' ') e--;
+                    b = e;
+                    while (b > 0 && (std::isdigit((unsigned char)s[b - 1]) || s[b - 1] == ',')) b--;
+                    if (b < e) vals.push_back(digits(s.substr(b, e - b)));
+                    k += 2;
+                }
             }
+            unit = un;
         }
-        if (hp.size() >= 2) {
-            c.text(hp[0] + " HP", tx, y0 + 270 * u, 40 * u, DIM, DIM, -1, 0);
-            float wa = c.text_w(hp[0] + " HP", 40 * u, 0);
+        if (unit == "KG") unit = "kg";
+        if (vals.size() >= 2) {
+            std::string a = thousands((uint32_t)atoi(vals[0].c_str())) + " " + unit, b = thousands((uint32_t)atoi(vals[1].c_str())) + " " + unit;
+            c.text(a, tx, y0 + 270 * u, 40 * u, DIM, DIM, -1, 0);
+            float wa = c.text_w(a, 40 * u, 0);
             c.quad(tx + wa + 30 * u, y0 + 258 * u, tx + wa + 60 * u, y0 + 270 * u, tx + wa + 30 * u, y0 + 282 * u, tx + wa + 30 * u, y0 + 258 * u, ACCENT, ACCENT);
-            c.text(hp[1] + " HP", tx + wa + 90 * u, y0 + 270 * u, 40 * u, GREEN, GREEN, -1, 0, 0, 2 * u);
+            c.text(b, tx + wa + 90 * u, y0 + 270 * u, 40 * u, GREEN, GREEN, -1, 0, 0, 2 * u);
         } else {
             c.text("Fitted to your car.", tx, y0 + 270 * u, 22 * u, SOFT, SOFT, -1, 1);
         }
     } else if (v.kind == K_PARTFIT) {
         c.text("It is in your garage. Fit it to your car now?", tx, y0 + 260 * u, 22 * u, SOFT, SOFT, -1, 1);
+    } else if (need) {
+        // the game's message ("Stage 1 weight reduction required"), else one from the page name
+        std::string msg;
+        for (const TextRow& t : text_rows(0, 0, 640, 400)) {
+            std::string s = row_text(t);
+            if (s.find("required") != std::string::npos) msg = s;
+        }
+        if (msg.empty()) msg = "Stage " + v.page.name.substr(6) + " must be fitted first.";
+        float y = y0 + 260 * u;
+        for (const std::string& l : fe_wrap(msg, 26 * u, w)) {
+            c.text(l, tx, y, 26 * u, WHITE, WHITE, -1, 1);
+            y += 40 * u;
+        }
     } else {
         c.stat(tx, x1 - 60 * u, y0 + 262 * u, "PRICE", thousands(g_part_price) + " Cr.", 26 * u);
         bool can = credits >= g_part_price;
@@ -1558,11 +1755,12 @@ void part_dialog(FeCanvas& c, const View& v) {
     int i_yes = -1, i_no = link_index(v.page, "CANCEL");
     for (const char* k : {"BUY_OK", "BUY_PUTON_OK", "DO_OK"})
         if (i_yes < 0) i_yes = link_index(v.page, k);
-    if (v.kind == K_PUTON || v.kind == K_PARTPOOR) {
+    if (fitted || v.kind == K_PARTPOOR || need) {
         int i_ok = link_index(v.page, v.kind == K_PARTPOOR ? "POOR_OK" : "OK");
+        if (i_ok < 0 && v.page.links.size() == 1) i_ok = 0;
         action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
     } else {
-        action(c, x1 - 60 * u - 2 * bw - 30 * u, by0, x1 - 60 * u - bw - 30 * u, by1, "YES", v.kind == K_PARTFIT ? "Fit it now" : "Buy it",
+        action(c, x1 - 60 * u - 2 * bw - 30 * u, by0, x1 - 60 * u - bw - 30 * u, by1, "YES", v.kind == K_PARTFIT ? "Fit it now" : v.kind == K_PARTDO ? "Buy and fit" : "Buy it",
                i_yes >= 0 && cur == i_yes, true);
         action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "NO", v.kind == K_PARTFIT ? "Keep it for later" : "Not now", i_no >= 0 && cur == i_no, false);
     }
@@ -1677,7 +1875,7 @@ bool gt_dealer_build(FeCanvas& c) {
     case K_SHOP: shop_hub(c, v); return true;
     case K_CAT: shop_category(c, v); return true;
     case K_PART: shop_part(c, v); return true;
-    case K_PARTBUY: case K_PARTFIT: case K_PUTON: case K_PARTPOOR: part_dialog(c, v); return true;
+    case K_PARTBUY: case K_PARTFIT: case K_PUTON: case K_PARTPOOR: case K_PARTDO: case K_PUTON2: case K_PARTNEED: part_dialog(c, v); return true;
     case K_SELL: sell_page(c, v); return true;
     case K_SELLCONF: case K_SOLD: sell_dialog(c, v); return true;
     case K_DESC: car_desc(c, v); return true;

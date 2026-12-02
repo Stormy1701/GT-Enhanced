@@ -120,9 +120,12 @@ int gt_lic_cursor(uint32_t id) {
     return (int)mem_r32(LOC_CUR);
 }
 
+void gt_put_pointer(int i) { put_pointer(i); }
+
 extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
     static const bool log = getenv("GT_MENULOG") != nullptr;
     orig(c);   // it runs every frame; a new page is a new screen id, or the first frame back from GTMAIN
+    gt_dealer_frame();
     void gt_brief_back_done(uint32_t days_before);
     gt_brief_back_done(g_days);
     uint32_t id = mem_r32(SCR_ID) & 0xFFFF;
