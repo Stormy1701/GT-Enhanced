@@ -1229,15 +1229,9 @@ void car_wash(FeCanvas& c) {
     // the car: the game's 3D layer, enlarged (its native spot: about x 60..250, y 45..165 of 320 x 240)
     float sx0 = 40, sy0 = 36, sx1 = 280, sy1 = 176, k = 4.0f * u;
     float cx = c.X0 + 860 * u, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy0 = 300 * u;
+    // (the game draws nothing over the car while it washes: its sprites in this area are only the pointer
+    // gliding to EXIT and the old screen's button tiles, so none are re-placed)
     c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy0, cx + dw * 0.5f, dy0 + dh);
-    // what the game draws over the car while it washes (small pictures in the car's area), re-placed with it
-    for (const FeSprite& p : fe_sprites()) {
-        if (!is_small_picture(p)) continue;
-        float mx = (p.x0 + p.x1) * 0.25f, my = (p.y0 + p.y1) * 0.25f;
-        if (mx < sx0 || mx > sx1 || my < sy0 || my > sy1 || p.x0 >= 470) continue;   // the WASH button stays out
-        c.sprite(p.x0 * 0.5f, p.y0 * 0.5f, p.x1 * 0.5f, p.y1 * 0.5f, cx - dw * 0.5f + (p.x0 * 0.5f - sx0) * k,
-                 dy0 + (p.y0 * 0.5f - sy0) * k, cx - dw * 0.5f + (p.x1 * 0.5f - sx0) * k, dy0 + (p.y1 * 0.5f - sy0) * k);
-    }
     c.layer();
     {   // just washed (the dirt went to 0 on this screen): bubbles rise over the car, a banner
         static uint32_t last_entry = 0;

@@ -708,7 +708,6 @@ void draw_rows(FeCanvas& c, const std::vector<GCar>& cars, List& l, float x0, fl
         uint32_t tc = lit ? INK : WHITE, sc = lit ? rgba(60, 64, 76) : DIM;
         float my = ry + rh * 0.5f, tx = x0 + 50 * u + sx;
         if (g.car.logo) {
-            c.disc(tx + 16 * u, my, 18 * u, rgba(250, 251, 255), rgba(206, 212, 226));
             c.layer();
             c.logo(g.car.logo, tx + 16 * u, my, 28 * u);
             tx += 46 * u;
@@ -752,7 +751,6 @@ void car_panel(FeCanvas& c, const GCar* g, float x0, float y0, float x1, float y
     c.image("car_" + g->car.code, tx, y0 + 30 * u, tx + pw, y0 + 30 * u + ph);
     float ty = y0 + 60 * u + ph;
     if (g->car.logo) {
-        c.disc(x1 - 70 * u, ty + 14 * u, 34 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(g->car.logo, x1 - 70 * u, ty + 14 * u, 52 * u);
     }
@@ -834,7 +832,6 @@ void gt_event_car(FeCanvas& c, const std::string& entry, float x0, float y0, flo
     if (car.ok) {
         float ny = my + 4 * u;
         if (car.logo) {
-            c.disc(tx + 26 * u, ny + 8 * u, 26 * u, rgba(250, 251, 255), rgba(206, 212, 226));
             c.layer();
             c.logo(car.logo, tx + 26 * u, ny + 8 * u, 40 * u);
             c.layer();

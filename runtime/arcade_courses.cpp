@@ -471,9 +471,21 @@ bool arcade_course_without_map() { return g_session >= 0 && !kExtras[g_session].
 // 0x8006EA9C (course file) -> the course's long name (race start title, results
 // screen). A course without an Arcade build has its file's own name ("END"): the
 // menu name instead.
+std::string g_race_course_name;   // the course being raced, for the HD results panel (gt_hud.cpp)
+static void note_course_name(uint32_t file, uint32_t str) {
+    if (file != mem_r8(MAIN_COURSE_FILE)) return;
+    std::string n;
+    for (uint32_t k = 0; k < 40; k++) {
+        char ch = (char)mem_r8(str + k);
+        if (!ch) break;
+        n += ch;
+    }
+    g_race_course_name = n;
+}
 extern "C" void hook_course_long_name(CPU* c, RecompFunc orig) {
     uint32_t file = c->r[4];
     orig(c);
+    struct Note { CPU* c; uint32_t f; ~Note() { note_course_name(f, c->r[2]); } } note{c, file};
     if (const char* t = custom_race_title(); t && file == mem_r8(MAIN_COURSE_FILE)) {
         put_string(EXT_MAIN_TITLE, t);
         c->r[2] = EXT_MAIN_TITLE;

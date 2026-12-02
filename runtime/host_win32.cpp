@@ -245,12 +245,16 @@ void custom_race_frame(const MenuInput& mi) {
         if (t == 250) custom_race_panel_update(a);   // difficulty -> car
         if (t == 400) { g_capture_path = "custom_cars.bmp"; g_capture_next = true; }
         if (t == 410) custom_race_panel_update(a);   // car -> set-up
+        MenuInput r{}; r.right = true;
+        if (t == 440) custom_race_panel_update(d);   // the colour row
+        if (t == 450 || t == 460) custom_race_panel_update(r);   // colour 3
         if (t == 480) { g_capture_path = "custom_setup.bmp"; g_capture_next = true; }
-        if (t == 490 || t == 492 || t == 494) custom_race_panel_update(d);
+        if (t == 490) custom_race_panel_update(d);
         if (t == 500) custom_race_panel_update(a);   // -> course
         if (t == 560) { g_capture_path = "custom_course.bmp"; g_capture_next = true; }
         if (t == 570) custom_race_panel_update(a);   // race
-        if (t < 580) { if (t != 250 && t != 410 && t != 500 && t != 570 && t != 490 && t != 492 && t != 494) { MenuInput z{}; custom_race_panel_update(z); } return; }
+        bool acted = t == 250 || t == 410 || t == 440 || t == 450 || t == 460 || t == 490 || t == 500 || t == 570;
+        if (t < 580) { if (!acted) { MenuInput z{}; custom_race_panel_update(z); } return; }
     }
     custom_race_panel_update(mi);
 }

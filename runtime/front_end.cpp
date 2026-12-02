@@ -288,6 +288,19 @@ uint64_t g_hold_from = 0;
 int g_last_base = FE_NONE, g_last_cursor = -1;
 uint64_t g_gtmenu_shown = ~0ull;     // a redrawn GTMENU screen (map or page) was last detected
 std::vector<FeOp> g_keep_ops;        // and the frame built for it (fe_build)
+// Back from a GTOS menu screen (Options, Replay Theater, memory card, Arcade menu) to
+// the title: the screen stack empties at once, but the game slides its old window
+// away for ~25 frames, then shows nothing until the title (~100 frames). The last
+// redrawn frame fades to black over that instead (FE_FADE).
+uint64_t g_os_out = ~0ull;           // the stack emptied under a redrawn GTOS screen
+uint64_t g_fade_t = 0;               // frames into the fade (fe_build)
+
+int os_depth() {
+    if (strcmp(module(), "gtos") != 0) return -1;
+    uint32_t ctx = mem_r32(OS_CTX_PTR);
+    if (!ram_ptr(ctx)) return -1;
+    return (int8_t)mem_r8(ctx + 256);
+}
 
 int detect() {
     int s = detect_base();
@@ -301,6 +314,7 @@ int detect() {
     if (s == FE_GT_HOME || s == FE_GTSCR) g_gtmenu_shown = now;
     if (s != FE_NONE) {
         g_hold = 0;
+        g_os_out = ~0ull;
         g_last_base = s;
         g_last_cursor = s == FE_TITLE ? (mem_r8(0x8004DACC) & 3) : s == FE_GT_HOME ? (int)mem_r32(GT_LOC_CUR) : -1;
         return s;
@@ -310,7 +324,15 @@ int detect() {
         else if (g_last_base == FE_GT_HOME && g_last_cursor == 1) g_hold = 2;
         if (g_hold) g_hold_from = now;
     }
+    if ((g_last_base == FE_TEXTSCR || g_last_base == FE_ARCADE) && os_depth() == 0) g_os_out = now;
     g_last_base = FE_NONE;
+    if (g_os_out != ~0ull) {
+        if (os_depth() == 0 && now - g_os_out < 180) {
+            g_fade_t = now - g_os_out;
+            return FE_FADE;
+        }
+        g_os_out = ~0ull;
+    }
     // GTMENU changes page in steps (the screen id, then the button table, then
     // what it draws), so for a few frames neither page is recognised: keep the
     // last one up over that instead of the game's own screen (map <-> home:
@@ -1967,6 +1989,15 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
             if (op.kind == FeOp::UI || op.kind == FeOp::IMAGE) ops.push_back(op);
         return !ops.empty();
     }
+    if (s == FE_FADE) {
+        // the held frame going dark over 20 frames
+        for (const FeOp& op : g_keep_ops)
+            if (op.kind == FeOp::UI || op.kind == FeOp::IMAGE) ops.push_back(op);
+        FeCanvas c(ops, out_w, out_h);
+        int a = (int)std::min<uint64_t>(255, g_fade_t * 255 / 20);
+        c.rect(-4 * c.W, -c.OY - c.H, 5 * c.W, 2 * c.H + c.OY, rgba(0, 0, 0, a), rgba(0, 0, 0, a));
+        return true;
+    }
     FeCanvas c(ops, out_w, out_h);
     switch (s) {
     case FE_ARCADE: arcade_menu(c); break;
@@ -1997,7 +2028,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     default: return false;
     }
     fe_place_band(c);
-    if (s == FE_GT_HOME || s == FE_GTSCR) g_keep_ops = ops;
+    if (s == FE_GT_HOME || s == FE_GTSCR || s == FE_TEXTSCR || s == FE_ARCADE) g_keep_ops = ops;
     return true;
 }
 #endif

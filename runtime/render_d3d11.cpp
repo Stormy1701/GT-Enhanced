@@ -744,7 +744,13 @@ public:
                 b.v0 = std::min(b.v0, v[i].v); b.v1 = std::max(b.v1, v[i].v);
             }
         }
-        push(v, n, mode <= 1 ? BLEND_PREMUL : mode == 3 ? 3 : 2, sc, h.srv);
+        // The publisher card is drawn additively every frame over a frame that
+        // is never cleared: harmless for the PS1's two-level picture, but the
+        // HD text's soft edges add up frame after frame until they clip (hard,
+        // over-bright text). It is drawn over black, so replace instead.
+        int blend_id = mode <= 1 ? BLEND_PREMUL : mode == 3 ? 3 : 2;
+        if (h.key == 0xbe7f19a5ad34b160ull) blend_id = 0;
+        push(v, n, blend_id, sc, h.srv);
         return true;
     }
 
@@ -2268,7 +2274,7 @@ public:
         // 24-bit frame and the blanked display between the two programs)
         // (and the licence briefing held after Back while GTMAIN blanks the display to leave)
         // (and GTMAIN loading with the display blanked)
-        if (((d.enabled && d.w && d.h && (!d.depth24 || fe_screen() == FE_TITLE)) || fe_screen() == FE_HOLD || fe_screen() == FE_LOADING ||
+        if (((d.enabled && d.w && d.h && (!d.depth24 || fe_screen() == FE_TITLE)) || fe_screen() == FE_HOLD || fe_screen() == FE_LOADING || fe_screen() == FE_FADE ||
              (fe_screen() == FE_GTBRIEF && gt_brief_holding())) &&
             fe_compose(d)) {
             // a redrawn front-end screen (front_end.h)

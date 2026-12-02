@@ -36,7 +36,8 @@ struct FeOp {
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
                 FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE,
-                FE_KEEP };   // FE_KEEP: the last GTMENU screen held while the game swaps pages
+                FE_KEEP,     // FE_KEEP: the last GTMENU screen held while the game swaps pages
+                FE_FADE };   // FE_FADE: the last GTOS menu screen fading out while the game slides its window away
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();

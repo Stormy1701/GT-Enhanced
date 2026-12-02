@@ -828,7 +828,6 @@ void car_banner(FeCanvas& c, float x0, float y0, float x1, float y1) {
     }
     float my = (y0 + y1) * 0.5f + 14 * u, tx = x0 + 44 * u;
     if (car.ok && car.logo) {
-        c.disc(tx + 50 * u, my, 52 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, tx + 50 * u, my, 82 * u);
         tx += 130 * u;
@@ -936,7 +935,6 @@ void garage_car(FeCanvas& c, const FeGtPage& p) {
     c.rect(px0, py0, px1, py0 + 6 * u, HOME_C, HOME_D);
     float tx = px0 + 40 * u, w = px1 - px0 - 80 * u, ty = py0 + 60 * u;
     if (car.ok && car.logo) {
-        c.disc(px1 - 80 * u, py0 + 76 * u, 46 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, px1 - 80 * u, py0 + 76 * u, 72 * u);
         c.layer();
@@ -1673,7 +1671,6 @@ void collection(FeCanvas& c) {
     c.layer();
     float ny = dy + 220 * u;
     if (sel.car.logo) {
-        c.disc(lx1 - 58 * u, ny + 10 * u, 26 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(sel.car.logo, lx1 - 58 * u, ny + 10 * u, 40 * u);
         c.layer();

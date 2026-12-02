@@ -137,7 +137,7 @@ constexpr int TABLE_VERSION = 2;
 // Supra GT, the LM cars, Viper GTS-R ...).
 constexpr uint32_t PLAYER_SET = 1;
 
-struct Settings { int car = 0, course = 0, laps = 3, wear = 1, diff = 1, trans = 0, fuel = 0; } g_set;
+struct Settings { int car = 0, course = 0, laps = 3, wear = 0, diff = 1, trans = 0, fuel = 0, colour = 0; } g_set;
 
 enum Phase { IDLE, PANEL, START, PRESSING, RACING };
 Phase g_phase = IDLE;
@@ -326,6 +326,7 @@ void load_settings() {
             else if (k == "fuel") g_set.fuel = v;
             else if (k == "difficulty") g_set.diff = v;
             else if (k == "transmission") g_set.trans = v;
+            else if (k == "colour") g_set.colour = v;
         }
         fclose(f);
     }
@@ -335,12 +336,13 @@ void load_settings() {
     g_set.fuel = std::clamp(g_set.fuel, 0, 2);
     g_set.diff = std::clamp(g_set.diff, 0, 2);
     g_set.trans = std::clamp(g_set.trans, 0, 1);
+    g_set.colour = std::clamp(g_set.colour, 0, 63);
 }
 
 void save_settings() {
     if (FILE* f = fopen(settings_path().c_str(), "w")) {
-        fprintf(f, "car=%d\ncourse=%d\nlaps=%d\ntyre_wear=%d\ndifficulty=%d\ntransmission=%d\nfuel=%d\n", g_set.car, g_set.course,
-                g_set.laps, g_set.wear, g_set.diff, g_set.trans, g_set.fuel);
+        fprintf(f, "car=%d\ncourse=%d\nlaps=%d\ntyre_wear=%d\ndifficulty=%d\ntransmission=%d\nfuel=%d\ncolour=%d\n", g_set.car,
+                g_set.course, g_set.laps, g_set.wear, g_set.diff, g_set.trans, g_set.fuel, g_set.colour);
         fclose(f);
     }
 }
@@ -433,8 +435,13 @@ double pit_lane_distance(int32_t x, int32_t z) {
 // Grip follows the tyre gauge: 100% new, down to 50% worn out.
 double grip_of(const Tyres& t) { return 1.0 - std::clamp(t.wear, 0.0, MAX_WEAR); }
 
-bool tyres_on() { return g_set.wear != 0; }
-bool fuel_on() { return g_set.fuel != 0; }
+// Tyre wear and fuel are switched off in Custom Race (user's call, 2026-12-02); the
+// model, the pit service and the opponents' pit calls (gt_pits.cpp) stay here as the
+// reference for Gran Turismo 2 Enhanced: docs/tyre_wear_and_fuel.md. true = back on
+// (the set-up rows come back with it).
+constexpr bool kWearAndFuel = false;
+bool tyres_on() { return kWearAndFuel && g_set.wear != 0; }
+bool fuel_on() { return kWearAndFuel && g_set.fuel != 0; }
 
 }  // namespace
 
@@ -540,6 +547,44 @@ bool show_load(int id) {
     g_show_loaded = id;
     return true;
 }
+
+}  // namespace
+
+// Car id's paint colours: its CAR.DAT texture (item 2n, LZ like GTMENU's GT-ARC
+// items) opens with "@(#)GT-CTEX", u16 +14 = the colour count, then a letter a
+// colour (the car screen's and the set-up's colour index runs 0..count-1).
+int custom_race_colours(int id) {
+    static std::vector<int8_t> cache;
+    if (!cardat_open() || id <= 0 || 2 * id >= CARDAT_ITEMS) return 1;
+    if (cache.empty()) cache.assign(CARDAT_ITEMS / 2, 0);
+    if (cache[(size_t)id]) return cache[(size_t)id];
+    const uint32_t* it = &g_cardat.item[3 * (size_t)(2 * id)];
+    std::vector<uint8_t> src(std::min<uint32_t>(it[1], 256)), out;
+    int n = 1;
+    if (!src.empty() && read_bytes(g_cardat.lba, it[0], (uint32_t)src.size(), src.data())) {
+        if (it[1] == it[2]) out = src;
+        else
+            for (size_t i = 0; out.size() < 16 && i < src.size();) {   // the first 16 bytes are enough
+                uint8_t f = src[i++];
+                for (int k = 0; k < 8 && out.size() < 16 && i < src.size(); k++) {
+                    if (!((f >> k) & 1)) { out.push_back(src[i++]); continue; }
+                    if (i + 1 >= src.size()) break;
+                    int len = src[i] + 3, off = src[i + 1];
+                    i += 2;
+                    if (off & 0x80) { if (i >= src.size()) break; off = ((off & 0x7F) << 8) | src[i++]; }
+                    for (int q = 0; q < len; q++) {
+                        if ((size_t)off + 1 > out.size()) break;
+                        out.push_back(out[out.size() - (size_t)off - 1]);
+                    }
+                }
+            }
+        if (out.size() >= 16 && memcmp(out.data(), "@(#)GT-CTEX", 11) == 0) n = std::clamp((int)(out[14] | out[15] << 8), 1, 63);
+    }
+    cache[(size_t)id] = (int8_t)n;
+    return n;
+}
+
+namespace {
 
 void show_restore(bool write) {
     for (int s = 0; s < 2; s++) {
@@ -941,7 +986,7 @@ void custom_race_save_loaded() {
     if (g_phase != RACING || !car_ok(g_set.car)) return;
     mem_w8(SETUP + 5, (uint8_t)g_set.diff);
     mem_w16(SETUP + 6, (uint16_t)g_set.car);
-    mem_w8(SETUP + 8, 0);
+    mem_w8(SETUP + 8, (uint8_t)std::clamp(g_set.colour, 0, custom_race_colours(g_set.car) - 1));
     mem_w8(SETUP + 10, (uint8_t)g_set.trans);
     mem_w16(SETUP + 12, (uint16_t)g_set.car);
 }
@@ -1316,7 +1361,7 @@ std::vector<int> maker_cars(int m) {
 }
 
 // The screens follow the Arcade's own order: difficulty (the rivals), car
-// (by maker), the car's set-up (transmission, tyre wear, fuel), course (and
+// (by maker), the car's set-up (transmission, colour), course (and
 // laps), then the race. Back steps one screen back; from the difficulty to
 // the Arcade menu.
 enum Page { PG_DIFF, PG_CAR, PG_OPTS, PG_COURSE };
@@ -1324,18 +1369,19 @@ Page g_page = PG_DIFF;
 int g_list_maker = 0, g_list_cur = 0, g_list_top = 0;
 int g_opt_row = 0, g_course_top = 0;
 
-enum Opt { O_TRANS, O_WEAR, O_FUEL, O_NEXT, N_OPTS };
-const char* kOptLabel[N_OPTS] = {"TRANSMISSION", "TYRE WEAR", "FUEL", "CHOOSE COURSE"};
-const char* kWear[3] = {"Off", "Normal", "Fast"};
-const char* kFuel[3] = {"Off", "Normal", "Fast"};
+// (tyre wear and fuel rows, O_WEAR / O_FUEL "Off / Normal / Fast", left out with kWearAndFuel)
+enum Opt { O_TRANS, O_COLOUR, O_NEXT, N_OPTS };
+const char* kOptLabel[N_OPTS] = {"TRANSMISSION", "COLOUR", "CHOOSE COURSE"};
 const char* kDiff[3] = {"Easy", "Matched", "Hard"};
 const char* kTrans[2] = {"Automatic", "Manual"};
 const char* kOptHelp[N_OPTS] = {
     "Shift for yourself, or let the car do it.",
-    "Grip falls as the tyres wear, down to 50% on a worn-out set. Pit for a fresh set.",
-    "Every car burns fuel by distance and throttle and coasts on an empty tank. Pit to fill up.",
+    "The car's paint, from the colours it was sold in.",
     "On to the course.",
 };
+
+int colours() { return custom_race_colours(g_set.car); }
+int colour() { return std::clamp(g_set.colour, 0, colours() - 1); }
 
 std::string car_line(int id) { return car_ok(id) ? g_cars[(size_t)id].name : "-"; }
 std::string laps_line() { return std::to_string(g_set.laps) + (g_set.laps == 1 ? " lap" : " laps"); }
@@ -1343,8 +1389,7 @@ std::string laps_line() { return std::to_string(g_set.laps) + (g_set.laps == 1 ?
 std::string opt_value(int row) {
     switch (row) {
     case O_TRANS: return kTrans[g_set.trans];
-    case O_WEAR: return kWear[g_set.wear];
-    case O_FUEL: return kFuel[g_set.fuel];
+    case O_COLOUR: return colours() > 1 ? std::to_string(colour() + 1) + " of " + std::to_string(colours()) : "Only one";
     }
     return "";
 }
@@ -1352,8 +1397,7 @@ std::string opt_value(int row) {
 void opt_step(int row, int d) {
     switch (row) {
     case O_TRANS: g_set.trans ^= 1; break;
-    case O_WEAR: g_set.wear = (g_set.wear + d + 3) % 3; break;
-    case O_FUEL: g_set.fuel = (g_set.fuel + d + 3) % 3; break;
+    case O_COLOUR: g_set.colour = (colour() + d + colours()) % colours(); break;
     }
 }
 
@@ -1394,7 +1438,9 @@ bool panel_input(const MenuInput& in) {
         if (move) se(0);
         if (in.accept && n) {
             se(4);
-            g_set.car = v[(size_t)std::clamp(g_list_cur, 0, n - 1)];
+            int pick = v[(size_t)std::clamp(g_list_cur, 0, n - 1)];
+            if (pick != g_set.car) g_set.colour = 0;
+            g_set.car = pick;
             g_page = PG_OPTS;
             g_opt_row = 0;
         }
@@ -1460,6 +1506,9 @@ bool custom_race_panel_update(const MenuInput& in) {
         }
     }
     custom_race_show_car(show);
+    // the car screen's paint: the set-up's colour once the car is picked, the first while choosing
+    if (g_phase == PANEL && showroom_on() && strcmp(module(), "gtos") == 0)
+        mem_w8(CAR_COLOUR, (uint8_t)(g_page == PG_CAR || g_page == PG_DIFF ? 0 : colour()));
     return r;
 }
 
@@ -1662,7 +1711,8 @@ void course_screen(FeCanvas& c) {
     c.arrows(lx, ly, 120 * u, 14 * u, true);
     c.text("CAR", px0 + 40 * u, py + 540 * u, 18 * u, DIM, DIM, -1, 1);
     c.text(car_line(g_set.car), px0 + 40 * u, py + 578 * u, 26 * u, WHITE, SOFT, -1, 0);
-    std::string sum = std::string(kTrans[g_set.trans]) + "  /  tyre wear " + kWear[g_set.wear] + "  /  fuel " + kFuel[g_set.fuel];
+    std::string sum = std::string(kTrans[g_set.trans]);
+    if (colours() > 1) sum += "  /  colour " + std::to_string(colour() + 1);
     c.text(sum, px0 + 40 * u, py + 622 * u, 20 * u, SOFT, SOFT, -1, 1);
     c.footer({{2, "Laps"}, {3, "Course"}, {0, "Race"}, {1, "Back"}});
 }

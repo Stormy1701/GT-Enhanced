@@ -220,6 +220,7 @@ extern "C" void hook_save_unpack(CPU* c, RecompFunc orig) {
 
 int autosave_gtmenu_form() { return g_gtmenu_form; }
 bool gt_testdrive_active();   // gt_garage.cpp
+bool gt_dealer_parts_shop();  // gt_dealer.cpp: a tune shop page is up
 
 // Once per frame (headless_frame, which the windowed host also runs).
 void autosave_tick() {
@@ -246,6 +247,8 @@ void autosave_tick() {
     if (++exe_frames < 90) return;
     if (e->garage_offset && g_gtmenu_form == 0 && exe_frames >= 120 && mem_r16(e->block + 26) == 0) g_gtmenu_form = 1;
     if (e->garage_offset && g_gtmenu_form != 1) { stable = 0; return; }
+    // A tune shop: parts bought there are saved once, on the way out.
+    if (e->garage_offset && gt_dealer_parts_shop()) { stable = 0; return; }
     // Racing: progress lands when the race is over.
     if (gt_car_telemetry().driving) { stable = 0; return; }
     // Every few frames is plenty (27 KB compare).

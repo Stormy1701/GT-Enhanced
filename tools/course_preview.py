@@ -38,7 +38,9 @@ Courses (Arcade order): testline (High Speed Ring), mountain (Trial
 Mountain), short (Grand Valley East), shortway (Special Stage Route 5
 Clubman), autumn (Autumn Ring), test_in2 (Deep Forest), highway (Special
 Stage Route 5), circuit (Grand Valley Speedway), outbahn (SSR11), mini
-(Autumn Ring Mini). The sunset coast road has no original preview.
+(Autumn Ring Mini), end (Sunset Coast Road), speed (Test Course). The last
+two have no original preview: their `build` cuts a montage from the capture
+itself (two in-car stretches, then the replay's camera shots).
 Needs numpy, Pillow and ffmpeg on PATH.
 """
 import argparse
@@ -54,7 +56,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-COURSES = ["testline", "mountain", "short", "shortway", "autumn", "test_in2", "highway", "circuit", "outbahn", "mini"]
+COURSES = ["testline", "mountain", "short", "shortway", "autumn", "test_in2", "highway", "circuit", "outbahn", "mini",
+           "end", "speed"]
+ORIG_COURSES = COURSES[:10]   # the ones with an original preview (in this menu order)
 WORK = os.path.join(ROOT, "build", "preview")
 HEADLESS = os.path.join(ROOT, "build", "headless", "gtrecomp.exe")
 WINDOWED = os.environ.get("GT_PREVIEW_EXE") or os.path.join(ROOT, "build", "bin2", "gtrecomp.exe")   # a copy lets captures run while bin2 is rebuilt
@@ -96,8 +100,8 @@ def cmd_orig(args):
     run = os.path.join(WORK, "orig_run")
     os.makedirs(run, exist_ok=True)
     ini_for(run, False)
-    press = MENU + "".join(",right@%d" % (COURSE_SELECT + DWELL * (i + 1)) for i in range(len(COURSES)))
-    frames = COURSE_SELECT + DWELL * (len(COURSES) + 1)
+    press = MENU + "".join(",right@%d" % (COURSE_SELECT + DWELL * (i + 1)) for i in range(len(ORIG_COURSES)))
+    frames = COURSE_SELECT + DWELL * (len(ORIG_COURSES) + 1)
     dump = os.path.join(run, "previews.bin")
     if not os.path.exists(dump) or args.force:
         log("dumping the original previews (headless, %d vblanks)..." % frames)
@@ -108,7 +112,7 @@ def cmd_orig(args):
     by = {}
     for i in range(len(d) // REC):
         vb, cur = struct.unpack_from("<II", d, i * REC)
-        if cur >= len(COURSES):
+        if cur >= len(ORIG_COURSES):
             continue
         # the first visit only (the cursor wraps round at the end)
         if vb >= COURSE_SELECT - 200 + DWELL * (cur + 1) + 100:
@@ -272,9 +276,50 @@ def best_stretch(o_th, cap_th, seg, used, step=2, lo=0, hi=None):
     return best_s, best
 
 
+def montage_plan(files, seg, shot=105, total=900):
+    """A preview for a course without an original: two in-car stretches from the race
+    (the capture's longest run on one camera), then the replay's camera shots spread
+    over the replay, each from the middle of its run, in order, ~30 s in all."""
+    runs, a = [], 0
+    for i in range(1, len(seg) + 1):
+        if i == len(seg) or seg[i] != seg[a]:
+            runs.append((a, i))
+            a = i
+    race = max(runs, key=lambda r: r[1] - r[0])
+    plan = []
+    n_in = 2
+    for f in (0.3, 0.65):
+        L = race[1] - race[0]
+        s = race[0] + int(L * f)
+        plan.append({"black": False, "cap": s, "n": min(shot + 15, L), "gain": [1.0]})
+    replay = [r for r in runs if r[0] >= race[1] and r[1] - r[0] >= 60]
+    if len(replay) < 3:
+        # no replay camera cuts to speak of (a course whose replay has no trackside
+        # cameras: the sunset coast road's replay is one chase camera): shots spread
+        # evenly over the whole capture after the start, in-car and chase alike
+        N = len(seg)
+        k_n = total // shot
+        a0, a1 = int(N * 0.08), N - shot - 1
+        plan = [{"black": False, "cap": a0 + (a1 - a0) * k // max(1, k_n - 1), "n": shot, "gain": [1.0]} for k in range(k_n)]
+        log("montage: no replay cuts; %d shots spread over %d frames" % (len(plan), N))
+        return plan
+    want = max(1, (total - sum(p["n"] for p in plan)) // shot)
+    if len(replay) > want:   # evenly over the replay
+        replay = [replay[int(round(k * (len(replay) - 1) / max(1, want - 1)))] for k in range(want)]
+    plan[-1]["dip_out"] = True   # a dip to black between the race and the replay
+    for r in replay:
+        L = min(shot, r[1] - r[0])
+        s = r[0] + (r[1] - r[0] - L) // 2
+        plan.append({"black": False, "cap": s, "n": L, "gain": [1.0], "dip_in": len(plan) == n_in})
+    log("montage: race run %d..%d, %d in-car + %d replay shots" % (race[0], race[1], n_in, len(plan) - n_in))
+    return plan
+
+
 def cmd_build(args):
     name = args.course
     orig = os.path.join(WORK, "orig", name)
+    if name not in ORIG_COURSES:
+        return build_montage(args, name)
     meta = json.load(open(os.path.join(orig, "shots.json")))
     o_frames = [np.asarray(Image.open(os.path.join(orig, "%04d.png" % k)).convert("RGB"), np.float32)
                 for k in range(meta["frames"])]
@@ -333,6 +378,56 @@ def cmd_build(args):
             k += 1
     if args.sheet:
         contact_sheet(name, o_frames, out_frames, plan)
+    os.makedirs(args.hd, exist_ok=True)
+    mp4 = os.path.join(args.hd, "preview_%s.mp4" % name)
+    tmp = os.path.join(WORK, "preview_%s.mp4" % name)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", "30", "-i", os.path.join(out_frames, "%05d.png"),
+                    "-c:v", "libx264", "-preset", "slow", "-crf", str(args.crf), "-pix_fmt", "yuv420p",
+                    "-profile:v", "high", "-movflags", "+faststart", tmp], check=True)
+    try:
+        shutil.copyfile(tmp, mp4)
+    except OSError:
+        sys.exit("%s is in use (the game is showing it?): the new one is %s" % (mp4, tmp))
+    log("%s: %d frames (%.1f s) -> %s (%.1f MB)" % (name, k, k / 30.0, mp4, os.path.getsize(mp4) / 1e6))
+
+
+def build_montage(args, name):
+    files, cap_th, cap_lum, seg = load_captures(os.path.join(WORK, "cap", name))
+    plan = montage_plan(files, seg)
+    json.dump(plan, open(os.path.join(WORK, "plan_%s.json" % name), "w"), indent=1)
+    out_frames = os.path.join(WORK, "out", name)
+    if os.path.isdir(out_frames):
+        shutil.rmtree(out_frames)
+    os.makedirs(out_frames)
+    k, FADE = 0, 8
+    sheet = []
+    for j, p in enumerate(plan):
+        sheet.append(os.path.join(out_frames, "%05d.png" % (k + p["n"] // 2)))
+        for i in range(p["n"]):
+            full = Image.open(files[min(p["cap"] + i, len(files) - 1)]).convert("RGB")
+            a = int(round(BAND_Y * full.height / 240.0))
+            im = full.crop((0, a, full.width, a + full.width // 2)).resize((OUT_W, OUT_H), Image.LANCZOS)
+            # fades: in at the start, out at the end (the loop), and a dip between race and replay
+            g = 1.0
+            if j == 0 or p.get("dip_in"):
+                g = min(g, (i + 1) / FADE)
+            if j == len(plan) - 1 or p.get("dip_out"):
+                g = min(g, (p["n"] - i) / FADE)
+            if g < 1.0:
+                im = Image.fromarray((np.asarray(im, np.float32) * max(g, 0.0)).round().astype(np.uint8))
+            im.save(os.path.join(out_frames, "%05d.png" % k))
+            k += 1
+    if args.sheet:
+        w, h = 400, 200
+        m = Image.new("RGB", (w * 4, (h + 4) * ((len(sheet) + 3) // 4)))
+        for i, f in enumerate(sheet):
+            m.paste(Image.open(f).resize((w, h), Image.BILINEAR), ((i % 4) * w, (i // 4) * (h + 4)))
+        m.save(os.path.join(WORK, "sheet_%s.png" % name))
+        log("contact sheet: %s" % os.path.join(WORK, "sheet_%s.png" % name))
+    encode(args, name, out_frames, k)
+
+
+def encode(args, name, out_frames, k):
     os.makedirs(args.hd, exist_ok=True)
     mp4 = os.path.join(args.hd, "preview_%s.mp4" % name)
     tmp = os.path.join(WORK, "preview_%s.mp4" % name)

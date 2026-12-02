@@ -550,6 +550,13 @@ int gt_dealer_info_entry() {
     if (!g_view_ok || g_view_kind != K_INFO) return -1;
     return mem_r16(g_used_info ? USED_CAR : INFO_CAR);
 }
+// Any tune shop page (hub, category, part, buying / fitting a part): autosave waits
+// until the shop is left so a round of part buying saves once.
+bool gt_dealer_parts_shop() {
+    refresh();
+    return (g_view_kind >= K_SHOP && g_view_kind <= K_PARTPOOR) || g_view_kind == K_PARTDO || g_view_kind == K_PUTON2 ||
+           g_view_kind == K_PARTNEED;
+}
 bool gt_dealer_showroom() {
     refresh();
     return g_view_ok && (g_view_kind == K_INFO || g_view_kind == K_SELL || g_view_kind == K_PART || g_view_kind == K_DESC);
@@ -895,8 +902,6 @@ void maker_main(FeCanvas& c, const View& v) {
     c.rrect(x0, by0, x1, by1, 18 * u, rgba(14, 16, 22, 200), rgba(6, 7, 10, 220));
     c.rect(x0 + 18 * u, by0, x1 - 18 * u, by0 + 5 * u, DEALER, DEALER_D);
     float lx = x0 + 150 * u, ly = (by0 + by1) * 0.5f;
-    c.disc(lx, ly, 112 * u, rgba(255, 255, 255, 30), rgba(255, 255, 255, 8));
-    c.disc(lx, ly, 104 * u, rgba(250, 251, 255), rgba(206, 212, 226));
     c.layer();
     if (const char* lg = logo_of(v)) c.logo(lg, lx, ly, 168 * u);
     c.layer();
@@ -1004,7 +1009,6 @@ void lineup(FeCanvas& c, const View& v) {
     c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
     float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
     if (const char* lg = logo_of(v)) {
-        c.disc(px1 - 86 * u, py0 + 86 * u, 50 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(lg, px1 - 86 * u, py0 + 86 * u, 78 * u);
     }
@@ -1116,7 +1120,6 @@ void car_info(FeCanvas& c, const View& v) {
     c.rect(px0, py0, px1, py0 + 6 * u, v.sub == I_SPECIAL ? rgba(220, 36, 40) : DEALER, v.sub == I_SPECIAL ? rgba(130, 14, 20) : DEALER_D);
     float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
     if (car.ok && car.logo) {
-        c.disc(px1 - 76 * u, py0 + 70 * u, 40 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, px1 - 76 * u, py0 + 70 * u, 62 * u);
     }
@@ -1172,7 +1175,6 @@ void car_desc(FeCanvas& c, const View& v) {
     c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
     float tx = px0 + 36 * u, w = px1 - px0 - 72 * u;
     if (car.ok && car.logo) {
-        c.disc(px1 - 70 * u, py0 + 66 * u, 38 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, px1 - 70 * u, py0 + 66 * u, 58 * u);
     }
@@ -1313,7 +1315,6 @@ void used_list(FeCanvas& c, const View& v) {
     c.slant(px0, py0, px1, 900 * u, 0, PANEL, PANEL_D, 1.5f * u);
     float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
     if (const char* lg = logo_of(v)) {
-        c.disc((px0 + px1) * 0.5f, py0 + 150 * u, 96 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(lg, (px0 + px1) * 0.5f, py0 + 150 * u, 150 * u);
     }
@@ -1352,7 +1353,6 @@ void car_spec(FeCanvas& c, const View& v) {
     c.rect(x0, y0, x1, y0 + 6 * u, DEALER, DEALER_D);
     if (car.ok) {
         if (car.logo) {
-            c.disc(x0 + 90 * u, y0 + 86 * u, 46 * u, rgba(250, 251, 255), rgba(206, 212, 226));
             c.layer();
             c.logo(car.logo, x0 + 90 * u, y0 + 86 * u, 72 * u);
             c.layer();
@@ -1392,7 +1392,6 @@ void buy_dialog(FeCanvas& c, const View& v, bool bought, bool poor = false) {
     c.rect(x0, y0, x1, y0 + 6 * u, poor ? rgba(220, 36, 40) : bought ? GREEN : DEALER, poor ? rgba(130, 14, 20) : bought ? rgba(40, 150, 80) : DEALER_D);
     float lx = x0 + 150 * u, ly = y0 + 170 * u;
     if (car.logo) {
-        c.disc(lx, ly, 96 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, lx, ly, 150 * u);
         c.layer();
@@ -1441,7 +1440,6 @@ void getin_dialog(FeCanvas& c, const View& v) {
     c.rect(x0, y0, x1, y0 + 6 * u, GREEN, rgba(40, 150, 80));
     float lx = x0 + 150 * u, ly = y0 + 170 * u;
     if (car.logo) {
-        c.disc(lx, ly, 96 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, lx, ly, 150 * u);
         c.layer();
@@ -1488,7 +1486,6 @@ void your_car(FeCanvas& c, float x0, float y0, float x1, float y1) {
     c.text("FOR YOUR CAR", x0 + 36 * u, y0 + 34 * u, 15 * u, DIM, DIM, -1, 1);
     float my = (y0 + y1) * 0.5f + 14 * u, tx = x0 + 36 * u;
     if (car.ok && car.logo) {
-        c.disc(tx + 30 * u, my, 30 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, tx + 30 * u, my, 48 * u);
         c.layer();
@@ -1837,7 +1834,6 @@ void sell_page(FeCanvas& c, const View& v) {
     c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
     c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
     if (car.logo) {
-        c.disc(px1 - 76 * u, py0 + 70 * u, 40 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, px1 - 76 * u, py0 + 70 * u, 62 * u);
     }
@@ -1864,7 +1860,6 @@ void sell_dialog(FeCanvas& c, const View& v) {
     c.rect(x0, y0, x1, y0 + 6 * u, sold ? GREEN : DEALER, sold ? rgba(40, 150, 80) : DEALER_D);
     float lx = x0 + 150 * u, ly = y0 + 170 * u;
     if (car.logo) {
-        c.disc(lx, ly, 96 * u, rgba(250, 251, 255), rgba(206, 212, 226));
         c.layer();
         c.logo(car.logo, lx, ly, 150 * u);
         c.layer();

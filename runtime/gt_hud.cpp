@@ -41,6 +41,8 @@ bool g_gt_hud_on = false;
 bool g_capture_clean = getenv("GT_CAPTURE") != nullptr;
 bool g_gt_hud_edges = false;
 
+extern std::string g_race_course_name;   // arcade_courses.cpp: the course raced
+
 namespace {
 
 enum Role : uint8_t { R_NONE, R_LAP, R_POS, R_TOTAL, R_LAPTIME, R_RECORD, R_FASTEST, R_TACH, R_TITLE, R_COUNT, R_LAPPOP, R_SPLIT, R_PAUSE, R_MSG, R_REPLAY, R_RESLIST, R_RESBOX, R_BIG };
@@ -363,7 +365,7 @@ bool gt_hud_screen_packet(uint32_t pkt) {
 // back straight after, so nothing saved changes), and the HUD shows the same.
 // A record of the player's own in those slots is left as it is.
 namespace {
-constexpr uint32_t LIC_SLACK = 500;
+constexpr uint32_t LIC_SLACK = 300;
 uint32_t lic_targets[3];
 
 // the addresses of this test's bronze, silver and gold times (0: none)
@@ -411,7 +413,18 @@ void licence_targets(uint32_t out[3]) {
 }
 }  // namespace
 
-void gt_hud_commit(uint64_t) {
+uint64_t g_hud_vblank = 0;      // the last committed frame's vblank
+uint64_t g_results_from = ~0ull; // the race results came up (HD results panel animation)
+uint64_t g_results_last = 0;
+
+void gt_hud_commit(uint64_t now) {
+    g_hud_vblank = now;
+    bool res = false;
+    for (const Glyph& gl : building.glyphs) res |= gl.role == R_RESLIST;
+    if (res) {
+        if (g_results_from == ~0ull || now - g_results_last > 20) g_results_from = now;
+        g_results_last = now;
+    }
     shown = std::move(building);
     building = Frame{};
     licence_targets(lic_targets);
@@ -782,6 +795,143 @@ void fuel_gauge(std::vector<UiItem>& out, const Tach& t, float ox, float oy, flo
     label("FUEL", cx, y1 + 12.5f * s, 4.2f, ORANGE_T, ORANGE_B);
 }
 
+// ---- race results (HD) -----------------------------------------------------------------
+//
+// The finishing order the game prints after the finish and after the replay
+// (0x800214C8: "6 R33GT-R   +19'087\"" a line, font 2, the player's line tinted
+// cyan, under a red "Results" bar) is read back from its glyphs and drawn as
+// a panel in the redrawn front end's style: a card a car, the player's light,
+// position badges gold / silver / bronze, the rows sliding in one by one.
+struct ResultRow { std::string pos, name, time; bool player = false; };
+
+std::vector<ResultRow> result_rows(const Frame& f) {
+    // in print order, a line at a time (quotes sit higher than the line: they join it)
+    std::vector<const Glyph*> g;
+    for (const Glyph& gl : f.glyphs)
+        if (gl.role == R_RESLIST) g.push_back(&gl);
+    std::vector<ResultRow> rows;
+    for (size_t i = 0; i < g.size();) {
+        size_t j = i + 1;
+        while (j < g.size() && (std::abs(g[j]->y1 - g[i]->y1) <= 3 || short_mark(g[j]->ch)) && g[j]->x0 >= g[j - 1]->x0) j++;
+        // words: a gap over 2 px is a space (5 px next to a quote), over 14 px a new column
+        std::vector<std::string> cols(1);
+        bool cyan = false;
+        for (size_t k = i; k < j; k++) {
+            if (k > i) {
+                int gap = g[k]->x0 - g[k - 1]->x1;
+                bool mark = short_mark(g[k]->ch) || short_mark(g[k - 1]->ch);
+                if (gap > 14) cols.push_back("");
+                else if (gap > (mark ? 5 : 2)) cols.back() += ' ';
+            }
+            cols.back() += g[k]->ch;
+            uint32_t t = g[k]->rgb;
+            cyan |= (t & 255) < 0x40 && ((t >> 16) & 255) > 0x50;
+        }
+        i = j;
+        ResultRow r;
+        r.player = cyan;
+        const std::string& left = cols.front();
+        size_t sp = left.find(' ');
+        if (sp == std::string::npos || !std::isdigit((unsigned char)left[0])) continue;
+        r.pos = left.substr(0, sp);
+        r.name = left.substr(sp + 1);
+        // the game's 2:02:096 / +3'270" as 2'02.096 / +3.270
+        std::string t;
+        if (cols.size() > 1)
+            for (char ch : cols.back()) if (ch != '"') t += ch;
+        if (!t.empty() && t[0] == '+') {
+            for (char& ch : t) if (ch == '\'' || ch == ' ') ch = '.';
+            size_t c1 = t.find(':');
+            if (c1 != std::string::npos) t[c1] = '\'';
+        } else {
+            size_t c2 = t.rfind(':'), c1 = t.find(':');
+            if (c2 != std::string::npos && c1 != c2) { t[c2] = '.'; t[c1] = '\''; }
+        }
+        r.time = t;
+        rows.push_back(r);
+    }
+    return rows;
+}
+
+void results_panel(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& f, float vx, float vy, float vw, float vh) {
+    std::vector<ResultRow> rows = result_rows(f);
+    if (rows.empty()) return;
+    float u = vh / 1080.0f, cxm = vx + vw * 0.5f;
+    float t = g_results_from == ~0ull ? 1e9f : (float)(g_hud_vblank - g_results_from);
+    auto ease = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return 1.0f - (1.0f - x) * (1.0f - x) * (1.0f - x); };
+    auto quad = [&](float x0, float y0, float x1, float y1, float lean, uint32_t c0, uint32_t c1, float feather) {
+        UiItem it;
+        it.kind = UiItem::QUAD;
+        it.pts = {x0 + lean, y0, x1 + lean, y0, x1, y1, x0, y1};
+        it.c0 = c0; it.c1 = c1; it.outline = feather;
+        out.push_back(std::move(it));
+    };
+    auto text = [&](const std::string& s, float x, float y, float cap, uint32_t c0, uint32_t c1, int align, float outline) {
+        UiItem it;
+        it.kind = UiItem::TEXT;
+        it.x0 = x; it.y0 = y; it.r = cap; it.align = align; it.c0 = c0; it.c1 = c1;
+        it.outline = outline; it.oc = rgba(0, 0, 0, 200);
+        it.text = s;
+        out.push_back(std::move(it));
+    };
+    auto fade = [](uint32_t c, float k) {
+        return (c & 0x00FFFFFFu) | ((uint32_t)((float)(c >> 24) * std::clamp(k, 0.0f, 1.0f)) << 24);
+    };
+    const uint32_t ACC = rgba(255, 112, 28), ACC_D = rgba(214, 64, 10), PAN = rgba(14, 16, 22, 220), PAN_D = rgba(6, 7, 10, 232),
+                   SOFT = rgba(214, 220, 232);
+    float a0 = ease(t / 14.0f);
+    {   // the picture dimmed under the panel
+        UiItem it;
+        it.kind = UiItem::RECT;
+        it.x0 = vx; it.x1 = vx + vw; it.y0 = vy; it.y1 = vy + vh;
+        it.c0 = it.c1 = rgba(0, 0, 0, (int)(120 * a0));
+        out.push_back(it);
+    }
+    int n = (int)rows.size();
+    float rh = 78 * u, gap = 12 * u, w = 1160 * u;
+    // laid out for the whole field (the game adds the rows one by one): the panel stays put
+    int field = std::max(n, (int)std::clamp<int>(mem_r8(0x800B63C4), 1, 8));   // car count
+    float top = vy + (vh - ((float)field * (rh + gap) + 130 * u)) * 0.5f;
+    float x0 = cxm - w * 0.5f, x1 = cxm + w * 0.5f;
+    // header: an accent tick, RESULTS, the course
+    float hy = top + 40 * u, slide = (1.0f - a0) * 60 * u;
+    quad(x0 - slide, hy - 44 * u, x0 + 12 * u - slide, hy + 44 * u, 16 * u, fade(ACC, a0), fade(ACC_D, a0), 0);
+    text("RESULTS", x0 + 44 * u - slide, hy, 58 * u, fade(rgba(255, 255, 255), a0), fade(rgba(220, 226, 238), a0), -1, 2 * u);
+
+    if (!g_race_course_name.empty())
+        text(g_race_course_name, x1 + 30 * u, hy + 8 * u, 26 * u, fade(SOFT, a0), fade(rgba(170, 178, 194), a0), 1, 1.2f * u);
+    float y = top + 120 * u;
+    for (int i = 0; i < n; i++, y += rh + gap) {
+        const ResultRow& r = rows[(size_t)i];
+        float k = ease((t - 8.0f - 5.0f * (float)i) / 14.0f);
+        if (k <= 0) continue;
+        float dx = (1.0f - k) * 140 * u, lean = rh * 0.22f, push = r.player ? 22 * u : 0;
+        float a = x0 + dx + push, b = x1 + dx + push, cy = y + rh * 0.5f;
+        if (r.player) {
+            quad(a - 6 * u, y - 6 * u, b + 6 * u, y + rh + 6 * u, lean, fade(rgba(255, 112, 28, 70), k), fade(rgba(255, 112, 28, 34), k), 10 * u);
+            quad(a, y, b, y + rh, lean, fade(rgba(250, 251, 255, 250), k), fade(rgba(212, 218, 232, 250), k), 1.2f * u);
+            quad(a, y + rh - 6 * u, b, y + rh, 6 * u * 0.22f, fade(ACC, k), fade(ACC_D, k), 0);
+        } else {
+            quad(a, y, b, y + rh, lean, fade(PAN, k), fade(PAN_D, k), 1.2f * u);
+        }
+        // the position on a badge: gold, silver, bronze, then grey
+        int p = std::atoi(r.pos.c_str());
+        uint32_t bc0 = p == 1 ? rgba(255, 204, 64) : p == 2 ? rgba(214, 222, 234) : p == 3 ? rgba(214, 140, 74) : rgba(70, 76, 92);
+        uint32_t bc1 = p == 1 ? rgba(214, 150, 20) : p == 2 ? rgba(150, 160, 178) : p == 3 ? rgba(160, 92, 40) : rgba(44, 48, 60);
+        float bx0 = a + 18 * u, bx1 = bx0 + 82 * u;
+        quad(bx0 + 4 * u, y + 10 * u, bx1, y + rh - 10 * u, (rh - 20 * u) * 0.22f, fade(bc0, k), fade(bc1, k), 1.0f * u);
+        uint32_t pc = p >= 1 && p <= 3 ? rgba(20, 20, 26) : rgba(255, 255, 255);
+        text(r.pos, (bx0 + bx1) * 0.5f + 10 * u, cy, 34 * u, fade(pc, k), fade(pc, k), 0, 0);
+        uint32_t tc = r.player ? rgba(16, 18, 24) : rgba(255, 255, 255), vc = r.player ? rgba(40, 44, 56) : SOFT;
+        float nx = bx1 + 34 * u, cap = 30 * u, avail = b - nx - 320 * u, nw = ov.text_width(r.name, cap);
+        if (nw > avail && nw > 0) cap *= avail / nw;
+        text(r.name, nx, cy, cap, fade(tc, k), fade(tc, k), -1, 0);
+        if (r.player) text("YOU", nx + ov.text_width(r.name, cap) + 22 * u, cy, 18 * u, fade(ACC, k), fade(ACC_D, k), -1, 0);
+        uint32_t timec = i == 0 ? tc : vc;
+        text(r.time, b - 60 * u, cy, 30 * u, fade(timec, k), fade(timec, k), 1, 0);
+    }
+}
+
 }  // namespace
 
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, float vy, float vw, float vh, int mode) {
@@ -908,8 +1058,13 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
             out.push_back(it);
         }
     }
+    // race results: the HD panel instead of the game's bars, list and "Results" word
+    bool results = false;
+    for (const Glyph& gl : f.glyphs) results |= gl.role == R_RESLIST;
+    if (results) results_panel(out, ov, f, vx, vy, vw, vh);
     // results bars: a box touching a screen edge runs to that edge of the picture
     for (const Box& b : f.boxes) {
+        if (results) break;
         UiItem it;
         it.kind = UiItem::RECT;
         float ox = origin((float)b.x0);
@@ -944,6 +1099,7 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         float cy = base - cap_px * 0.5f;
         float ox = origin((float)g[i].x0);
         if (g[i].role == R_TACH && g[i].font == 0 && f.tach.on) { i = j; continue; }   // numerals: drawn with the dial
+        if (results && (g[i].role == R_RESLIST || g[i].role == R_RESBOX || g[i].role == R_BIG)) { i = j; continue; }
         bool white = g[i].font == 0;   // tachometer numerals
         // Start messages, countdown and pause menu: the tint of their
         // sprites (white texture: white items, the selected one red); the
