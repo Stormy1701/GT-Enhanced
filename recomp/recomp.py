@@ -42,6 +42,7 @@ HOOKS = {
         # Custom Race (runtime/custom_race.cpp)
         0x80022A18: "hook_menu_draw",          # (menu) draw a menu list (Arcade menu gets "Custom Race")
         0x80022AF0: "hook_menu_input",         # (menu, pad) -> item picked, -1 none, -2 back
+        0x8001813C: "hook_showroom_draw",      # (?, ?, ?, ?, [sp+16] colour, +20 angle, +24 570, +28 flags: 1 reflection, 2 shadow)
         0x80018274: "hook_showroom_car",       # (maker, car, slot) car screen: unpack + show the car's model / texture
         0x8002FDA4: "hook_front_text",         # (font, x, y, ?, string) print a menu string (HD front-end text, gt_hud.cpp)
         # Redrawn front end (runtime/front_end.cpp)

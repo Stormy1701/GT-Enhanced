@@ -419,8 +419,12 @@ extern "C" void hook_gt_map_input(CPU* c, RecompFunc orig) {
     else if (d && now - held_since >= 24 && (now - held_since) % 5 == 0) press = true;   // held: repeat
     int to = -1;
     if (d) to = gt_dealer_nav(d & 0x10 ? 0 : d & 0x20 ? 1 : d & 0x40 ? 2 : 3);
+    if (d && to < 0) to = gt_race_nav(d & 0x10 ? 0 : d & 0x20 ? 1 : d & 0x40 ? 2 : 3);
     if (to < 0) {
+        int before = (int)mem_r32(GT_LOC_CUR);
         orig(c);
+        // Load & Save is taken out: the game's move onto it is undone
+        if ((int)mem_r32(GT_LOC_CUR) != before && gt_save_button((int)mem_r32(GT_LOC_CUR))) gt_put_pointer(before);
         return;
     }
     if (!press) to = (int)mem_r32(GT_LOC_CUR);   // held between repeats: no move, and none of the game's
@@ -1739,7 +1743,7 @@ void gt_home(FeCanvas& c) {
         const Place& p = kPlaces[cur];
         static const char* kKind[] = {"YOUR GARAGE", "GRAN TURISMO", "RACES", "SERVICE", "DEALER", "TEST TRACK", "LICENSE CENTER"};
         static const char* kDesc[] = {
-            "Your garage: choose the car you drive, look at your records, save and load your game.",
+            "Your garage: choose the car you drive, and see your collection of every car in the game.",
             "Leave Gran Turismo mode for the title screen.",
             "The race series, from the Sunday Cup up. Your licences decide which you can enter.",
             "A wash and wax for the car you drive.",

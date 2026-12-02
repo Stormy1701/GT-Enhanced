@@ -633,7 +633,7 @@ int gt_dealer_nav(int dir) {
     if (cur < 0 || cur >= n) cur = v.rail;
     bool rail = cur >= v.rail;
     auto clampi = [](int x, int a, int b) { return x < a ? a : x > b ? b : x; };
-    if (rail && (dir == 0 || dir == 2)) return clampi(cur + (dir == 0 ? -1 : 1), v.rail, v.rail + 4);
+    if (rail && (dir == 0 || dir == 2)) return clampi(cur + (dir == 0 ? -1 : 1), v.rail, v.rail + 3);   // no Load & Save
     if (v.kind == K_CAT) {
         std::vector<int> items = cat_items(v);
         if (items.empty()) return cur;
@@ -967,14 +967,20 @@ void lineup(FeCanvas& c, const View& v) {
         bool sel = cur == s.link;
         if (sel) shown = &s.car;
         panel(c, x0, y0, x1, y1, sel, 14);
-        // the game's thumbnail from its card (left part of the link's area), without the
-        // game's pointer (and its shadow), which glides over the cards when the selection
-        // changes: the thumbnail is one picture larger than the pointer's 32 x 32 sprites
-        const Link& L = v.page.links[s.link];
-        const float skip[4] = {-1e4f, -1e4f, 1e4f, 1e4f};
-        float th = ch - 24 * u, tw = th * 1.15f, tx0 = x0 + 12 * u, ty0 = y0 + 12 * u;
-        c.rrect(tx0 - 2 * u, ty0 - 2 * u, tx0 + tw + 2 * u, ty0 + th + 2 * u, 8 * u, rgba(0, 0, 0, 160), rgba(0, 0, 0, 160));
-        c.sprite((L.x0 + 5) * 0.5f, (L.y0 + 5) * 0.5f, (L.x0 + 63) * 0.5f, (L.y1 - 5) * 0.5f, tx0, ty0, tx0 + tw, ty0 + th, -1, true, skip);
+        // the car: its HD picture (tools/hd_cars.py, every car from the same angle) in
+        // place of the game's thumbnail; the game's (without its gliding pointer) if unknown
+        float th = ch - 24 * u, tw = th * 1.7f, tx0 = x0 + 12 * u, ty0 = y0 + 12 * u;
+        c.rrect(tx0 - 2 * u, ty0 - 2 * u, tx0 + tw + 2 * u, ty0 + th + 2 * u, 8 * u, rgba(255, 255, 255, 18), rgba(0, 0, 0, 120));
+        if (s.car.ok && s.car.code.size() == 5) {
+            c.disc(tx0 + tw * 0.5f, ty0 + th * 0.8f, tw * 0.42f, rgba(255, 255, 255, sel ? 34 : 18), rgba(255, 255, 255, 0));
+            c.layer();
+            float pw = tw - 8 * u, ph = pw * 264.0f / 560.0f, px = tx0 + 4 * u, py = ty0 + th - ph - 2 * u;
+            c.image("car_" + s.car.code, px, py, px + pw, py + ph);
+        } else {
+            const Link& L = v.page.links[s.link];
+            const float skip[4] = {-1e4f, -1e4f, 1e4f, 1e4f};
+            c.sprite((L.x0 + 5) * 0.5f, (L.y0 + 5) * 0.5f, (L.x0 + 63) * 0.5f, (L.y1 - 5) * 0.5f, tx0, ty0, tx0 + tw, ty0 + th, -1, true, skip);
+        }
         c.layer();
         float tx = tx0 + tw + 22 * u, room = x1 - tx - 20 * u;
         if (s.car.ok) {

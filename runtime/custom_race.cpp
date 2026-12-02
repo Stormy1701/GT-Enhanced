@@ -57,6 +57,10 @@
 #include <string>
 #include <vector>
 
+// A shot of the menu's 3D layer wanted at the next frame (GT_CARSHOTS; render_d3d11.cpp).
+std::string g_gameshot_path;
+float g_gameshot_rect[4];
+
 extern "C" void gtmain_8001e580(CPU* c);
 extern "C" void gtmain_8006bab4(CPU* c);
 extern "C" void gtmain_8006b648(CPU* c);
@@ -551,6 +555,39 @@ void show_restore(bool write) {
 
 bool showroom_on() { return g_phase == PANEL && g_nav == NAV_AT_CAR; }
 
+// ---- debug: a picture of every car (GT_CARSHOTS) ----------------------------------
+//
+// GT_CARSHOTS=DIR, with the Custom Race car showroom up (windowed): each car of
+// DIR/cars.txt ("<GTMAIN id> <code>" a line) in turn, the turntable held at one
+// angle (GT_CARSHOT_ANGLE, 4096 a turn; the angle is u32 0x80079324, +10 a
+// frame), saved from the menu's supersampled 3D layer as DIR/<code>.png
+// (render_d3d11.cpp gameshot). tools/hd_cars.py makes the HD car pictures of them.
+constexpr uint32_t SHOW_ANGLE = 0x80079324;
+struct CarShot { int id; std::string code; int angle; };
+struct CarShots { bool tried = false, on = false; std::string dir; std::vector<CarShot> list; size_t i = 0;
+                  uint64_t ready_at = 0; int angle = 2048; } g_shots;
+bool shots_on() {
+    if (!g_shots.tried) {
+        g_shots.tried = true;
+        if (const char* e = getenv("GT_CARSHOTS")) {
+            g_shots.dir = e;
+            if (const char* a = getenv("GT_CARSHOT_ANGLE")) g_shots.angle = atoi(a);
+            if (FILE* f = fopen((g_shots.dir + "/cars.txt").c_str(), "r")) {
+                char line[128], code[32];
+                int id, angle;
+                while (fgets(line, sizeof line, f)) {   // "<id> <code> [angle]"
+                    int n = sscanf(line, "%d %31s %d", &id, code, &angle);
+                    if (n >= 2) g_shots.list.push_back({id, code, n >= 3 ? angle : g_shots.angle});
+                }
+                fclose(f);
+            }
+            g_shots.on = !g_shots.list.empty();
+            rt_log(0, "carshots: %d cars to %s", (int)g_shots.list.size(), g_shots.dir.c_str());
+        }
+    }
+    return g_shots.on && g_shots.i < g_shots.list.size();
+}
+
 void set_nav(Nav n) {
     if (g_nav == NAV_AT_CAR && n != NAV_AT_CAR) {
         show_restore(true);
@@ -587,11 +624,21 @@ static void play_queued_se(CPU* c) {
     events_thaw(c);
 }
 
+// 0x8001813C: the car screen draws its car; stack word +28 = flags (1 the floor
+// reflection, 2 the shadow), +20 the angle. GT_CARSHOTS: the car alone, held still.
+extern "C" void hook_showroom_draw(CPU* c, RecompFunc orig) {
+    if (shots_on() && showroom_on()) {
+        mem_w32(c->r[29] + 28, mem_r32(c->r[29] + 28) & ~1u);   // no reflection (the shadow is dropped in gpu.cpp)
+        mem_w32(c->r[29] + 20, (uint32_t)g_shots.list[g_shots.i].angle);
+    }
+    orig(c);
+}
+
 // 0x80018274 (maker, car, slot): the car screen shows a car.
 extern "C" void hook_showroom_car(CPU* c, RecompFunc orig) {
     play_queued_se(c);
     uint32_t maker = c->r[4], car = c->r[5], slot = c->r[6];
-    if (showroom_on() && maker < 10 && car < 4 && slot < 2 && car_ok(g_show_want)) {
+    if (showroom_on() && maker < 10 && car < 4 && slot < 2 && (car_ok(g_show_want) || shots_on())) {
         int k = (int8_t)mem_r8(SHOW_ORDER + 4 * maker + car);
         uint32_t at = SHOW_SLOTS + 80 * slot + 20 * (uint32_t)std::clamp(k, 0, 3);
         Patch& p = g_patch[slot];
@@ -1395,6 +1442,22 @@ bool custom_race_panel_update(const MenuInput& in) {
     if (g_phase == PANEL && g_page == PG_CAR) {
         std::vector<int> v = maker_cars(g_list_maker);
         if (!v.empty()) show = v[(size_t)std::clamp(g_list_cur, 0, (int)v.size() - 1)];
+    }
+    if (shots_on() && showroom_on()) {   // debug: every car's picture
+        const CarShot& cs = g_shots.list[g_shots.i];
+        show = cs.id;
+        mem_w16(SHOW_ANGLE, (uint16_t)cs.angle);
+        uint64_t now = vblank();
+        if (!custom_race_showroom_ready(cs.id)) g_shots.ready_at = 0;
+        else if (!g_shots.ready_at) g_shots.ready_at = now;
+        else if (now - g_shots.ready_at == 20) {
+            g_gameshot_path = g_shots.dir + "/" + cs.code + ".png";
+            const float r[4] = {0, 80, 320, 240};
+            std::copy(r, r + 4, g_gameshot_rect);
+        } else if (now - g_shots.ready_at >= 24) {
+            g_shots.ready_at = 0;
+            if (++g_shots.i == g_shots.list.size()) rt_log(0, "carshots: done");
+        }
     }
     custom_race_show_car(show);
     return r;

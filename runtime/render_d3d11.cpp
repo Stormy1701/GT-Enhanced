@@ -32,6 +32,8 @@ void gte_stats_dump();
 void soft_dump_bmp(const char* path, bool whole_vram);
 extern bool g_capture_next;
 extern std::string g_capture_path;
+extern std::string g_gameshot_path;   // custom_race.cpp (GT_CARSHOTS)
+extern float g_gameshot_rect[4];
 
 namespace {
 
@@ -1848,6 +1850,13 @@ public:
                 break;
             }
             case FeOp::IMAGE: {
+                // the car pictures (Collection, dealer line-ups): decoded in the background
+                // from the first GT mode screen on, turned into textures a few a frame (pump)
+                static bool cars_queued = false;
+                if (!cars_queued && fe_screen() == FE_GTSCR && hd.active()) {
+                    cars_queued = true;
+                    hd.prefetch("ui_car_");
+                }
                 ID3D11ShaderResourceView* srv = hd.active() ? hd.named(("ui_" + op.image).c_str()) : nullptr;
                 if (srv) fe_quad(srv, op.d[0], op.d[1], op.d[2], op.d[3], op.s[0], op.s[1], op.s[2], op.s[3], op.tint);
                 break;
@@ -2245,6 +2254,7 @@ public:
             }
             skies.pump();
         }
+        hd.pump();   // prefetched front-end pictures (the car pictures)
         // GT_HDDUMP: front-end and results artwork only, not track textures
         // (g_in_race stays set on the results screens until the next race loads)
         hd.set_dump_window(!g_in_race || gameplay_front_end());
@@ -2330,6 +2340,10 @@ public:
             overlay.draw_ui(ctx, g_ui, out_w, out_h);
         }
         if (!again) record_frame();
+        if (!g_gameshot_path.empty()) {
+            gameshot(d, g_gameshot_path);
+            g_gameshot_path.clear();
+        }
         if (g_capture_next) {
             capture(g_capture_path);
             g_capture_next = false;
@@ -2974,6 +2988,49 @@ public:
             st->Release();
         }
         bb->Release();
+    }
+
+    // Debug (custom_race.cpp GT_CARSHOTS): the menu's supersampled 3D layer under a
+    // rect of the shown frame (native 320 x 240 units) as a PNG with alpha.
+    void gameshot(const DisplayInfo& d, const std::string& path) {
+        if (!ss_on || !ss_tex || d.x < ss_wx || d.y < ss_wy || d.x + d.w > ss_wx + ss_ww || d.y + d.h > ss_wy + ss_wh) {
+            rt_log(LOG_GPU, "gameshot %s: no supersampled layer", path.c_str());
+            return;
+        }
+        float nx = (float)d.w / 320.0f, ny = (float)d.h / 240.0f;
+        int x0 = (int)std::floor(((float)d.x + g_gameshot_rect[0] * nx - ss_wx) * ss_kx);
+        int y0 = (int)std::floor(((float)d.y + g_gameshot_rect[1] * ny - ss_wy) * ss_ky);
+        int x1 = (int)std::ceil(((float)d.x + g_gameshot_rect[2] * nx - ss_wx) * ss_kx);
+        int y1 = (int)std::ceil(((float)d.y + g_gameshot_rect[3] * ny - ss_wy) * ss_ky);
+        x0 = std::clamp(x0, 0, ss_tw); x1 = std::clamp(x1, 0, ss_tw);
+        y0 = std::clamp(y0, 0, ss_th); y1 = std::clamp(y1, 0, ss_th);
+        int w = x1 - x0, h = y1 - y0;
+        if (w <= 0 || h <= 0) return;
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ID3D11Texture2D* st = nullptr;
+        if (FAILED(dev->CreateTexture2D(&td, nullptr, &st))) return;
+        D3D11_BOX box{(UINT)x0, (UINT)y0, 0, (UINT)x1, (UINT)y1, 1};
+        ctx->CopySubresourceRegion(st, 0, 0, 0, 0, ss_tex, 0, &box);
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+            std::vector<uint8_t> px((size_t)w * h * 4);
+            for (int y = 0; y < h; y++) {
+                const uint8_t* s = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
+                uint8_t* o = px.data() + (size_t)y * w * 4;
+                for (int x = 0; x < w; x++) {   // premultiplied -> straight
+                    int a = s[4 * x + 3];
+                    for (int k = 0; k < 3; k++) o[4 * x + k] = a ? (uint8_t)std::min(255, s[4 * x + k] * 255 / a) : 0;
+                    o[4 * x + 3] = (uint8_t)a;
+                }
+            }
+            ctx->Unmap(st, 0);
+            bool ok = hd_write_png(path, px, w, h);
+            rt_log(LOG_GPU, "gameshot %s %dx%d %s", path.c_str(), w, h, ok ? "saved" : "FAILED");
+        }
+        st->Release();
     }
 
     void capture(const std::string& path) {

@@ -126,6 +126,7 @@ extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
     static const bool log = getenv("GT_MENULOG") != nullptr;
     orig(c);   // it runs every frame; a new page is a new screen id, or the first frame back from GTMAIN
     gt_dealer_frame();
+    gt_race_frame();
     void gt_brief_back_done(uint32_t days_before);
     gt_brief_back_done(g_days);
     uint32_t id = mem_r32(SCR_ID) & 0xFFFF;
@@ -775,12 +776,13 @@ void icon(FeCanvas& c, Icon k, float cx, float cy, float r, uint32_t col) {
     }
 }
 
-const char* kRailName[5] = {"EXIT", "MAP", "GO RACE", "MY HOME", "LOAD & SAVE"};
-// EXIT (button `first`) and, with shortcuts, the four after it, down the left side.
+const char* kRailName[4] = {"EXIT", "MAP", "GO RACE", "MY HOME"};
+// EXIT (button `first`) and, with shortcuts, the three after it, down the left side (the
+// game's fourth, Load & Save, is taken out: progress saves itself).
 void rail(FeCanvas& c, int first, bool shortcuts) {
     float u = c.u, x = c.X0 + 96 * u + 34 * u, y = 268 * u, r = 34 * u;
     int cur = gt_lic_cursor(mem_r32(SCR_ID) & 0xFFFF);
-    for (int i = 0; i < (shortcuts ? 5 : 1); i++, y += 92 * u) {
+    for (int i = 0; i < (shortcuts ? 4 : 1); i++, y += 92 * u) {
         bool sel = cur == first + i;
         if (sel) {
             c.disc(x, y, r * 1.7f, rgba(255, 112, 28, 70), rgba(255, 112, 28, 0));

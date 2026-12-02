@@ -179,6 +179,13 @@ bool fe_gt_page(FeGtPage& p);
 // My Home and the race screens (gt_race.cpp): HOME, GARAGE, GARAGE-CAR, GTF (Go Race),
 // the GT League, special events, spot races, time trial, their entry pages and RACE-INFO.
 bool gt_race_page();
+// My Home's pointer moves (GARAGE, COLLECTION, the rail): the button to go to, -1 not My Home.
+int gt_race_nav(int dir);
+bool gt_save_button(int i);   // button i opens Load & Save (taken out: the pointer is kept off it)
+void gt_race_frame();         // per frame, GTMENU's page set-up
+// The Collection (My Home's TRADE button): takes the pad (active-low bytes) while it is up.
+bool gt_collection_pad(uint8_t& lo, uint8_t& hi);
+bool gt_collection_open();
 bool gt_race_showroom();   // ... one with the game's 3D car (a garage car)
 bool gt_race_build(FeCanvas& c);
 // The licence that the event the game's message (screen 0x292) came from needs: 0 B, 1 A,

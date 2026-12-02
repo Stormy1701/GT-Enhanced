@@ -270,6 +270,244 @@ int gt_race_licence_needed(uint32_t prev) {
     return g_last_event && g_last_event->lic >= 0 ? g_last_event->lic : by_id;
 }
 
+
+// ---- Load & Save and Trade taken out, the Collection in Trade's place ----------------------
+//
+// Progress is saved by itself (autosave.cpp), so the Load & Save shortcut (the
+// rail's last button on every GTMENU page with shortcuts) and My Home's LOAD &
+// SAVE are gone: the game's buttons stay, the pointer is kept off them. Trade
+// needs a second memory card this build never has: its button opens the
+// Collection instead, a screen of this file's own (every car of the game, by
+// country, the ones in the garage shown as they are, the others under a cover).
+// While it is up the game gets no buttons (sio_pad.cpp gt_collection_pad).
+
+namespace {
+constexpr uint32_t LOC_CUR = 0x800A75FC, SCR_ID = 0x800A7854;
+
+int link_button(const FeGtPage& p, const char* to) {
+    for (size_t i = 0; i < p.btn.size(); i++)
+        if (p.links[(size_t)p.btn[i]].to == to) return (int)i;
+    return -1;
+}
+int exit_of(const FeGtPage& p) {   // EXIT: the first circle button at the left edge
+    for (size_t i = 0; i < p.btn.size(); i++) {
+        const FeGtLink& l = p.links[(size_t)p.btn[i]];
+        if (l.circle && l.x0 < 30 && l.y0 > 60 && l.y0 < 90) return (int)i;
+    }
+    return -1;
+}
+
+struct CollCar { int id; int country; FeGtCar car; int owned; };
+const char* const kCountry[3] = {"JAPAN", "UNITED KINGDOM", "UNITED STATES"};
+const char kFlag[3] = {'J', 'K', 'U'};
+struct Coll {
+    bool open = false, swallow = false;
+    int cur = 0, first = 0;          // the car under the cursor, the first line in view
+    uint16_t held = 0;
+    uint64_t held_since = 0, last_rep = 0;
+} g_coll;
+
+// Every car of GTMENU's list (0..177), by country (Japan, UK, USA), then maker, then the game's order.
+const std::vector<CollCar>& coll_list() {
+    static std::vector<CollCar> list;
+    static uint64_t at = ~0ull;
+    if (at == vbl()) return list;
+    at = vbl();
+    std::vector<int> owned(178, 0);
+    int n = mem_r16(GARAGE_N);
+    for (int i = 0; i < n && i < 100; i++) {
+        int id = mem_r16(GARAGE + 96u * (uint32_t)i) & 0xFFF;
+        if (id < 178) owned[(size_t)id]++;
+    }
+    static const char* kOrder = "tnhmaslvcd";
+    std::vector<CollCar> v;
+    for (int i = 0; i < 178; i++) {
+        FeGtCar car = fe_gt_car(i);
+        if (!car.ok || car.code.empty()) continue;
+        char m = car.code[0];
+        int country = m == 'l' || m == 'v' ? 1 : m == 'c' || m == 'd' ? 2 : 0;
+        v.push_back({i, country, car, owned[(size_t)i]});
+    }
+    auto rank = [&](const CollCar& a) {
+        const char* q = strchr(kOrder, a.car.code[0]);
+        return a.country * 100000 + (q ? (int)(q - kOrder) : 99) * 1000 + a.id;
+    };
+    std::stable_sort(v.begin(), v.end(), [&](const CollCar& a, const CollCar& b) { return rank(a) < rank(b); });
+    list = std::move(v);
+    return list;
+}
+
+constexpr int COLL_COLS = 4;
+// A car's place in the grid: its country's section, row and column.
+struct Cell { int sec, row, col; };
+Cell cell_of(const std::vector<CollCar>& l, int i) {
+    int start = i;
+    while (start > 0 && l[(size_t)start - 1].country == l[(size_t)i].country) start--;
+    return {l[(size_t)i].country, (i - start) / COLL_COLS, (i - start) % COLL_COLS};
+}
+int first_of(const std::vector<CollCar>& l, int sec) {
+    for (size_t i = 0; i < l.size(); i++)
+        if (l[i].country == sec) return (int)i;
+    return -1;
+}
+int count_of(const std::vector<CollCar>& l, int sec) {
+    int n = 0;
+    for (const CollCar& c : l) n += c.country == sec;
+    return n;
+}
+// The car at (sec, row, col), the column clamped to the row; -1 when there is no such row.
+int at_cell(const std::vector<CollCar>& l, int sec, int row, int col) {
+    int f = first_of(l, sec), n = count_of(l, sec);
+    if (f < 0 || row < 0 || row * COLL_COLS >= n) return -1;
+    return f + std::min(row * COLL_COLS + col, n - 1);
+}
+int next_sec(const std::vector<CollCar>& l, int sec, int d) {
+    for (int s = sec + d; s >= 0 && s < 3; s += d)
+        if (count_of(l, s)) return s;
+    return -1;
+}
+
+void coll_move(int dir) {   // 0 up, 1 right, 2 down, 3 left, 4 / 5 the previous / next country
+    const std::vector<CollCar>& l = coll_list();
+    if (l.empty()) return;
+    int i = std::clamp(g_coll.cur, 0, (int)l.size() - 1);
+    Cell c = cell_of(l, i);
+    int to = i;
+    if (dir == 1 && i + 1 < (int)l.size()) to = i + 1;
+    if (dir == 3 && i > 0) to = i - 1;
+    if (dir == 0) {
+        to = at_cell(l, c.sec, c.row - 1, c.col);
+        if (to < 0) {
+            int s = next_sec(l, c.sec, -1);
+            to = s < 0 ? i : at_cell(l, s, (count_of(l, s) - 1) / COLL_COLS, c.col);
+        }
+    }
+    if (dir == 2) {
+        to = at_cell(l, c.sec, c.row + 1, c.col);
+        if (to < 0) {
+            int s = next_sec(l, c.sec, 1);
+            to = s < 0 ? i : at_cell(l, s, 0, c.col);
+        }
+    }
+    if (dir == 4 || dir == 5) {
+        int s = next_sec(l, c.sec, dir == 4 ? -1 : 1);
+        if (s >= 0) to = first_of(l, s);
+        else if (dir == 4) to = first_of(l, c.sec);
+    }
+    g_coll.cur = to;
+}
+}  // namespace
+
+// My Home's pointer moves are ours: GARAGE and COLLECTION side by side, the rail
+// (EXIT, MAP, GO RACE, MY HOME) at the left. dir 0 up, 1 right, 2 down, 3 left.
+int gt_race_nav(int dir) {
+    refresh();
+    if (g_kind != K_HOME) return -1;
+    const FeGtPage& p = g_page;
+    int g = link_button(p, "GARAGE.HTM"), t = link_button(p, "TRADE.HTM"), e = exit_of(p);
+    if (g < 0 || t < 0 || e < 0 || e + 3 >= (int)p.btn.size()) return -1;
+    static int last_tile = -1, last_rail = -1;
+    if (last_tile != g && last_tile != t) last_tile = g;
+    if (last_rail < e || last_rail > e + 3) last_rail = e;
+    int cur = (int)mem_r32(LOC_CUR);
+    if (cur >= e && cur <= e + 3) {
+        last_rail = cur;
+        if (dir == 0) return std::max(e, cur - 1);
+        if (dir == 2) return std::min(e + 3, cur + 1);
+        if (dir == 1) return last_tile;
+        return cur;
+    }
+    if (cur == g) {
+        last_tile = g;
+        return dir == 1 ? t : dir == 3 ? last_rail : cur;
+    }
+    if (cur == t) {
+        last_tile = t;
+        return dir == 3 ? g : cur;
+    }
+    return g;
+}
+
+// A button that opens Load & Save (taken out): the rail's last shortcut, My Home's tile.
+bool gt_save_button(int i) {
+    static FeGtPage p;
+    static uint64_t at = ~0ull;
+    static bool ok = false;
+    if (at != vbl()) {
+        at = vbl();
+        p.name.clear();
+        ok = in_gtmenu() && fe_gt_page(p);
+    }
+    if (ok) return i >= 0 && i < (int)p.btn.size() && p.links[(size_t)p.btn[(size_t)i]].to.compare(0, 8, "LOADSAVE") == 0;
+    uint32_t id = mem_r32(SCR_ID) & 0xFFFF;   // the licence classes and machine test: button 7
+    return (id == 8 || id == 0x28) && i == 7;
+}
+
+// Per frame (GTMENU's page set-up): the pointer off Load & Save (a page opens with
+// it on the button nearest the middle: My Home's LOAD & SAVE).
+void gt_race_frame() {
+    int cur = (int)mem_r32(LOC_CUR);
+    if (!gt_save_button(cur)) return;
+    refresh();
+    int to = g_kind == K_HOME ? link_button(g_page, "GARAGE.HTM") : 0;
+    if (to >= 0 && to != cur) gt_put_pointer(to);
+}
+
+bool gt_collection_open() { return g_coll.open; }
+
+// The pad as the game is about to read it (active-low bytes): the Collection
+// opens on My Home's TRADE button (Cross) and takes every button while it is up.
+bool gt_collection_pad(uint8_t& lo, uint8_t& hi) {
+    uint16_t down = (uint16_t)~(lo | (uint16_t)hi << 8);
+    static uint16_t prev = 0;
+    uint16_t edge = down & (uint16_t)~prev;
+    prev = down;
+    if (!in_gtmenu()) {
+        g_coll.open = g_coll.swallow = false;
+        return false;
+    }
+    auto mask = [&] { lo = hi = 0xFF; return true; };
+    if (g_coll.swallow) {   // the button that opened / closed it, until let go
+        if (!down) g_coll.swallow = false;
+        else return mask();
+    }
+    if (!g_coll.open) {
+        if (!(edge & 0x4000)) return false;
+        refresh();
+        if (g_kind != K_HOME || g_page.sel < 0 || g_page.sel >= (int)g_page.links.size() ||
+            g_page.links[(size_t)g_page.sel].to != "TRADE.HTM")
+            return false;
+        g_coll.open = true;
+        g_coll.swallow = true;
+        g_coll.cur = 0;
+        g_coll.first = 0;
+        g_coll.held = 0;
+        return mask();
+    }
+    if (edge & 0x3000) {   // Triangle / Circle: back to My Home
+        g_coll.open = false;
+        g_coll.swallow = true;
+        return mask();
+    }
+    uint64_t now = vbl();
+    uint16_t dirs = down & 0xF0;
+    bool press = false;
+    if (dirs != g_coll.held) {
+        g_coll.held = dirs;
+        g_coll.held_since = now;
+        press = dirs != 0;
+    } else if (dirs && now - g_coll.held_since >= 20 && now != g_coll.last_rep && (now - g_coll.held_since) % 4 == 0) {
+        press = true;
+    }
+    if (press) {
+        g_coll.last_rep = now;
+        coll_move(dirs & 0x10 ? 0 : dirs & 0x20 ? 1 : dirs & 0x40 ? 2 : 3);
+    }
+    if (edge & 0x0400) coll_move(4);   // L1
+    if (edge & 0x0800) coll_move(5);   // R1
+    return mask();
+}
+
 #ifdef GT_HEADLESS_ONLY
 bool gt_race_build(FeCanvas&) { return false; }
 #else
@@ -618,22 +856,7 @@ void card_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col) {
     for (int i = 0; i < 5; i++) c.rect(cx - w * 0.7f + i * w * 0.3f, cy + h * 0.5f, cx - w * 0.55f + i * w * 0.3f, cy + h * 0.86f, d, d);
     c.quad(cx, cy - h * 0.62f, cx + w * 0.3f, cy - h * 0.36f, cx - w * 0.3f, cy - h * 0.36f, cx, cy - h * 0.62f, col, col);
 }
-void trade_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col) {
-    float r = s * 0.36f;
-    // two arrows chasing round
-    for (int k = 0; k < 2; k++) {
-        float a0 = k * 3.14159f + 0.3f;
-        for (int i = 0; i < 10; i++) {
-            float a = a0 + i * 0.25f, b = a + 0.25f;
-            c.line(cx + std::cos(a) * r, cy + std::sin(a) * r, cx + std::cos(b) * r, cy + std::sin(b) * r, s * 0.08f, col);
-        }
-        float a = a0 + 2.5f, tx = cx + std::cos(a) * r, ty = cy + std::sin(a) * r, dx = -std::sin(a), dy = std::cos(a);
-        c.quad(tx + dx * s * 0.16f, ty + dy * s * 0.16f, tx + std::cos(a) * s * 0.12f, ty + std::sin(a) * s * 0.12f,
-               tx - std::cos(a) * s * 0.12f, ty - std::sin(a) * s * 0.12f, tx + dx * s * 0.16f, ty + dy * s * 0.16f, col, col);
-    }
-    c.layer();
-    c.text("2", cx, cy, s * 0.3f, col, col, 0, 0);
-}
+void collection_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col);
 
 void home(FeCanvas& c, const FeGtPage& p) {
     float u = c.u;
@@ -642,13 +865,13 @@ void home(FeCanvas& c, const FeGtPage& p) {
     float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u;
     car_banner(c, x0, 236 * u, x1, 410 * u);
     struct Item { const char* to; const char* name; const char* desc; int icon; };
-    static const Item kItems[3] = {
+    // Load & Save is gone (progress saves itself); TRADE's button opens the Collection
+    static const Item kItems[2] = {
         {"GARAGE.HTM", "GARAGE", "The cars you own: choose the one you drive, look over its specifications.", 0},
-        {"LOADSAVE.HTM", "LOAD & SAVE", "Save your progress to a memory card, or load a saved game.", 1},
-        {"TRADE.HTM", "TRADE", "Trade cars with the garage on a memory card in slot 2.", 2},
+        {"TRADE.HTM", "COLLECTION", "Every car in the game by country: see how many you own on the way to all of them.", 2},
     };
-    float gap = 40 * u, cw = (x1 - x0 - 2 * gap) / 3, y0 = 450 * u, y1 = 900 * u;
-    for (int i = 0; i < 3; i++) {
+    float gap = 40 * u, cw = (x1 - x0 - gap) / 2, y0 = 450 * u, y1 = 900 * u;
+    for (int i = 0; i < 2; i++) {
         const Item& it = kItems[i];
         if (button_of(p, it.to) < 0) continue;
         bool sel = selected(p, it.to);
@@ -658,8 +881,7 @@ void home(FeCanvas& c, const FeGtPage& p) {
         c.disc(cx, cy, 96 * u, sel ? rgba(40, 110, 255, 70) : rgba(255, 255, 255, 16), rgba(255, 255, 255, 0));
         uint32_t ic = sel ? WHITE : SOFT;
         if (it.icon == 0) garage_icon(c, cx, cy, 150 * u, ic);
-        else if (it.icon == 1) card_icon(c, cx, cy, 150 * u, ic);
-        else trade_icon(c, cx, cy, 150 * u, ic);
+        else collection_icon(c, cx, cy, 150 * u, ic);
         c.layer();
         c.text(it.name, a + 36 * u, ty0 + 300 * u, 34 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
         para(c, it.desc, a + 36 * u, ty0 + 352 * u, 20 * u, cw - 72 * u, sel ? SOFT : DIM);
@@ -1436,12 +1658,194 @@ void card_page(FeCanvas& c, const FeGtPage& p, const CardPage& e) {
     }
 }
 
+
+// ---- Collection -------------------------------------------------------------------------
+
+// A shelf of cars on My Home: the COLLECTION tile's picture.
+void collection_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col) {
+    float w = s * 0.5f, h = s * 0.42f;
+    for (int r = 0; r < 2; r++)
+        for (int k = 0; k < 2; k++) {
+            float x0 = cx - w + k * w * 1.04f, y0 = cy - h + r * h * 1.04f, x1 = x0 + w * 0.96f, y1 = y0 + h * 0.96f;
+            c.rrect(x0, y0, x1, y1, s * 0.04f, col, col);
+            uint32_t d = rgba(20, 22, 30);
+            float mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f + h * 0.08f, bw = w * 0.36f;
+            // a small car in profile
+            c.rrect(mx - bw, my - h * 0.1f, mx + bw, my + h * 0.12f, h * 0.06f, d, d);
+            c.rrect(mx - bw * 0.5f, my - h * 0.26f, mx + bw * 0.4f, my - h * 0.06f, h * 0.08f, d, d);
+            c.disc(mx - bw * 0.6f, my + h * 0.13f, h * 0.08f, d, d);
+            c.disc(mx + bw * 0.6f, my + h * 0.13f, h * 0.08f, d, d);
+        }
+}
+
+// A car's picture (tools/hd_cars.py: 560 x 264, the same angle for every car), or the
+// covered car when it is not in the garage, over a soft floor.
+void car_picture(FeCanvas& c, const CollCar& cc, float x0, float y0, float x1, float y1) {
+    float w = x1 - x0, h = y1 - y0, pw = w, ph = w * 264.0f / 560.0f;
+    if (ph > h) { ph = h; pw = h * 560.0f / 264.0f; }
+    float px = (x0 + x1 - pw) * 0.5f, py = y1 - ph;
+    c.disc((x0 + x1) * 0.5f, y1 - ph * 0.1f, pw * 0.42f, rgba(255, 255, 255, cc.owned ? 22 : 10), rgba(255, 255, 255, 0));
+    c.layer();
+    if (cc.owned) c.image("car_" + cc.car.code, px, py, px + pw, py + ph);
+    else c.image("car_covered", px, py, px + pw, py + ph, rgba(255, 255, 255, 235));
+}
+
+float fit_cap(FeCanvas& c, const std::string& s, float cap, float room, int font) {
+    float w = c.text_w(s, cap, font);
+    return w > room ? cap * room / w : cap;
+}
+
+void collection(FeCanvas& c) {
+    float u = c.u;
+    const std::vector<CollCar>& l = coll_list();
+    gt_frame(c, "fe_home", 0.6f, "SIMULATION MODE  /  MY HOME", "COLLECTION");
+    if (l.empty()) return;
+    int cur = std::clamp(g_coll.cur, 0, (int)l.size() - 1);
+    const CollCar& sel = l[(size_t)cur];
+    int have = 0, have_c[3] = {0, 0, 0}, all_c[3] = {0, 0, 0};
+    for (const CollCar& cc : l) {
+        all_c[cc.country]++;
+        if (cc.owned) { have++; have_c[cc.country]++; }
+    }
+    // ---- the summary and the car under the cursor, at the left
+    float lx0 = c.X0 + 96 * u, lx1 = c.X0 + 540 * u, ly0 = 236 * u, ly1 = 900 * u, tx = lx0 + 34 * u, tw = lx1 - lx0 - 68 * u;
+    c.slant(lx0, ly0, lx1, ly1, 0, PANEL, PANEL_D, 1.5f * u);
+    c.rect(lx0, ly0, lx1, ly0 + 6 * u, HOME_C, HOME_D);
+    c.text("CARS COLLECTED", tx, ly0 + 40 * u, 16 * u, DIM, DIM, -1, 1);
+    char b[48];
+    snprintf(b, sizeof b, "%d", have);
+    float nw = c.text(b, tx, ly0 + 92 * u, 54 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2.5f * u);
+    snprintf(b, sizeof b, "/ %d", (int)l.size());
+    c.text(b, tx + nw + 14 * u, ly0 + 100 * u, 26 * u, SOFT, SOFT, -1, 1);
+    int pct = (int)std::floor(100.0 * have / (double)l.size());
+    snprintf(b, sizeof b, "%d%%", pct);
+    c.text(b, lx1 - 34 * u, ly0 + 92 * u, 40 * u, have == (int)l.size() ? rgba(255, 206, 90) : ACCENT, ACCENT_D, 1, 0);
+    float bx1 = lx1 - 34 * u, fx = tx + (bx1 - tx) * (float)have / (float)l.size();
+    c.rrect(tx, ly0 + 130 * u, bx1, ly0 + 142 * u, 6 * u, rgba(255, 255, 255, 34), rgba(255, 255, 255, 24));
+    if (have) c.rrect(tx, ly0 + 130 * u, std::max(fx, tx + 12 * u), ly0 + 142 * u, 6 * u, HOME_C, HOME_D);
+    c.layer();
+    float cy = ly0 + 196 * u;
+    for (int s = 0; s < 3; s++, cy += 52 * u) {
+        if (!all_c[s]) continue;
+        bool on = sel.country == s;
+        if (on) c.rrect(lx0 + 14 * u, cy - 24 * u, lx1 - 14 * u, cy + 24 * u, 8 * u, rgba(40, 110, 255, 60), rgba(40, 110, 255, 30));
+        flag(c, kFlag[s], tx, cy - 13 * u, tx + 40 * u, cy + 13 * u);
+        c.layer();
+        c.text(kCountry[s], tx + 56 * u, cy, 18 * u, on ? WHITE : SOFT, on ? WHITE : SOFT, -1, 1);
+        snprintf(b, sizeof b, "%d / %d", have_c[s], all_c[s]);
+        c.text(b, lx1 - 34 * u, cy, 18 * u, on ? WHITE : DIM, on ? WHITE : DIM, 1, 1);
+    }
+    // the car under the cursor
+    float dy = ly0 + 372 * u;
+    c.rect(tx, dy - 14 * u, lx1 - 34 * u, dy - 12 * u, rgba(255, 255, 255, 30), rgba(255, 255, 255, 30));
+    car_picture(c, sel, tx, dy, lx1 - 34 * u, dy + 186 * u);
+    c.layer();
+    float ny = dy + 220 * u;
+    if (sel.car.logo) {
+        c.disc(lx1 - 58 * u, ny + 10 * u, 26 * u, rgba(250, 251, 255), rgba(206, 212, 226));
+        c.layer();
+        c.logo(sel.car.logo, lx1 - 58 * u, ny + 10 * u, 40 * u);
+        c.layer();
+    }
+    c.text(sel.car.name, tx, ny, fit_cap(c, sel.car.name, 30 * u, tw - 70 * u, 0), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+    c.text(sel.car.grade, tx, ny + 36 * u, fit_cap(c, sel.car.grade, 18 * u, tw - 70 * u, 1), SOFT, SOFT, -1, 1);
+    const uint32_t GOT = rgba(80, 210, 120);
+    if (sel.owned) {
+        snprintf(b, sizeof b, sel.owned > 1 ? "IN YOUR GARAGE  x%d" : "IN YOUR GARAGE", sel.owned);
+        c.text(b, tx, ny + 76 * u, 17 * u, GOT, GOT, -1, 1);
+    } else {
+        c.text("NOT YET OWNED", tx, ny + 76 * u, 17 * u, DIM, DIM, -1, 1);
+    }
+    snprintf(b, sizeof b, "%d HP", (int)std::floor(sel.car.ps * 0.98632));
+    std::string spec = b;
+    snprintf(b, sizeof b, "%d lb", (int)std::floor(sel.car.kg * 2.20462));
+    c.text(spec + "   " + b, lx1 - 34 * u, ny + 76 * u, 17 * u, SOFT, SOFT, 1, 1);
+
+    // ---- the grid: a header per country, then its cars in rows of COLL_COLS
+    float gx0 = c.X0 + 580 * u, gx1 = c.X1 - 96 * u, gy0 = 236 * u, gy1 = 900 * u, gap = 20 * u;
+    float cw = (gx1 - gx0 - gap * (COLL_COLS - 1)) / COLL_COLS, ch = cw * 0.6f, hh = 62 * u;
+    struct Line { int sec, row; float h; };   // row -1: the header
+    std::vector<Line> lines;
+    int cur_line = 0;
+    Cell cc0 = cell_of(l, cur);
+    for (int s = 0; s < 3; s++) {
+        int n = count_of(l, s);
+        if (!n) continue;
+        lines.push_back({s, -1, hh});
+        for (int r = 0; r * COLL_COLS < n; r++) {
+            if (s == cc0.sec && r == cc0.row) cur_line = (int)lines.size();
+            lines.push_back({s, r, ch + gap});
+        }
+    }
+    // keep the cursor's row in view (with its header, on a country's first row)
+    int& first = g_coll.first;
+    first = std::clamp(first, 0, (int)lines.size() - 1);
+    int want_top = cur_line > 0 && lines[(size_t)cur_line - 1].row < 0 ? cur_line - 1 : cur_line;
+    if (want_top < first) first = want_top;
+    for (;;) {
+        float h = 0;
+        for (int k = first; k <= cur_line; k++) h += lines[(size_t)k].h;
+        if (h <= gy1 - gy0 || first >= want_top) break;
+        first++;
+    }
+    float y = gy0;
+    int last = first;
+    for (int k = first; k < (int)lines.size(); k++) {
+        const Line& L = lines[(size_t)k];
+        if (y + L.h - (L.row >= 0 ? gap : 0) > gy1) break;
+        last = k;
+        if (L.row < 0) {
+            flag(c, kFlag[L.sec], gx0 + 4 * u, y + 14 * u, gx0 + 52 * u, y + 46 * u);
+            c.layer();
+            c.text(kCountry[L.sec], gx0 + 70 * u, y + 30 * u, 24 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 1.5f * u);
+            snprintf(b, sizeof b, "%d / %d", have_c[L.sec], all_c[L.sec]);
+            c.text(b, gx1, y + 30 * u, 18 * u, DIM, DIM, 1, 1);
+            c.rect(gx0, y + hh - 8 * u, gx1, y + hh - 6 * u, rgba(255, 255, 255, 40), rgba(255, 255, 255, 40));
+        } else {
+            for (int col = 0; col < COLL_COLS; col++) {
+                int i = first_of(l, L.sec) + L.row * COLL_COLS + col;
+                if (i >= (int)l.size() || l[(size_t)i].country != L.sec) break;
+                const CollCar& car = l[(size_t)i];
+                bool on = i == cur;
+                float x0 = gx0 + col * (cw + gap), x1 = x0 + cw, y1 = y + ch;
+                tile(c, x0, y, x1, y1, on, car.owned ? HOME_C : rgba(70, 76, 92), car.owned ? HOME_D : rgba(40, 44, 56));
+                car_picture(c, car, x0 + 30 * u, y + 10 * u, x1 - 30 * u, y + 10 * u + (cw - 60 * u) * 264.0f / 560.0f);
+                c.layer();
+                float ty = y1 - 48 * u;
+                uint32_t tc = car.owned ? WHITE : DIM;
+                c.text(car.car.name, x0 + 18 * u, ty, fit_cap(c, car.car.name, 20 * u, cw - 36 * u, 0), tc, tc, -1, 0);
+                c.text(car.car.grade, x0 + 18 * u, ty + 27 * u, fit_cap(c, car.car.grade, 14 * u, cw - 80 * u, 1),
+                       car.owned ? SOFT : FAINT, car.owned ? SOFT : FAINT, -1, 1);
+                if (car.owned) {   // a tick in a disc
+                    float bx = x1 - 30 * u, by = ty + 20 * u;
+                    c.disc(bx, by, 13 * u, GOT, rgba(40, 150, 80));
+                    c.line(bx - 6 * u, by, bx - 1 * u, by + 5 * u, 3 * u, WHITE);
+                    c.line(bx - 1 * u, by + 5 * u, bx + 7 * u, by - 5 * u, 3 * u, WHITE);
+                    if (car.owned > 1) {
+                        c.layer();
+                        snprintf(b, sizeof b, "x%d", car.owned);
+                        c.text(b, bx - 20 * u, by, 14 * u, GOT, GOT, 1, 1);
+                    }
+                }
+            }
+        }
+        y += L.h;
+    }
+    // more above / below
+    auto chevron = [&](float cx, float yy, int d) {
+        c.quad(cx - 16 * u, yy, cx, yy + d * 12 * u, cx + 16 * u, yy, cx, yy + d * 6 * u, SOFT, SOFT);
+    };
+    float mx = (gx0 + gx1) * 0.5f;
+    if (first > 0) chevron(mx, gy0 - 14 * u, -1);
+    if (last + 1 < (int)lines.size()) chevron(mx, gy1 + 10 * u, 1);
+    c.footer({{2, "Move"}, {1, "Back"}});
+}
 }  // namespace
 
 bool gt_race_build(FeCanvas& c) {
     refresh();
     switch (g_kind) {
-    case K_HOME: home(c, g_page); return true;
+    case K_HOME: if (g_coll.open) collection(c); else home(c, g_page); return true;
     case K_GARAGE: garage(c, g_page); return true;
     case K_GCAR: garage_car(c, g_page); return true;
     case K_GTF: gtf(c, g_page); return true;
