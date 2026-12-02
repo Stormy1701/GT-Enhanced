@@ -84,8 +84,10 @@ std::vector<int> chain(int first) {
     return out;
 }
 
-struct Fd { bool open = false; std::vector<int> blocks; uint32_t pos = 0, size = 0; };
+struct Fd { bool open = false; std::vector<int> blocks; uint32_t pos = 0, size = 0; std::string name; };
 Fd fds[16];
+bool gt_synced;   // the game read or wrote its GT save this session (autosave.cpp)
+void note_io(const Fd& f) { if (f.name == "BASCUS-94194GT") gt_synced = true; }
 
 int dir_iter;          // for firstfile/nextfile
 std::string dir_pattern;
@@ -162,6 +164,7 @@ int mc_open(const std::string& full, uint32_t mode) {
     fds[fd].blocks = chain(first);
     fds[fd].pos = 0;
     fds[fd].size = (uint32_t)fds[fd].blocks.size() * BLOCK;
+    fds[fd].name = name;
     return fd;
 }
 
@@ -176,6 +179,7 @@ int mc_read(int fd, uint32_t buf, uint32_t len) {
     Fd& f = fds[fd];
     uint32_t n = 0;
     for (; n < len && f.pos < f.size; n++, f.pos++) mem_w8(buf + n, *fd_byte(f, f.pos));
+    if (n) note_io(f);
     return (int)n;
 }
 
@@ -184,6 +188,7 @@ int mc_write(int fd, uint32_t buf, uint32_t len) {
     Fd& f = fds[fd];
     uint32_t n = 0;
     for (; n < len && f.pos < f.size; n++, f.pos++) *fd_byte(f, f.pos) = (uint8_t)mem_r8(buf + n);
+    if (n) note_io(f);
     save();
     return (int)n;
 }
@@ -272,9 +277,12 @@ bool mc_host_write(const std::string& name, const uint8_t* data, size_t len) {
         memset(dst, 0, BLOCK);
         if (n) memcpy(dst, data + off, n);
     }
+    if (name == "BASCUS-94194GT") gt_synced = true;
     save();
     return true;
 }
+
+bool mc_gt_file_synced() { return gt_synced; }
 
 const std::string& mc_path() { return path; }
 

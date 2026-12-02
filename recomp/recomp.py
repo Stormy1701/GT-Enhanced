@@ -51,6 +51,11 @@ HOOKS = {
     "gtmenu": {
         0x80028B18: "hook_gt_map_input",       # (pad, ?) GT mode town map: per-frame input (front_end.cpp HD town map)
         0x8001B93C: "hook_gt_page",            # (page) a screen's page set-up: buttons, pointer to the middle (gt_screens.cpp)
+        # Autosave (runtime/autosave.cpp): the save block's garage counters, RAM form <-> card form in place
+        0x80010154: "hook_garage_in",          # () garage counters -1: the block as the menus use it
+        0x800101AC: "hook_garage_out",         # () garage counters +1: the block as the card / GTMAIN hold it
+        0x800127A0: "hook_save_unpack",        # (file data) a loaded save into the block (counters -1)
+        0x8001274C: "hook_garage_dec",         # (block) counters -1 in a block (the save block itself on entry from GTOS)
     },
     "gtmain": {
         0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one

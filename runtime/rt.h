@@ -160,7 +160,7 @@ struct HostConfig {
     bool open_pits = true;        // pit entries open (gt_pits.cpp)
     bool stable_braking = true;   // player's car: braking / lift-off weight shift softened for grip (gt_controls.cpp)
     bool auto_repair = false;     // pit stop repairs every zone at once
-    bool autosave = true;         // championship progress written to the memory card
+    bool autosave = true;         // progress written to the memory card as it changes (autosave.cpp)
     bool full_detail_cars = true; // opponents' cars use the near model at every distance
     bool full_mirror = true;      // rear-view mirror draws the whole sky (dome, distant hills / skyline)
     int vibration = 100;          // rumble strength, percent (0 = off)

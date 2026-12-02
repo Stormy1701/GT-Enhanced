@@ -29,3 +29,5 @@ void host_request_quit();
 // A short message shown for a few seconds (e.g. "Progress saved").
 void ui_toast(const std::string& text);
 void ui_toast_tick();                      // per presented frame
+// Autosave confirmation card in the lower right (autosave.cpp).
+void ui_save_popup(const std::string& title, const std::string& detail);

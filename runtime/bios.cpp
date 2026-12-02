@@ -480,7 +480,7 @@ static void b0(CPU* c, uint32_t fn) {
     case 0x33: v0 = (uint32_t)mc_lseek((int)a0, (int32_t)a1, (int)a2); break;
     case 0x34: v0 = (uint32_t)mc_read((int)a0, a1, a2); if ((int)v0 >= 0) card_complete(0); break;
     case 0x35: v0 = (uint32_t)mc_write((int)a0, a1, a2); if ((int)v0 >= 0) card_complete(0);
-        rt_log(LOG_BIOS, "write(fd %d, %u bytes) = %d", (int)a0, a2, (int)v0); break;
+        rt_log(LOG_BIOS, "write(fd %d, %08x, %u bytes) = %d ra=%08x", (int)a0, a1, a2, (int)v0, c->r[31]); break;
     case 0x36: v0 = (uint32_t)mc_close((int)a0); break;
     case 0x3F: rt_log(LOG_BIOS, "[puts] %s", read_cstr(a0).c_str()); break;
     case 0x41: v0 = mc_format() ? 1 : 0; rt_log(LOG_BIOS, "format(\"%s\")", read_cstr(a0).c_str()); break;

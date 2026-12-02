@@ -28,6 +28,7 @@ const char* kDefaultIni = R"INI(; Gran Turismo recomp settings
 ; search next to the exe and up to two folders above it (plus their subfolders).
 disc=
 arcade_extra_courses=1   ; Arcade courses 9-11: Special Stage Route 11, Autumn Ring Mini, Sunset Coast Road
+autosave=1               ; write the memory card save as progress is made, with a "Progress saved" card
 smart_ai=1               ; opponents spread over the road, brake safer and race you (pass, leave room, defend); 0 = the game's own
 unlock_all=1             ; Arcade: every course and every maker's cars open (the memory card save is not changed)
 open_pits=1              ; pit lanes open in every race, pit stops for fresh tyres in Custom Race; 0 = the game's closed pit entries

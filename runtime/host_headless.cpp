@@ -67,6 +67,8 @@ void headless_frame() {
     frame_no++;
     void trophies_tick();
     trophies_tick();
+    void autosave_tick();
+    autosave_tick();
     // Debug: GT_RAMDUMP=F1,F2,... writes main RAM to ram_<F>.bin at those frames.
     if (const char* e = getenv("GT_RAMDUMP")) {
         for (const char* p = e; *p;) {
@@ -171,4 +173,5 @@ void host_pad_read(int port, uint8_t* out, int maxlen, int* len) { headless_pad_
 #ifdef GT_HEADLESS_ONLY
 void input_pad_motors(uint8_t, uint8_t) {}
 void gameplay_notify(const std::string& t) { rt_log(0, "%s", t.c_str()); }
+void ui_save_popup(const std::string& title, const std::string& detail) { rt_log(0, "%s: %s", title.c_str(), detail.c_str()); }
 #endif
