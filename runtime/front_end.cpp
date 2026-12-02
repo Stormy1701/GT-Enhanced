@@ -286,6 +286,8 @@ int detect_base() {
 int g_hold = 0;                      // 1 into GT mode, 2 out to the title
 uint64_t g_hold_from = 0;
 int g_last_base = FE_NONE, g_last_cursor = -1;
+uint64_t g_gtmenu_shown = ~0ull;     // a redrawn GTMENU screen (map or page) was last detected
+std::vector<FeOp> g_keep_ops;        // and the frame built for it (fe_build)
 
 int detect() {
     int s = detect_base();
@@ -296,6 +298,7 @@ int detect() {
         if (hlog && s != last) rt_log(0, "fe base %d -> %d at %llu mod '%s'", last, s, (unsigned long long)now, module());
         last = s;
     }
+    if (s == FE_GT_HOME || s == FE_GTSCR) g_gtmenu_shown = now;
     if (s != FE_NONE) {
         g_hold = 0;
         g_last_base = s;
@@ -308,6 +311,11 @@ int detect() {
         if (g_hold) g_hold_from = now;
     }
     g_last_base = FE_NONE;
+    // GTMENU changes page in steps (the screen id, then the button table, then
+    // what it draws), so for a few frames neither page is recognised: keep the
+    // last one up over that instead of the game's own screen (map <-> home:
+    // 7 and 16 frames).
+    if (!g_hold && g_gtmenu_shown != ~0ull && now - g_gtmenu_shown <= 30 && !strcmp(module(), "gtmenu")) return FE_KEEP;
     if (!g_hold) return FE_NONE;
     const char* m = module();
     static std::string mod;
@@ -369,6 +377,8 @@ bool fe_showroom_screen() {
 void fe_vblank() {
     debug_makers();
     if (strcmp(module(), "gtmenu") == 0) gt_screens_vblank();
+    // TEMP (testing): unlimited credits in GT mode. Remove before release.
+    if (strcmp(module(), "gtmenu") == 0 && mem_r32(GT_CREDITS) < 50000000u) mem_w32(GT_CREDITS, 99999999u);
     static std::string last;
     if (last != module()) {
         last = module();
@@ -610,6 +620,12 @@ bool fe_build(std::vector<FeOp>&, int, int) { return false; }
 using namespace fe;
 
 FeCanvas::FeCanvas(std::vector<FeOp>& o, int w, int h) : ops(&o), W((float)w), H((float)h) {
+    // narrower than 16:9 (a resized window): lay out in a 16:9 band, so nothing
+    // runs off the sides; fe_build moves it down to the middle of the output
+    if (W * 9.0f < H * 16.0f) {
+        H = W * 9.0f / 16.0f;
+        OY = ((float)h - H) * 0.5f;
+    }
     u = H / 1080.0f;
     float bw = std::min(W, H * 16.0f / 9.0f);
     X0 = (W - bw) * 0.5f;
@@ -725,8 +741,8 @@ void FeCanvas::sprite(float sx0, float sy0, float sx1, float sy1, float dx0, flo
 void FeCanvas::backdrop(const char* img, float dim) {
     // fallback colour under the art (and the whole picture when the art is missing)
     rect(0, 0, W, H, rgba(20, 24, 34), rgba(4, 5, 8));
-    // the art covers the output, cropped to its aspect (16:9 images)
-    float iw = H * 16.0f / 9.0f, ih = H;
+    // the art covers the whole output, cropped to its aspect (16:9 images)
+    float iw = (H + 2 * OY) * 16.0f / 9.0f, ih = H + 2 * OY;
     if (iw < W) { iw = W; ih = W * 9.0f / 16.0f; }
     image(img, (W - iw) * 0.5f, (H - ih) * 0.5f, (W + iw) * 0.5f, (H + ih) * 0.5f);
     if (dim > 0) rect(0, 0, W, H, rgba(0, 0, 0, (int)(dim * 255)), rgba(0, 0, 0, (int)(dim * 255)));
@@ -1282,7 +1298,7 @@ void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string
     // backdrop: a slow zoom and drift across the art
     c.rect(0, 0, c.W, c.H, rgba(10, 12, 18), rgba(2, 3, 5));
     {
-        float iw = c.H * 16.0f / 9.0f, ih = c.H;
+        float iw = (c.H + 2 * c.OY) * 16.0f / 9.0f, ih = c.H + 2 * c.OY;
         if (iw < c.W) { iw = c.W; ih = c.W * 9.0f / 16.0f; }
         float z = 1.0f / (1.06f + 0.04f * (float)std::sin(t * 0.05));
         float cx = 0.5f + 0.02f * (float)std::sin(t * 0.031), cy = 0.5f + 0.012f * (float)std::cos(t * 0.027);
@@ -1860,9 +1876,36 @@ std::vector<std::string> fe_wrap(const std::string& s, float cap, float width) {
 std::string fe_upper(std::string s) { return upper(std::move(s)); }
 std::string fe_credits_text(uint32_t cr) { return credits_text(cr); }
 
+// On an output narrower than 16:9 the screens were laid out in a 16:9 band
+// (FeCanvas): move it down to the middle, and stretch fills and panels that
+// reach the band's top or bottom (backdrop dims, header / footer shading,
+// side panels) out to the output's edges.
+static void fe_place_band(FeCanvas& c) {
+    if (c.OY <= 0) return;
+    const float oy = c.OY, H = c.H, e = 0.5f;
+    auto edge = [&](float& y) { if (y <= e) y = -oy; else if (y >= H - e) y = H + oy; };
+    for (FeOp& op : *c.ops) {
+        for (UiItem& it : op.ui) {
+            if (it.kind == UiItem::RECT) { edge(it.y0); edge(it.y1); }
+            if (it.kind == UiItem::QUAD)
+                for (size_t i = 1; i < it.pts.size(); i += 2) edge(it.pts[i]);
+            it.y0 += oy;
+            it.y1 += oy;
+            for (size_t i = 1; i < it.pts.size(); i += 2) it.pts[i] += oy;
+        }
+        if (op.kind != FeOp::UI) { op.d[1] += oy; op.d[3] += oy; }
+    }
+}
+
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     int s = fe_screen();
     if (s == FE_NONE) return false;
+    if (s == FE_KEEP) {
+        // the held frame without what comes from the game's frame buffer now (the next page)
+        for (const FeOp& op : g_keep_ops)
+            if (op.kind == FeOp::UI || op.kind == FeOp::IMAGE) ops.push_back(op);
+        return !ops.empty();
+    }
     FeCanvas c(ops, out_w, out_h);
     switch (s) {
     case FE_ARCADE: arcade_menu(c); break;
@@ -1870,7 +1913,11 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_MAKER: maker_screen(c); break;
     case FE_CAR: car_screen(c); break;
     case FE_COURSE: course_screen(c); break;
-    case FE_CUSTOM: return custom_race_fe_build(c);
+    case FE_CUSTOM: {
+        bool on = custom_race_fe_build(c);
+        if (on) fe_place_band(c);
+        return on;
+    }
     case FE_LOADING: game_loading(c); break;
     case FE_TITLE: title_screen(c); break;
     case FE_GT_HOME: gt_home(c); break;
@@ -1888,6 +1935,8 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_GTPRE: gt_prerace_build(c); break;
     default: return false;
     }
+    fe_place_band(c);
+    if (s == FE_GT_HOME || s == FE_GTSCR) g_keep_ops = ops;
     return true;
 }
 #endif

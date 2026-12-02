@@ -124,6 +124,7 @@ HOOKS = {
         0x80038FF8: "hook_post_test",       # (ot, x, y, ?, alpha) licence post-test screen
         0x8003844C: "hook_prize",           # (ot, x, y, ?, alpha) "GOLD PRIZE!" after a licence test passed
         0x8003B91C: "hook_list_input",      # (menu, pad) GTMAIN list menu input -> -1 none, -2 back, else the item
+        0x80029F08: "hook_lic_award",       # () licence award check: time vs bronze / silver / gold
         0x800298F0: "hook_brief_input",     # () licence briefing input: 0 none, 1 start the test, 2 (unused) back
         # GT mode's car settings before a race (runtime/gt_prerace.cpp)
         0x8004BD78: "hook_parts_table",     # (ot, table, x, y, ?, ?, alpha, row mode) Parts Settings / Change Parts table

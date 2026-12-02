@@ -58,6 +58,7 @@ full_detail_cars=1       ; 1 = cars keep their full-detail model and wheels at a
 full_mirror=1            ; 1 = the rear-view mirror draws the sky dome and distant hills like the main view
 hd_sky=1                 ; HD race skies (hd/sky_<course>.png from tools/hd_sky.py)
 hd_hills=1               ; HD distant hills (hd/hill_*.png from tools/hd_hills.py)
+menu_ssaa=2              ; menu car models: supersampling (anti-aliasing) factor per axis, 1..4; 0 = off
 menu_art=1               ; HD front-end art (hd/<hash>.png from tools/hd_menu.py): title items, Arcade menus
 
 [input]

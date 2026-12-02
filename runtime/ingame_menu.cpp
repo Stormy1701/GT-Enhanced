@@ -175,7 +175,8 @@ void ingame_menu_build() {
     g_ui.clear();
     int W, H;
     ui_output_size(W, H);
-    float u = H / 1080.0f;   // layout unit: 1 px at 1080p
+    // layout unit: 1 px at 1080p, smaller in a window too narrow for the panel
+    float u = std::min(H / 1080.0f, W / 1240.0f);
     if (open_) {
         std::vector<Row> rs = rows();
         add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 150), rgba(0, 0, 0, 190));

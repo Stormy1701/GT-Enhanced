@@ -111,6 +111,16 @@
       "defaults": { "video/texture_filter": "1" }
     },
     {
+      "id": "menu_aa", "label": "Menu anti-aliasing", "group": "Video",
+      "help": "Car models in the menus are rendered at a higher resolution and smoothed.",
+      "choices": [
+        { "label": "On", "set": { "video/menu_ssaa": "2" } },
+        { "label": "High", "set": { "video/menu_ssaa": "3" } },
+        { "label": "Off", "set": { "video/menu_ssaa": "0" } }
+      ],
+      "defaults": { "video/menu_ssaa": "2" }
+    },
+    {
       "id": "cars", "label": "Opponent car detail", "group": "Video",
       "help": "Full detail keeps every car's near model at any distance.",
       "advanced": true,

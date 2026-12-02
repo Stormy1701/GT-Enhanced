@@ -350,9 +350,71 @@ bool gt_hud_screen_packet(uint32_t pkt) {
     return false;
 }
 
+// Licence test target times (gold, silver, bronze; ms), as the award check at
+// 0x80029F08 takes them when the test ends: race mode 0x800CB825 == 4, the test
+// (class 0x800CB828, test 0x800CB829) has bronze at +4 of its 24-byte entry in
+// the table *(0x8008FB1C + 4 * class); silver and gold are +40 / +12 of its
+// 224-byte record block (the "G.T.GOLD" / "G.T.SILVER" entries) at 0x800C77DC + 1792 * class + 224 * test (0: the next
+// lower award's time). All zero when not in a licence test.
+//
+// The enhanced handling makes the cars a little slower than the targets were
+// set for, so every target is LIC_SLACK ms more lenient: the award check runs
+// with the bronze time and the built-in "G.T." records raised by it (and put
+// back straight after, so nothing saved changes), and the HUD shows the same.
+// A record of the player's own in those slots is left as it is.
+namespace {
+constexpr uint32_t LIC_SLACK = 500;
+uint32_t lic_targets[3];
+
+// the addresses of this test's bronze, silver and gold times (0: none)
+bool licence_slots(uint32_t& bronze, uint32_t& silver, uint32_t& gold) {
+    if (mem_r8(0x800CB825u) != 4) return false;
+    uint32_t cls = mem_r8(0x800CB828u), test = mem_r8(0x800CB829u);
+    if (cls > 2 || test > 7) return false;
+    uint32_t tab = mem_r32(0x8008FB1Cu + 4 * cls);
+    if (!ram_ptr(tab)) return false;
+    uint32_t rec = 0x800C77DCu + 1792 * cls + 224 * test;
+    bronze = tab + 24 * test + 4;
+    silver = read_str(rec + 28, 12).rfind("G.T.", 0) == 0 ? rec + 40 : 0;
+    gold = read_str(rec, 12).rfind("G.T.", 0) == 0 ? rec + 12 : 0;
+    return true;
+}
+
+// sign +1: loosen the targets for the award check; -1: put them back
+void licence_slack(int sign) {
+    uint32_t b, s, g;
+    if (!licence_slots(b, s, g)) return;
+    for (uint32_t a : {b, s, g})
+        if (a && mem_r32(a)) mem_w32(a, mem_r32(a) + (uint32_t)(sign * (int)LIC_SLACK));
+}
+
+void licence_targets(uint32_t out[3]) {
+    out[0] = out[1] = out[2] = 0;
+    uint32_t b, s, g;
+    if (!licence_slots(b, s, g)) return;
+    uint32_t cls = mem_r8(0x800CB828u), test = mem_r8(0x800CB829u);
+    uint32_t rec = 0x800C77DCu + 1792 * cls + 224 * test;
+    auto slack = [](uint32_t a) { return a && mem_r32(a) ? LIC_SLACK : 0u; };
+    uint32_t bronze = mem_r32(b) + slack(b), silver = mem_r32(rec + 40) + slack(s), gold = mem_r32(rec + 12) + slack(g);
+    if (!silver) silver = bronze;
+    if (!gold) gold = silver;
+    if (!bronze || bronze > 3600000u || gold > bronze || silver > bronze) return;   // not a plausible set
+    out[0] = gold;
+    out[1] = silver;
+    out[2] = bronze;
+    static const bool log = getenv("GT_TEXTLOG") != nullptr;
+    static uint32_t logged = ~0u;
+    if (log && logged != (cls << 8 | test)) {
+        logged = cls << 8 | test;
+        rt_log(0, "licence %u-%u targets: gold %u silver %u bronze %u", cls, test + 1, gold, silver, bronze);
+    }
+}
+}  // namespace
+
 void gt_hud_commit(uint64_t) {
     shown = std::move(building);
     building = Frame{};
+    licence_targets(lic_targets);
 }
 
 // ---- text capture -------------------------------------------------------------
@@ -408,8 +470,90 @@ extern "C" void hook_text_string(CPU* c, RecompFunc orig) {
 
 // ---- HUD elements -------------------------------------------------------------
 
-extern "C" void hook_hud_total(CPU* c, RecompFunc orig) { element(c, orig, R_TOTAL); }
-extern "C" void hook_hud_laptime(CPU* c, RecompFunc orig) { element(c, orig, R_LAPTIME); }
+// Licence tests (race mode 0x800CB825 == 4) are one lap, so the total time
+// (0x8002D8C0 at y 16) only repeats the lap time: it is hidden, the lap time
+// (0x8002D9F8, y 38) moves up to its place and the player's record for the
+// test (the best of its 8 records, 28-byte entries {name 12, ms u32} in the block
+// at 0x800C77DC + 1792 * class + 224 * test, leaving out the built-in
+// "G.T.GOLD" / "G.T.SILVER"; dashes when none) is printed under it with the
+// lap time's own calls, so it looks the same with or without the HD HUD.
+namespace {
+bool in_licence() { return mem_r8(0x800CB825u) == 4; }
+
+uint32_t licence_record() {
+    uint32_t cls = mem_r8(0x800CB828u), test = mem_r8(0x800CB829u);
+    if (cls > 2 || test > 7) return 0;
+    uint32_t rec = 0x800C77DCu + 1792 * cls + 224 * test, best = 0;
+    for (int i = 0; i < 8; i++) {
+        uint32_t ms = mem_r32(rec + 28 * i + 12);
+        if (read_str(rec + 28 * i, 12).rfind("G.T.", 0) == 0) continue;   // the built-in award times
+        if (ms && ms < 3600000u && (!best || ms < best)) best = ms;
+    }
+    return best;
+}
+
+RecompFunc lap_orig;
+uint32_t lap_record;
+
+void laptime_and_record(CPU* c) {
+    uint32_t ot = c->r[4], x = c->r[5], y = c->r[6];
+    lap_orig(c);
+    uint32_t saved[32];
+    std::copy(c->r, c->r + 32, saved);
+    uint32_t sp = c->r[29] - 64;
+    c->r[29] = sp;
+    const char label[] = "Record";
+    for (uint32_t i = 0; i < sizeof label; i++) mem_w8(sp + 16 + i, (uint8_t)label[i]);
+    auto call = [&](uint32_t fn) { c->r[31] = 0x8002DADCu; rt_call(c, fn); c->r[29] = sp; };
+    c->r[4] = 1;                       // font 1
+    call(0x8006C770u);
+    c->r[4] = 16512;                   // the lap time's colour
+    call(0x8006C854u);
+    c->r[4] = ot; c->r[5] = x; c->r[6] = y + 22; c->r[7] = sp + 16;
+    call(0x8006C9F0u);
+    if (lap_record) {
+        c->r[4] = sp + 32; c->r[5] = lap_record;
+        call(0x8006CA30u);             // "m:ss:mmm"
+    } else {
+        const char none[] = " -:--:---";   // the time's layout (it starts with a space)   // no time of the player's yet
+        for (uint32_t i = 0; i < sizeof none; i++) mem_w8(sp + 32 + i, (uint8_t)none[i]);
+    }
+    c->r[4] = ot; c->r[5] = x; c->r[6] = y + 32; c->r[7] = sp + 32;
+    call(0x8006C700u);
+    std::copy(saved, saved + 32, c->r);
+}
+}  // namespace
+
+// 0x80029F08 (): the licence award check as the test ends (time 0x800BF55C
+// against the targets; it only reads them)
+extern "C" void hook_lic_award(CPU* c, RecompFunc orig) {
+    licence_slack(+1);
+    static const bool log = getenv("GT_TEXTLOG") != nullptr;
+    uint32_t b, s, g;
+    if (log && licence_slots(b, s, g))
+        rt_log(0, "licence award check: time %u bronze %u silver %u gold %u", mem_r32(0x800BF55Cu), mem_r32(b),
+               s ? mem_r32(s) : 0, g ? mem_r32(g) : 0);
+    orig(c);
+    licence_slack(-1);
+    if (log) rt_log(0, "licence award: pass %d award %d", (int8_t)mem_r8(0x8008F8D7u), mem_r8(0x8008F8D8u));
+}
+
+extern "C" void hook_hud_total(CPU* c, RecompFunc orig) {
+    if (in_licence() && !g_capture_clean) {
+        uint32_t ot = c->r[4], head = ram_ptr(ot) ? mem_r32(ot) : 0;
+        orig(c);
+        if (ram_ptr(ot)) mem_w32(ot, head);   // drawn into nothing
+        return;
+    }
+    element(c, orig, R_TOTAL);
+}
+extern "C" void hook_hud_laptime(CPU* c, RecompFunc orig) {
+    if (!in_licence()) { element(c, orig, R_LAPTIME); return; }
+    c->r[6] -= 22;   // the total time's place
+    lap_orig = orig;
+    lap_record = licence_record();
+    element(c, laptime_and_record, R_LAPTIME);
+}
 extern "C" void hook_hud_record(CPU* c, RecompFunc orig) { element(c, orig, R_RECORD); }
 extern "C" void hook_hud_fastest(CPU* c, RecompFunc orig) { element(c, orig, R_FASTEST); }
 extern "C" void hook_hud_lap(CPU* c, RecompFunc orig) { element(c, orig, R_LAP); }
@@ -737,6 +881,31 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
             label(b, x, ORANGE_T, ORANGE_B);
         } else if (ps == 0) {
             label(pct >= 0 ? "New tyres" : "Tank full", x, WHITE, WHITE_B);
+        }
+    }
+    // Licence test: the gold / silver / bronze target times in the bottom
+    // left, each behind the licence screens' trophy in its metal, in the HUD's orange.
+    if (lic_targets[2] && f.tach.on) {
+        void gt_trophy_items(std::vector<UiItem>& out, int award, float cx, float cy, float s);   // gt_screens.cpp
+        float nx = 16.0f + (float)edge_shift(16), ox = origin(nx);
+        for (int i = 0; i < 3; i++) {
+            float y = 196.0f + 12.0f * (float)i;
+            gt_trophy_items(out, 3 - i, ox + (nx + 4.5f) * s, vy + y * s, 11.0f * s);
+            uint32_t ms = lic_targets[i];
+            char b[24];
+            snprintf(b, sizeof b, "%u'%02u.%03u", ms / 60000, ms / 1000 % 60, ms % 1000);
+            UiItem it;
+            it.kind = UiItem::TEXT;
+            it.x0 = ox + (nx + 13.0f) * s;
+            it.y0 = vy + y * s;
+            it.r = 6.8f * s;
+            it.align = -1;
+            it.c0 = ORANGE_T;
+            it.c1 = ORANGE_B;
+            it.outline = 0.85f * s;
+            it.oc = BLACK;
+            it.text = b;
+            out.push_back(it);
         }
     }
     // results bars: a box touching a screen edge runs to that edge of the picture

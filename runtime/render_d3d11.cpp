@@ -41,6 +41,11 @@ cbuffer Present : register(b0) {
     int4   disp;         // display x, y, w, h (native VRAM units) for 24-bit
     float4 scale;        // sx, sy, mode (0 rt, 1 24bit), unused
 };
+// The VRAM window the target covers: the full 1024x512 for the VRAM-shaped
+// target, the frame buffers alone for the supersampled front-end layer.
+cbuffer Window : register(b1) {
+    float4 vwin;         // VRAM x, y, w, h
+};
 Texture2D<uint> vram : register(t0);
 Texture2D<float4> rt : register(t1);
 Texture2D<float> font : register(t2);     // HD text: vector font coverage atlas
@@ -68,8 +73,8 @@ struct PSIn {
 
 PSIn vs_main(VSIn i) {
     PSIn o;
-    float x = i.pos.x / 1024.0 * 2.0 - 1.0;
-    float y = 1.0 - i.pos.y / 512.0 * 2.0;
+    float x = (i.pos.x - vwin.x) / vwin.z * 2.0 - 1.0;
+    float y = 1.0 - (i.pos.y - vwin.y) / vwin.w * 2.0;
     o.pos = float4(x * i.w, y * i.w, 0.0, i.w);
     o.col = i.col;
     o.uv = i.uv;
@@ -227,7 +232,21 @@ float4 fs_ps(FSOut i) : SV_Target {
         return float4(r / 255.0, g / 255.0, bl / 255.0, 1);
     }
     float2 uv = lerp(src_rect.xy, src_rect.zw, i.uv);
-    if (scale.w > 0.5) return rt.SampleLevel(lin, uv, 0);   // front end: the 3D layer, premultiplied
+    if (scale.w > 0.5) {
+        // front end: the 3D layer, premultiplied. Drawn from the supersampled
+        // layer, several source texels fall in each output pixel: average a
+        // grid of bilinear taps over the pixel's footprint (anti-aliasing).
+        float tw, th;
+        rt.GetDimensions(tw, th);
+        float2 fu = abs(ddx(uv)) + abs(ddy(uv));
+        float2 fp = fu * float2(tw, th);
+        int nx = (int)clamp(ceil(fp.x), 1.0, 4.0), ny = (int)clamp(ceil(fp.y), 1.0, 4.0);
+        float4 sum = 0;
+        for (int b = 0; b < ny; b++)
+            for (int a = 0; a < nx; a++)
+                sum += rt.SampleLevel(lin, uv + fu * float2((a + 0.5) / nx - 0.5, (b + 0.5) / ny - 0.5), 0);
+        return sum / (nx * ny);
+    }
     return float4(rt.SampleLevel(lin, uv, 0).rgb, 1);
 }
 )HLSL";
@@ -268,6 +287,21 @@ public:
     ID3D11RenderTargetView* rt_rtv = nullptr;
     ID3D11ShaderResourceView* rt_srv = nullptr;
     ID3D11Texture2D* tmp_tex = nullptr;
+    ID3D11Buffer* win_full = nullptr;   // vwin = the whole VRAM (the VRAM-shaped target, front-end ops)
+    ID3D11Buffer* win_ss = nullptr;     // vwin = the supersampled layer's window
+    // Front-end screens: the game's frame buffers also drawn into their own
+    // target at a higher scale than the VRAM-shaped one (video.menu_ssaa x the
+    // largest enlargement of the redrawn screens), so the 3D layer (cars on
+    // their turntables) is supersampled and filtered down when composed.
+    ID3D11Texture2D* ss_tex = nullptr;
+    ID3D11RenderTargetView* ss_rtv = nullptr;
+    ID3D11ShaderResourceView* ss_srv = nullptr;
+    ID3D11Texture2D* ss_tmp = nullptr;
+    bool ss_on = false;
+    int ss_wx = 0, ss_wy = 0, ss_ww = 0, ss_wh = 0;   // VRAM window
+    int ss_tw = 0, ss_th = 0;                         // texture size
+    float ss_kx = 1, ss_ky = 1;                       // target px per VRAM px
+    int ss_ssaa = 2, ss_idle = 0;
     ID3D11Texture2D* vram_tex = nullptr;
     ID3D11ShaderResourceView* vram_srv = nullptr;
     ID3D11Buffer* vb = nullptr;
@@ -489,6 +523,20 @@ public:
         cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         dev->CreateBuffer(&cbd, nullptr, &cb);
+        {
+            D3D11_BUFFER_DESC wd{};
+            wd.ByteWidth = 16;
+            wd.Usage = D3D11_USAGE_IMMUTABLE;
+            wd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            float full[4] = {0, 0, 1024, 512};
+            D3D11_SUBRESOURCE_DATA sd{full, 0, 0};
+            dev->CreateBuffer(&wd, &sd, &win_full);
+            wd.Usage = D3D11_USAGE_DYNAMIC;
+            wd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            dev->CreateBuffer(&wd, nullptr, &win_ss);
+            ctx->VSSetConstantBuffers(1, 1, &win_full);
+        }
+        ss_ssaa = std::clamp(config_int("video.menu_ssaa", 2), 0, 4);
 
         auto compile = [&](const char* entry, const char* target, ID3DBlob** out) {
             ID3DBlob* err = nullptr;
@@ -1087,6 +1135,7 @@ public:
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->IASetVertexBuffers(0, 1, &vb, &stride, &off);
         ctx->VSSetShader(vs, nullptr, 0);
+        ctx->VSSetConstantBuffers(1, 1, &win_full);
         ctx->PSSetShader(ps, nullptr, 0);
         if (menu_hd && !font_srv) font_srv = overlay.font(ctx);
         ID3D11ShaderResourceView* srvs[3] = {vram_srv, nullptr, font_srv};
@@ -1122,9 +1171,169 @@ public:
             ctx->RSSetScissorRects(1, &b.scissor);
             ctx->Draw(b.count, b.start);
         }
+        if (ss_on) {   // again into the supersampled front-end layer
+            ctx->VSSetConstantBuffers(1, 1, &win_ss);
+            D3D11_VIEWPORT vp{0, 0, (float)ss_tw, (float)ss_th, 0, 1};
+            ctx->RSSetViewports(1, &vp);
+            ctx->OMSetRenderTargets(1, &ss_rtv, nullptr);
+            for (auto& b : batches) {
+                static const float f05[4] = {0.5f, 0.5f, 0.5f, 0.5f}, f025[4] = {0.25f, 0.25f, 0.25f, 0.25f};
+                if (b.hd != bound_hd) { bound_hd = b.hd; ctx->PSSetShaderResources(3, 1, &bound_hd); }
+                bool keep = b.blend >= 1 && b.blend <= 4 && fe_screen() != FE_NONE;
+                ctx->OMSetBlendState(keep ? blend_keep[b.blend] : blend[b.blend], b.blend == 4 ? f025 : f05, 0xFFFFFFFF);
+                RECT sc = ss_rect((float)b.scissor.left / sx, (float)b.scissor.top / sy, (float)b.scissor.right / sx,
+                                  (float)b.scissor.bottom / sy);
+                if (sc.right <= sc.left || sc.bottom <= sc.top) continue;
+                ctx->RSSetScissorRects(1, &sc);
+                ctx->Draw(b.count, b.start);
+            }
+            ctx->VSSetConstantBuffers(1, 1, &win_full);
+            D3D11_VIEWPORT full{0, 0, 1024.0f * sx, 512.0f * sy, 0, 1};
+            ctx->RSSetViewports(1, &full);
+            ctx->OMSetRenderTargets(1, &rt_rtv, nullptr);
+        }
         if (bound_hd) { ID3D11ShaderResourceView* none = nullptr; ctx->PSSetShaderResources(3, 1, &none); }
         verts.clear();
         batches.clear();
+    }
+
+    // ---- supersampled front-end layer --------------------------------------
+    // A VRAM rectangle (exclusive max) in the layer's pixels, cut to the layer.
+    RECT ss_rect(float x0, float y0, float x1, float y1) const {
+        RECT r;
+        r.left = std::clamp((LONG)std::floor((x0 - ss_wx) * ss_kx + 0.001f), 0L, (LONG)ss_tw);
+        r.top = std::clamp((LONG)std::floor((y0 - ss_wy) * ss_ky + 0.001f), 0L, (LONG)ss_th);
+        r.right = std::clamp((LONG)std::ceil((x1 - ss_wx) * ss_kx - 0.001f), 0L, (LONG)ss_tw);
+        r.bottom = std::clamp((LONG)std::ceil((y1 - ss_wy) * ss_ky - 0.001f), 0L, (LONG)ss_th);
+        return r;
+    }
+    void ss_release() {
+        if (ss_rtv) ss_rtv->Release();
+        if (ss_srv) ss_srv->Release();
+        if (ss_tex) ss_tex->Release();
+        if (ss_tmp) ss_tmp->Release();
+        ss_rtv = nullptr; ss_srv = nullptr; ss_tex = nullptr; ss_tmp = nullptr;
+        ss_on = false;
+        ss_ww = ss_wh = ss_tw = ss_th = 0;
+    }
+    // Draw the VRAM-shaped target's x,y,w,h into the same place of the layer
+    // (its contents when the layer starts, or after a copy from outside it).
+    void ss_seed(int x, int y, int w, int h) {
+        RECT r = ss_rect((float)x, (float)y, (float)(x + w), (float)(y + h));
+        if (r.right <= r.left || r.bottom <= r.top) return;
+        // back to VRAM units from the whole layer pixels, so the source matches exactly
+        float vx0 = ss_wx + r.left / ss_kx, vy0 = ss_wy + r.top / ss_ky;
+        float vx1 = ss_wx + r.right / ss_kx, vy1 = ss_wy + r.bottom / ss_ky;
+        struct { float src[4]; int disp[4]; float scale[4]; } c{};
+        c.src[0] = vx0 / 1024.0f; c.src[1] = vy0 / 512.0f; c.src[2] = vx1 / 1024.0f; c.src[3] = vy1 / 512.0f;
+        c.scale[3] = 1;   // premultiplied: alpha kept as it is
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+        memcpy(m.pData, &c, sizeof c);
+        ctx->Unmap(cb, 0);
+        ctx->OMSetRenderTargets(1, &ss_rtv, nullptr);
+        D3D11_VIEWPORT vp{(float)r.left, (float)r.top, (float)(r.right - r.left), (float)(r.bottom - r.top), 0, 1};
+        ctx->RSSetViewports(1, &vp);
+        ctx->RSSetState(rs);
+        ctx->RSSetScissorRects(1, &r);
+        ctx->IASetInputLayout(nullptr);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(fsvs, nullptr, 0);
+        ctx->PSSetShader(fsps, nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* srvs[2] = {vram_srv, rt_srv};
+        ctx->PSSetShaderResources(0, 2, srvs);
+        ctx->PSSetSamplers(0, 1, &samp);
+        ctx->OMSetBlendState(blend[0], nullptr, 0xFFFFFFFF);
+        ctx->Draw(3, 0);
+        ID3D11ShaderResourceView* none[2] = {nullptr, nullptr};
+        ctx->PSSetShaderResources(0, 2, none);
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+    // A VRAM-to-VRAM copy onto the layer: within it when the source is inside,
+    // otherwise from the (already copied) VRAM-shaped target.
+    void ss_copy(int sx0, int sy0, int dx, int dy, int w, int h) {
+        if (dx >= ss_wx + ss_ww || dx + w <= ss_wx || dy >= ss_wy + ss_wh || dy + h <= ss_wy) return;
+        bool inside = sx0 >= ss_wx && sy0 >= ss_wy && sx0 + w <= ss_wx + ss_ww && sy0 + h <= ss_wy + ss_wh &&
+                      dx >= ss_wx && dy >= ss_wy && dx + w <= ss_wx + ss_ww && dy + h <= ss_wy + ss_wh;
+        if (inside) {
+            RECT s = ss_rect((float)sx0, (float)sy0, (float)(sx0 + w), (float)(sy0 + h));
+            RECT d = ss_rect((float)dx, (float)dy, (float)(dx + w), (float)(dy + h));
+            UINT cw = (UINT)std::min(s.right - s.left, std::min(d.right - d.left, (LONG)ss_tw - d.left));
+            UINT ch = (UINT)std::min(s.bottom - s.top, std::min(d.bottom - d.top, (LONG)ss_th - d.top));
+            if (!ss_tmp) {
+                D3D11_TEXTURE2D_DESC td{};
+                ss_tex->GetDesc(&td);
+                td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                if (FAILED(dev->CreateTexture2D(&td, nullptr, &ss_tmp))) { ss_seed(dx, dy, w, h); return; }
+            }
+            if (!cw || !ch) return;
+            D3D11_BOX box{(UINT)s.left, (UINT)s.top, 0, (UINT)s.left + cw, (UINT)s.top + ch, 1};
+            ctx->CopySubresourceRegion(ss_tmp, 0, (UINT)s.left, (UINT)s.top, 0, ss_tex, 0, &box);
+            ctx->CopySubresourceRegion(ss_tex, 0, (UINT)d.left, (UINT)d.top, 0, ss_tmp, 0, &box);
+        } else {
+            ss_seed(dx, dy, w, h);
+        }
+    }
+    // Once per presented frame: switch the layer on for redrawn front-end
+    // screens, over both frame buffers, seeded from the VRAM-shaped target.
+    void ss_update(const DisplayInfo& d) {
+        bool want = ss_ssaa >= 1 && fe_screen() != FE_NONE && d.enabled && d.w && d.h && !d.depth24;
+        if (!want) {
+            ss_on = false;
+            if (ss_tex && ++ss_idle > 180) ss_release();   // races get the memory back
+            return;
+        }
+        ss_idle = 0;
+        // the frame buffers: the shown one and the one before it (same size)
+        int x0 = (int)d.x, y0 = (int)d.y, x1 = x0 + (int)d.w, y1 = y0 + (int)d.h;
+        const DispRect& o = disp_rect[1];
+        if (o.w == (int)d.w && o.h == (int)d.h) {
+            x0 = std::min(x0, o.x); y0 = std::min(y0, o.y);
+            x1 = std::max(x1, o.x + o.w); y1 = std::max(y1, o.y + o.h);
+        }
+        x0 = std::max(x0, 0); y0 = std::max(y0, 0); x1 = std::min(x1, 1024); y1 = std::min(y1, 512);
+        if (x1 <= x0 || y1 <= y0) { ss_on = false; return; }
+        if (ss_on && x0 >= ss_wx && y0 >= ss_wy && x1 <= ss_wx + ss_ww && y1 <= ss_wy + ss_wh) return;
+        if (ss_on) {   // a buffer outside the window: grow it
+            x0 = std::min(x0, ss_wx); y0 = std::min(y0, ss_wy);
+            x1 = std::max(x1, ss_wx + ss_ww); y1 = std::max(y1, ss_wy + ss_wh);
+        }
+        // Scale: the redrawn screens enlarge the game's picture by up to about
+        // 5 output px per 320x240 unit at 1080 lines; menu_ssaa times that.
+        float e = 5.0f * (float)out_h / 1080.0f * (float)ss_ssaa;
+        float kx = std::max((float)sx, e * 320.0f / (float)d.w), ky = std::max((float)sy, e * 240.0f / (float)d.h);
+        int ww = x1 - x0, wh = y1 - y0;
+        float lim = std::min({16384.0f / (ww * kx), 16384.0f / (wh * ky), std::sqrt(48e6f / (ww * kx * wh * ky))});
+        if (lim < 1.0f) { kx *= lim; ky *= lim; }
+        int tw = std::max(1, (int)std::ceil(ww * kx)), th = std::max(1, (int)std::ceil(wh * ky));
+        kx = (float)tw / ww; ky = (float)th / wh;   // the shader maps the window onto the whole layer
+        if (tw != ss_tw || th != ss_th) {
+            ss_release();
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = (UINT)tw; td.Height = (UINT)th;
+            td.MipLevels = 1; td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            td.SampleDesc.Count = 1;
+            td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(dev->CreateTexture2D(&td, nullptr, &ss_tex))) {
+                rt_log(LOG_GPU, "menu supersampling: %dx%d alloc failed", tw, th);
+                ss_ssaa = 0;   // not again
+                return;
+            }
+            dev->CreateRenderTargetView(ss_tex, nullptr, &ss_rtv);
+            dev->CreateShaderResourceView(ss_tex, nullptr, &ss_srv);
+            ss_tw = tw; ss_th = th;
+            rt_log(LOG_GPU, "menu supersampling: layer %dx%d for VRAM %d,%d %dx%d (%.2f x %.2f)", tw, th, x0, y0, ww, wh, kx, ky);
+        }
+        ss_wx = x0; ss_wy = y0; ss_ww = ww; ss_wh = wh; ss_kx = kx; ss_ky = ky;
+        float win[4] = {(float)x0, (float)y0, (float)ww, (float)wh};
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(ctx->Map(win_ss, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { ss_on = false; return; }
+        memcpy(m.pData, win, sizeof win);
+        ctx->Unmap(win_ss, 0);
+        ss_on = true;
+        ss_seed(x0, y0, ww, wh);
     }
 
     // ---- widescreen HUD ----------------------------------------------------
@@ -1592,6 +1801,7 @@ public:
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->IASetVertexBuffers(0, 1, &vb, &stride, &off);
         ctx->VSSetShader(vs, nullptr, 0);
+        ctx->VSSetConstantBuffers(1, 1, &win_full);
         ctx->PSSetShader(ps, nullptr, 0);
         ctx->PSSetShaderResources(0, 1, &vram_srv);
         if (srv) ctx->PSSetShaderResources(3, 1, &srv);
@@ -1652,6 +1862,12 @@ public:
                 float W = 1024.0f * sx, H = 512.0f * sy;
                 c.src[0] = ((float)d.x + op.s[0] * nx) * sx / W; c.src[1] = ((float)d.y + op.s[1] * ny) * sy / H;
                 c.src[2] = ((float)d.x + op.s[2] * nx) * sx / W; c.src[3] = ((float)d.y + op.s[3] * ny) * sy / H;
+                // the supersampled layer when it holds the shown frame buffer
+                bool ss = ss_on && d.x >= ss_wx && d.y >= ss_wy && d.x + d.w <= ss_wx + ss_ww && d.y + d.h <= ss_wy + ss_wh;
+                if (ss) {
+                    c.src[0] = ((float)d.x + op.s[0] * nx - ss_wx) / ss_ww; c.src[1] = ((float)d.y + op.s[1] * ny - ss_wy) / ss_wh;
+                    c.src[2] = ((float)d.x + op.s[2] * nx - ss_wx) / ss_ww; c.src[3] = ((float)d.y + op.s[3] * ny - ss_wy) / ss_wh;
+                }
                 c.disp[0] = (int)d.x; c.disp[1] = (int)d.y; c.disp[2] = (int)d.w; c.disp[3] = (int)d.h;
                 c.scale[0] = (float)sx; c.scale[1] = (float)sy; c.scale[2] = 0; c.scale[3] = 1;
                 D3D11_MAPPED_SUBRESOURCE m;
@@ -1667,7 +1883,7 @@ public:
                 ctx->VSSetShader(fsvs, nullptr, 0);
                 ctx->PSSetShader(fsps, nullptr, 0);
                 ctx->PSSetConstantBuffers(0, 1, &cb);
-                ID3D11ShaderResourceView* srvs[2] = {vram_srv, rt_srv};
+                ID3D11ShaderResourceView* srvs[2] = {vram_srv, ss ? ss_srv : rt_srv};
                 ctx->PSSetShaderResources(0, 2, srvs);
                 ctx->PSSetSamplers(0, 1, &samp);
                 ctx->OMSetBlendState(blend[BLEND_PREMUL], nullptr, 0xFFFFFFFF);
@@ -1965,6 +2181,7 @@ public:
         D3D11_BOX box{(UINT)(sx0 * sx), (UINT)(sy0 * sy), 0, (UINT)((sx0 + w) * sx), (UINT)((sy0 + h) * sy), 1};
         ctx->CopySubresourceRegion(tmp_tex, 0, (UINT)(sx0 * sx), (UINT)(sy0 * sy), 0, rt_tex, 0, &box);
         ctx->CopySubresourceRegion(rt_tex, 0, (UINT)(dx * sx), (UINT)(dy * sy), 0, tmp_tex, 0, &box);
+        if (ss_on) ss_copy(sx0, sy0, dx, dy, w, h);
     }
 
     void present(const DisplayInfo& d) override {
@@ -2032,6 +2249,7 @@ public:
         // (g_in_race stays set on the results screens until the next race loads)
         hd.set_dump_window(!g_in_race || gameplay_front_end());
         flush();
+        if (!again) ss_update(d);
         if (d.depth24 && !dirty.empty()) upload_dirty();
         float clear[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, &bb_rtv, nullptr);

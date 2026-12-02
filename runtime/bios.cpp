@@ -327,6 +327,21 @@ static void kernel_tables_init() {
     // C0[6] (exception handler): +0x70/+0x74 hold a lui/ori pair the patcher decodes
     wr32(KERNEL_FAKE_EXC + 0x70, 0x3C1A0000u);                 // lui k0, 0x0000
     wr32(KERNEL_FAKE_EXC + 0x74, 0x375A0000u | 0x3000u);       // ori k0, k0, 0x3000
+
+    // Device table (0x150 = first DCB, 0x154 = table size, 0x50 bytes per DCB). libc's
+    // firstfile looks the device up here by name before it calls B0:42, and finds no
+    // file when "bu" is missing: GTOS's boot auto-load ("AUTO LOAD : file not found.")
+    // went through it. Only the names matter; the HLE file calls ignore the rest.
+    constexpr uint32_t DCB = 0x4000, NAMES = 0x4100;
+    const char* names[] = {"tty", "cdrom", "bu"};
+    uint32_t name_at = NAMES;
+    for (uint32_t i = 0; i < 3; i++) {
+        for (uint32_t k = 0; k < 0x50; k += 4) wr32(DCB + i * 0x50 + k, 0);
+        wr32(DCB + i * 0x50, name_at);
+        for (const char* s = names[i];; s++) { wr8(name_at++, (uint8_t)*s); if (!*s) break; }
+    }
+    wr32(0x150, DCB);
+    wr32(0x154, 3 * 0x50);
 }
 
 static void a0(CPU* c, uint32_t fn) {

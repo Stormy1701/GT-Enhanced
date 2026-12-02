@@ -49,7 +49,7 @@ const UINT32 BG = 0x0f131a, HEAD_A = 0x1e2635, HEAD_B = 0x141a24, HEAD_R = 0x0d1
              CTRL_HOVER = 0x28334a, CTRL_EDGE = 0x36425a, CTRL_PRESS = 0x18202c, PANEL = 0x151a23;
 }
 
-constexpr float W = 800, H = 820;
+constexpr float W = 800, H = 850;
 constexpr float HEADER_H = 108, TABS_Y = 116, TABS_H = 38, PAGE_Y = 168;
 constexpr float CARD_X = 24, CARD_R = W - 24, LABEL_X = 48, CTRL_X = 404, CTRL_R = W - 48, ROW_H = 41;
 constexpr float BAR_Y = H - 120, PILL_T = H - 102, PILL_B = H - 68, PLAY_T = H - 58, PLAY_B = H - 12;
@@ -58,7 +58,7 @@ constexpr float BIND_X[3] = {196, 388, 572}, BIND_W[3] = {184, 176, 180};
 
 enum Id {
     ID_NONE, ID_TAB0, ID_TAB1, ID_TAB2, ID_TAB3, ID_TAB4, ID_BROWSE, ID_FIND, ID_CONTROLLER, ID_SHOW, ID_EDIT_CONTROLS,
-    ID_RES, ID_DISPLAY, ID_WIDESCREEN, ID_HUD, ID_DRAW, ID_PGXP, ID_FILTER, ID_HUD_STYLE, ID_CAR_DETAIL,
+    ID_RES, ID_DISPLAY, ID_WIDESCREEN, ID_HUD, ID_DRAW, ID_PGXP, ID_FILTER, ID_HUD_STYLE, ID_CAR_DETAIL, ID_MENU_AA,
     ID_UNLOCK_TRACKS, ID_EXTRA_COURSES, ID_SMART_AI, ID_STABLE_BRAKING, ID_OPEN_PITS, ID_OPEN_FOLDER, ID_OPEN_INI, ID_ABOUT, ID_PLAY,
     ID_RESET_BINDS, ID_STEER_LOCK, ID_PEDALS, ID_PUSH_L, ID_PUSH_R, ID_FFB_DIR,
     ID_SLIDER = 500,   // + slider index
@@ -585,6 +585,10 @@ void save() {
     set("video", "hud_style", std::to_string(val(ID_HUD_STYLE)));
     set("video", "pgxp", b(val(ID_PGXP)));
     set("video", "texture_filter", b(val(ID_FILTER)));
+    {   // on keeps a factor set in the ini (3, 4); off = 0
+        int cur = config_int("video.menu_ssaa", 2);
+        set("video", "menu_ssaa", std::to_string(val(ID_MENU_AA) ? (cur > 0 ? cur : 2) : 0));
+    }
     set("video", "full_track", b(val(ID_DRAW)));
     set("video", "full_detail_cars", b(val(ID_CAR_DETAIL)));
     set("input", "controller", val(ID_CONTROLLER) == 1 ? "digital" : "dualshock");
@@ -736,6 +740,8 @@ void build() {
                    config_int("video.pgxp", 1) != 0);
     y = row_toggle(PG_VIDEO, y, ID_FILTER, L"Smooth textures", L"Bilinear filtering of the 3D scenery",
                    config_int("video.texture_filter", 1) != 0);
+    y = row_toggle(PG_VIDEO, y, ID_MENU_AA, L"Menu anti-aliasing", L"Supersampled car models in the menus",
+                   config_int("video.menu_ssaa", 2) != 0);
     y = row_choice(PG_VIDEO, y, ID_HUD_STYLE, L"Race HUD", nullptr,
                    {L"Original PS1 artwork", L"HD (redrawn at full resolution)"},
                    std::clamp(config_int("video.hud_style", 1), 0, 1));

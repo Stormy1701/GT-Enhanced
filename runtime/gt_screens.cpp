@@ -497,8 +497,17 @@ void files_text(int x, int y, const std::string& s) {
     if (g_file_row >= 0) f.rows[g_file_row].push_back({x, s});
     else if (f.info.size() < 8) f.info.push_back({y, s});
 }
-// Only after the licence post-test menu (the dialog runs after races too).
-bool licence_flow() { return g_post_menu_seen != ~0ull && (g_other_menu_seen == ~0ull || g_post_menu_seen > g_other_menu_seen); }
+uint64_t g_prize_seen = ~0ull;   // (the prize screen, below)
+uint64_t seen_at(uint64_t f) { return f == ~0ull ? 0 : f; }
+// The licence flow: a licence screen (results, prize, records, the post-test
+// menu) since the last other list menu (the dialog runs after races too). After
+// a pass the name entry for the record comes before the post-test menu.
+bool licence_flow() {
+    uint64_t lic = std::max({seen_at(g_post_menu_seen), seen_at(g_prize_seen), seen_at(g_result_seen), seen_at(g_records_seen)});
+    return lic != 0 && lic > seen_at(g_other_menu_seen);
+}
+// The name entry names a replay when the memory card dialog came after the prize / results.
+bool kb_replay() { return seen_at(g_card_seen) > std::max(seen_at(g_prize_seen), seen_at(g_result_seen)); }
 }  // namespace
 
 bool gt_files_active() { return g_files_seen != ~0ull && frame_no() - g_files_seen <= 4 && (licence_flow() || settings_flow()); }
@@ -617,7 +626,6 @@ extern "C" void hook_records(CPU* c, RecompFunc orig) {
 // up at 31, the prompt at 90).
 namespace {
 constexpr uint32_t PRIZE = 0x801F300Cu;
-uint64_t g_prize_seen = ~0ull;
 std::string g_prize_text;
 int g_prize_award = 0, g_prize_timer = 0;
 }  // namespace
@@ -955,6 +963,19 @@ void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255)
               rows * 2, alpha, E);
     metal_rev(c, a, cx, top, b0, [&](float) { return W * 1.0f; }, cols, 1, alpha, E, 1.08f);
 }
+}  // namespace
+
+// The same trophy as plain shapes for the race HUD (gt_hud.cpp: the licence
+// target times), in output px.
+void gt_trophy_items(std::vector<UiItem>& out, int award, float cx, float cy, float s) {
+    std::vector<FeOp> ops;
+    FeCanvas c(ops, 1920, 1080);
+    hd_trophy(c, award, cx, cy, s);
+    for (FeOp& op : ops)
+        if (op.kind == FeOp::UI)
+            for (UiItem& it : op.ui) out.push_back(std::move(it));
+}
+namespace {
 
 void licence_classes(FeCanvas& c) {
     float u = c.u;
@@ -1838,11 +1859,13 @@ void card_keyboard(FeCanvas& c) {
     float u = c.u;
     const Keyboard& k = g_kb;
     c.brand = "GRAN TURISMO  SIMULATION";
+    bool replay = settings_flow() || kb_replay();
     c.backdrop(settings_flow() ? "fe_race" : "fe_licence", 0.66f);
-    c.header(settings_flow() ? "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS" : "SIMULATION MODE  /  LICENSE TEST", card_title());
+    c.header(settings_flow() ? "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS" : "SIMULATION MODE  /  LICENSE TEST",
+             replay ? card_title() : std::string("NEW RECORD"));
     float x0 = c.X0 + 230 * u, x1 = c.X1 - 230 * u;
     // the name
-    c.text(settings_flow() ? "NAME THE SETTINGS" : "NAME THE REPLAY", x0, 250 * u, 18 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    c.text(settings_flow() ? "NAME THE SETTINGS" : replay ? "NAME THE REPLAY" : "ENTER YOUR NAME", x0, 250 * u, 18 * u, ACCENT, rgba(255, 150, 80), -1, 1);
     float fy0 = 272 * u, fy1 = 360 * u;
     c.slant(x0, fy0, x1, fy1, 0, PANEL, PANEL_D, 1.5f * u);
     c.rect(x0, fy1 - 4 * u, x1, fy1, ACCENT, ACCENT_D);

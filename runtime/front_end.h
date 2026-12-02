@@ -35,7 +35,8 @@ struct FeOp {
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE };
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE,
+                FE_KEEP };   // FE_KEEP: the last GTMENU screen held while the game swaps pages
 int fe_screen();
 // Circle should reach the game as Triangle (Back) on this screen.
 bool fe_circle_is_back();
@@ -61,8 +62,12 @@ void fe_note_upload(int w, int h);
 // ---- drawing kit (output px; one "unit" u = height / 1080) ------------------
 struct FeCanvas {
     std::vector<FeOp>* ops;
-    float W, H, u;               // output size, unit
+    float W, H, u;               // layout size, unit. H is the output height, or less on an
+                                 //   output narrower than 16:9 (a windowed game), where the
+                                 //   layout is a 16:9 band across the middle of the output
     float X0, X1;                // the 16:9 area across the output (bars outside on ultrawide)
+    float OY = 0;                // output rows above the layout band (0 at 16:9 and wider);
+                                 //   the whole output is y -OY .. H + OY in layout px
     uint64_t t;                  // vblanks, for animation
     const char* brand = "GRAN TURISMO  ARCADE";   // footer, bottom left
     explicit FeCanvas(std::vector<FeOp>& o, int w, int h);
