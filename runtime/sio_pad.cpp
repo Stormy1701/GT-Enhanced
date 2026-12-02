@@ -15,7 +15,8 @@
 void input_pad_motors(uint8_t small, uint8_t large);
 bool custom_race_pad(uint16_t& pressed);              // custom_race.cpp
 bool fe_circle_is_back();                             // front_end.cpp
-bool gt_collection_pad(uint8_t& lo, uint8_t& hi);     // gt_race.cpp   // host rumble (input.cpp / host_headless.cpp)
+bool gt_collection_pad(uint8_t& lo, uint8_t& hi);     // gt_race.cpp
+bool gt_garage_pad(uint8_t& lo, uint8_t& hi);         // gt_garage.cpp   // host rumble (input.cpp / host_headless.cpp)
 
 namespace {
 
@@ -59,6 +60,8 @@ void pad_begin_command() {
         lo = (uint8_t)~pr;
         hi = (uint8_t)(~pr >> 8);
         n = 4;
+    } else if (n >= 4 && gt_garage_pad(lo, hi)) {
+        // the garage for an event / the test drive's course choice has the pad (gt_garage.cpp)
     } else if (n >= 4 && gt_collection_pad(lo, hi)) {
         // the Collection screen has the pad (gt_race.cpp)
     } else if (n >= 4 && !(hi & 0x20) && fe_circle_is_back()) {

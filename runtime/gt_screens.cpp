@@ -127,6 +127,7 @@ extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
     orig(c);   // it runs every frame; a new page is a new screen id, or the first frame back from GTMAIN
     gt_dealer_frame();
     gt_race_frame();
+    gt_garage_frame();
     void gt_brief_back_done(uint32_t days_before);
     gt_brief_back_done(g_days);
     uint32_t id = mem_r32(SCR_ID) & 0xFFFF;

@@ -218,8 +218,13 @@ extern "C" void hook_save_unpack(CPU* c, RecompFunc orig) {
     if (savelog()) rt_log(0, "autosave: save loaded into the menus");
 }
 
+int autosave_gtmenu_form() { return g_gtmenu_form; }
+bool gt_testdrive_active();   // gt_garage.cpp
+
 // Once per frame (headless_frame, which the windowed host also runs).
 void autosave_tick() {
+    void gt_garage_vblank();
+    gt_garage_vblank();   // a test drive's way back (before the check below: it puts the block back)
     if (!g_cfg.autosave) return;
     const Exe* e = current_exe();
     if (e != last_exe) {
@@ -232,6 +237,8 @@ void autosave_tick() {
         exe_frames = 0;
     }
     if (!e) return;
+    // A test drive: nothing it does is kept (gt_garage.cpp puts the block back).
+    if (gt_testdrive_active()) { stable = 0; snap.clear(); return; }
     // GTMENU: only while its counters are in the menus' form (not mid hand-over).
     // With an empty garage both forms are the same (a new game from the Arcade
     // menus converts nothing).

@@ -97,7 +97,7 @@ struct FeCanvas {
     // components shared by every redrawn screen
     void backdrop(const char* image, float dim = 0);                 // full-output art (or a gradient)
     void header(const std::string& crumb, const std::string& title, const std::string& right = "");
-    // footer prompts: pairs of (button 0 accept / 1 back / 2 left-right / 3 up-down / 4 start, label)
+    // footer prompts: pairs of (button 0 accept / 1 back / 2 left-right / 3 up-down / 4 start / 5 square / 6 L1 R1, label)
     void footer(const std::vector<std::pair<int, std::string>>& prompts);
     void button(int which, float cx, float cy, float r);
     // a list card: selected / locked state, accent colour stripe at the left
@@ -151,6 +151,8 @@ struct FeGtCar {
     int count = 0;                   // fe_gt_current_car: cars in the garage
     int id = -1, kg = 0, ps = 0;
     uint32_t price = 0;              // new, credits
+    int drive = -1;                  // car table +138: 0 FR, 1 FF, 2 4WD, 3 MR
+    bool race = false;               // car table +417: a race car (the special models)
 };
 FeGtCar fe_gt_current_car();
 FeGtCar fe_gt_car(int id);                  // GTMENU car data, 0..177
@@ -188,6 +190,25 @@ bool gt_collection_pad(uint8_t& lo, uint8_t& hi);
 bool gt_collection_open();
 bool gt_race_showroom();   // ... one with the game's 3D car (a garage car)
 bool gt_race_build(FeCanvas& c);
+// GT mode's garage, sorted; event eligibility; dealer test drives (gt_garage.cpp).
+int gt_dealer_info_entry();   // gt_dealer.cpp: the car on a car's info page (u16: id | colour << 12), -1 none
+// Can garage car `idx` enter the event whose ENTRY link is `entry` (CHAMP_SFF, SPECIAL_JA, SPOT_HIGH ...)?
+// GTMENU's own tests; `why` gets the event's rule when it cannot.
+bool gt_entry_ok(const std::string& entry, int idx, std::string* why = nullptr);
+std::string gt_entry_rule(const std::string& entry);   // the event's rule as text, "" for none
+void gt_garage_build(FeCanvas& c, bool on_list);       // the GARAGE page's list (rail and frame drawn by the caller)
+int gt_garage_car_index();                             // the GARAGE-CAR page's car (garage index), -1 none
+void gt_event_car(FeCanvas& c, const std::string& entry, float x0, float y0, float x1, float y1);   // the car in use's card
+bool gt_event_pick_open();                             // an event's garage of the cars that can enter is up
+void gt_event_pick_draw(FeCanvas& c);
+bool gt_testdrive_open();                              // a dealer car page's test drive course choice is up
+void gt_testdrive_draw(FeCanvas& c);
+bool gt_testdrive_active();                            // a test drive is on (autosave waits)
+bool gt_garage_pad(uint8_t& lo, uint8_t& hi);          // the pad (active-low): true when it is all ours
+void gt_garage_frame();                                // GTMENU's page set-up, every frame
+void gt_garage_vblank();                               // every frame
+struct CPU;
+void gt_garage_cpu(CPU* c);                            // GTMENU's input hook: start a test drive
 // The licence that the event the game's message (screen 0x292) came from needs: 0 B, 1 A,
 // 2 International A; -1: the message is not from a race page.
 int gt_race_licence_needed(uint32_t prev_screen);

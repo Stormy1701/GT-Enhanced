@@ -543,6 +543,13 @@ bool gt_dealer_page() {
     refresh();
     return g_view_ok;
 }
+// A car's info page (new, used or special model): the car's u16 (GTMENU car id, colour
+// bits above it), -1 on any other page.
+int gt_dealer_info_entry() {
+    refresh();
+    if (!g_view_ok || g_view_kind != K_INFO) return -1;
+    return mem_r16(g_used_info ? USED_CAR : INFO_CAR);
+}
 bool gt_dealer_showroom() {
     refresh();
     return g_view_ok && (g_view_kind == K_INFO || g_view_kind == K_SELL || g_view_kind == K_PART || g_view_kind == K_DESC);
@@ -1137,7 +1144,9 @@ void car_info(FeCanvas& c, const View& v) {
     if (i_spec >= 0) action(c, tx, ay0, i_more >= 0 ? tx + half : px1 - 40 * u, ay0 + ah, "SPEC", "Specifications", cur == i_spec, false);
     if (i_more >= 0) action(c, tx + half + 18 * u, ay0, px1 - 40 * u, ay0 + ah, "INFO", "About this car", cur == i_more, false);
     if (i_buy >= 0) action(c, tx, py1 - 130 * u, px1 - 40 * u, py1 - 34 * u, "BUY", after.c_str(), cur == i_buy, true);
-    c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
+    if (gt_testdrive_open()) gt_testdrive_draw(c);   // the course choice (gt_garage.cpp)
+    else if (car.ok) c.footer({{2, "Move"}, {0, "Select"}, {5, "Test drive"}, {1, "Back"}});
+    else c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
 
 // ---- a car's description (INFO) -----------------------------------------------------

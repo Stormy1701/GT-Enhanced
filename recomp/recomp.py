@@ -51,6 +51,7 @@ HOOKS = {
     },
     "gtmenu": {
         0x80028B18: "hook_gt_map_input",       # (pad, ?) GT mode town map: per-frame input (front_end.cpp HD town map)
+        0x80011CF8: "hook_gt_list_pick",       # (row) a list row picked: garage -> 0x80016EB8 (index, screen) (gt_garage.cpp sorted garage)
         0x8001B93C: "hook_gt_page",            # (page) a screen's page set-up: buttons, pointer to the middle (gt_screens.cpp)
         # Autosave (runtime/autosave.cpp): the save block's garage counters, RAM form <-> card form in place
         0x80010154: "hook_garage_in",          # () garage counters -1: the block as the menus use it

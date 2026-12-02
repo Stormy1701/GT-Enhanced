@@ -401,6 +401,7 @@ extern "C" void hook_loading_text(CPU* c, RecompFunc orig) {
 // +4 new presses. On the dealer pages laid out anew the move is ours (gt_dealer_nav).
 extern "C" void hook_gt_map_input(CPU* c, RecompFunc orig) {
     g_gt_map_vblank = vblank();
+    gt_garage_cpu(c);   // a test drive to start (gt_garage.cpp)
     uint32_t pad = c->r[4];
     static const bool plog = getenv("GT_PADLOG") != nullptr;   // debug: the pad object's words as they change
     if (plog && ram_ptr(pad)) {
@@ -606,6 +607,8 @@ FeGtCar gt_car(int id) {
     r.kg = mem_r16(rec + 90);
     r.ps = mem_r16(rec + 408);
     r.price = mem_r32(rec + 388) / 100;
+    r.drive = mem_r8(rec + 138);
+    r.race = mem_r8(rec + 417) != 0;
     switch (mem_r8(rec)) {
     case 't': r.logo = "toyota"; break;
     case 'n': r.logo = "nissan"; break;
@@ -797,6 +800,26 @@ void FeCanvas::header(const std::string& crumb, const std::string& title, const 
 void FeCanvas::button(int which, float cx, float cy, float r) {
     int style = prompt_style();
     uint32_t base = rgba(30, 32, 40, 240);
+    if (which == 5) {   // square (Xbox X)
+        disc(cx, cy, r, style == 1 ? rgba(52, 120, 230) : base, style == 1 ? rgba(52, 120, 230) : base);
+        if (style == 1) {
+            text("X", cx, cy, r * 1.0f, WHITE, WHITE, 0, 1);
+        } else {
+            uint32_t c = rgba(240, 130, 220);
+            float d = r * 0.4f, t = r * 0.16f;
+            rect(cx - d, cy - d, cx + d, cy - d + t, c, c);
+            rect(cx - d, cy + d - t, cx + d, cy + d, c, c);
+            rect(cx - d, cy - d, cx - d + t, cy + d, c, c);
+            rect(cx + d - t, cy - d, cx + d, cy + d, c, c);
+        }
+        return;
+    }
+    if (which == 6) {   // the shoulder buttons: a pill
+        float w = r * 1.9f;
+        rrect(cx - w, cy - r * 0.8f, cx + w, cy + r * 0.8f, r * 0.5f, base, base);
+        text(style == 1 ? "LB RB" : "L1 R1", cx, cy, r * 0.62f, SOFT, SOFT, 0, 1);
+        return;
+    }
     if (which >= 2) {   // d-pad: left-right or up-down
         disc(cx, cy, r, base, base);
         float a = r * 0.42f, b = r * 0.2f;
@@ -837,9 +860,10 @@ void FeCanvas::footer(const std::vector<std::pair<int, std::string>>& prompts) {
     for (auto it = prompts.rbegin(); it != prompts.rend(); ++it) {
         float w = text_w(it->second, cap, 1);
         text(it->second, x, y, cap, SOFT, SOFT, 1, 1);
-        x -= w + 12 * u + r;
+        float hw = it->first == 6 ? r * 1.9f : r;   // the shoulder pill is wider
+        x -= w + 12 * u + hw;
         button(it->first, x, y, r);
-        x -= r + 44 * u;
+        x -= hw + 44 * u;
     }
     // GT stripes at the bottom left
     float bx = X0 + 96 * u;
