@@ -1888,41 +1888,42 @@ void two_player_screen(FeCanvas& c) {
     c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
 }
 
-void text_screen(FeCanvas& c) {
+// Lays out what a text screen printed (native 320 x 240: strings and boxes) in
+// a panel under the header; the mapping it used comes back.
+FeTextPanel text_panel(FeCanvas& c, const std::vector<PStr>& strs, const std::vector<PBox>& boxes, const char* crumb,
+                       const char* art, const std::string& fallback_title) {
     float u = c.u;
-    uint32_t ctx = mem_r32(OS_CTX_PTR);
-    uint32_t top = ram_ptr(ctx) ? mem_r32(ctx + 192 + 4 * (uint32_t)std::clamp((int)(int8_t)mem_r8(ctx + 256), 0, 15)) : 0;
-    if (top == SCR_2P_CARS) { two_player_screen(c); return; }
-    const char* crumb = top == SCR_OPTIONS ? "GRAN TURISMO" : top == SCR_REPLAY_THEATER ? "GRAN TURISMO" : "MEMORY CARD";
-    c.backdrop(top == SCR_REPLAY_THEATER ? "fe_course" : "fe_menu", 0.35f);
+    c.backdrop(art, 0.35f);
     // the title: the biggest string near the top
     const PStr* title = nullptr;
-    for (const PStr& p : g_pstr_shown)
+    for (const PStr& p : strs)
         if (p.y0 < 44 && (!title || p.cap > title->cap)) title = &p;
-    c.header(crumb, title ? upper(title->s) : std::string(top == SCR_OPTIONS ? "OPTIONS" : "REPLAY THEATER"));
+    c.header(crumb, title ? upper(title->s) : fallback_title);
     // the native picture below the title, mapped into a panel
-    float k = 3.4f * u, cx = c.X0 + 960 * u;
-    auto X = [&](float x) { return cx + (x - 160.0f) * k; };
-    auto Y = [&](float y) { return 230 * u + (y - 44.0f) * k; };
+    FeTextPanel m;
+    m.k = 3.4f * u; m.cx = c.X0 + 960 * u; m.u = u;
+    auto X = [&](float x) { return m.X(x); };
+    auto Y = [&](float y) { return m.Y(y); };
     float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
-    for (const PStr& p : g_pstr_shown) {
+    for (const PStr& p : strs) {
         if (&p == title) continue;
         bx0 = std::min(bx0, (float)p.x0); bx1 = std::max(bx1, (float)p.x1);
         by0 = std::min(by0, (float)p.y0); by1 = std::max(by1, (float)p.y1);
     }
-    for (const PBox& b : g_box_shown) {
+    for (const PBox& b : boxes) {
         if (b.y1 < 44 || b.x1 - b.x0 > 300) continue;
         bx0 = std::min(bx0, b.x0); bx1 = std::max(bx1, b.x1);
         by0 = std::min(by0, b.y0); by1 = std::max(by1, b.y1);
     }
     if (bx1 > bx0) {
-        float px0 = std::min(X(bx0) - 60 * u, cx - 560 * u), px1 = std::max(X(bx1) + 60 * u, cx + 560 * u);
+        float px0 = std::min(X(bx0) - 60 * u, m.cx - 560 * u), px1 = std::max(X(bx1) + 60 * u, m.cx + 560 * u);
         float py0 = Y(by0) - 40 * u, py1 = Y(by1) + 40 * u;
         c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
         c.rect(px0, py0, px0 + 8 * u, py1, ACCENT, ACCENT_D);
+        m.x0 = px0; m.y0 = py0; m.x1 = px1; m.y1 = py1;
     }
     // boxes: the selection and buttons as cards, bars as segments
-    for (const PBox& b : g_box_shown) {
+    for (const PBox& b : boxes) {
         if (b.y1 < 44 || b.x1 - b.x0 > 300 || b.x1 - b.x0 < 1) continue;
         uint32_t col = role_colour(b.bgr, false);
         float x0 = X(b.x0), x1 = X(b.x1), y0 = Y(b.y0), y1 = Y(b.y1);
@@ -1930,23 +1931,45 @@ void text_screen(FeCanvas& c) {
             c.rect(x0, y0, x1, y0 + 2 * u, (col & 0x00FFFFFFu) | 0x80000000u, (col & 0x00FFFFFFu) | 0x30000000u);
             continue;
         }
+        // a level bar's segment (Music, SE): lit white, unlit faint
+        if (b.x1 - b.x0 <= 6 && b.y1 - b.y0 <= 14) {
+            int r = b.bgr & 255, g = (b.bgr >> 8) & 255, bl = (b.bgr >> 16) & 255;
+            if (std::max({r, g, bl}) - std::min({r, g, bl}) < 40)
+                col = std::max({r, g, bl}) > 150 ? rgba(255, 255, 255, 225) : rgba(255, 255, 255, 40);
+        }
         if (b.semi) col = (col & 0x00FFFFFFu) | 0x90000000u;
         c.slant(x0, y0, x1, y1, (y1 - y0) * 0.22f, col, col, 1.2f * u);
     }
     // the strings: centred ones stay centred
-    for (const PStr& p : g_pstr_shown) {
+    for (const PStr& p : strs) {
         if (&p == title) continue;
-        float mid = (p.x0 + p.x1) * 0.5f, cap = std::max(14 * u, p.cap * k * 0.95f);
+        float mid = (p.x0 + p.x1) * 0.5f, cap = std::max(14 * u, p.cap * m.k * 0.95f);
         bool centred = std::fabs(mid - 160.0f) < 6.0f;
         uint32_t col = role_colour(p.bgr, true);
         float y = Y((p.y0 + p.y1) * 0.5f);
         if (centred) c.text(p.s, X(mid), y, cap, col, col, 0, 1, 0, 2 * u);
         else c.text(p.s, X((float)p.x0), y, cap, col, col, -1, 1, 0, 2 * u);
     }
+    return m;
+}
+
+void text_screen(FeCanvas& c) {
+    uint32_t ctx = mem_r32(OS_CTX_PTR);
+    uint32_t top = ram_ptr(ctx) ? mem_r32(ctx + 192 + 4 * (uint32_t)std::clamp((int)(int8_t)mem_r8(ctx + 256), 0, 15)) : 0;
+    if (top == SCR_2P_CARS) { two_player_screen(c); return; }
+    if (top == SCR_OPTIONS && options_pages_active()) { options_pages_draw(c); return; }
+    const char* crumb = top == SCR_OPTIONS ? "GRAN TURISMO" : top == SCR_REPLAY_THEATER ? "GRAN TURISMO" : "MEMORY CARD";
+    text_panel(c, g_pstr_shown, g_box_shown, crumb, top == SCR_REPLAY_THEATER ? "fe_course" : "fe_menu",
+               top == SCR_OPTIONS ? "OPTIONS" : "REPLAY THEATER");
     c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
 }
 
 }  // namespace
+
+FeTextPanel fe_text_panel(FeCanvas& c, const std::vector<FeString>& strs, const std::vector<FeBox>& boxes, const char* crumb,
+                          const char* art, const std::string& fallback_title) {
+    return text_panel(c, strs, boxes, crumb, art, fallback_title);
+}
 
 // The Simulation Home screen's EXIT badge, for the other GT screens.
 void fe_gt_exit_icon(FeCanvas& c, float x, float y, float r, int a) { place_icon(c, P_EXIT, x, y, r, a); }

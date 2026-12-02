@@ -39,8 +39,8 @@ interior_y=1.05
 interior_z=-0.35
 restart_option=1         ; "Restart" in the in-race pause menu (races, time trials, licence tests)
 
-[launcher]
-show=1                   ; 1 = show the settings launcher at startup (or run with --launcher)
+[update]
+check=1                  ; look for a newer release at startup (the startup window offers it)
 
 [video]
 render_width=2560        ; internal resolution (2560x1440 = 1440p)
@@ -551,6 +551,10 @@ void input_poll() {
 }
 
 int input_active_pad_type() { return active_type; }
+
+// The raw devices as last polled (the Options screen's button mapping reads them).
+const HidPadState& input_hid_state() { return hid; }
+const WheelState& input_wheel_state() { return wheel; }
 
 void input_keyboard_toggle() { kb_toggle = true; }
 

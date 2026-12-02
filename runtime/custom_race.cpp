@@ -645,6 +645,9 @@ void set_nav(Nav n) {
 
 }  // namespace
 
+// A menu sound for a runtime screen on GTOS (the Options screen's own pages).
+void fe_play_se(int id) { g_se_queue = id; }
+
 // The Custom Race screen's own menu sounds: the game's sound call
 // 0x8001409c (id) from a GTOS hook, frozen like any runtime call into the game.
 extern "C" void gtos_8001409c(CPU* c);

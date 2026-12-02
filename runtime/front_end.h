@@ -254,5 +254,25 @@ std::string gt_prerace_car();   // the car the car settings are for ("S13 SILVIA
 // A course name as GTMAIN / GTMENU print it ("GRAND VALLEY EAST") as its COURSE.DAT name, nullptr if unknown.
 const char* fe_gt_course_file(const std::string& name);
 
+// A GTOS text screen (Options, Replay Theater ...) laid out from its native
+// 320 x 240 strings and boxes: backdrop, header (the biggest string near the
+// top is the title), a panel and the content mapped into it. The mapping used
+// and the panel come back.
+struct FeTextPanel {
+    float k = 1, cx = 0, u = 1;               // output px per native px, centre x
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;     // the panel, output px
+    float X(float x) const { return cx + (x - 160.0f) * k; }
+    float Y(float y) const { return 230 * u + (y - 44.0f) * k; }
+};
+FeTextPanel fe_text_panel(FeCanvas& c, const std::vector<FeString>& strs, const std::vector<FeBox>& boxes, const char* crumb,
+                          const char* art, const std::string& fallback_title);
+
+// The game's Options screen gets more pages after its own five (options_pages.cpp):
+// the settings that used to be in the launcher.
+bool options_pages_active();                          // one of them is up
+void options_pages_draw(FeCanvas& c);
+bool options_pages_pad(uint8_t& lo, uint8_t& hi);     // sio_pad.cpp: true when the pad is the page's (active-low bytes)
+void options_pages_frame();                           // host frame: input capture, flushing settings
+
 // The animated HD loading screen (GTMAIN's loading, Custom Race's set-up).
 void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string& title, const std::string& sub);

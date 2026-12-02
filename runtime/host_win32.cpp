@@ -14,6 +14,8 @@
 #include "gt_controls.h"
 #include "wheel.h"
 
+void options_pages_frame();   // options_pages.cpp
+
 void headless_frame();
 void headless_pad_read(int port, uint8_t* out, int maxlen, int* len);
 bool headless_has_script();
@@ -143,6 +145,10 @@ void host_init(int) {
 }
 
 bool host_quit_requested() { return quit; }
+
+// The Options screen's Display Mode.
+void host_set_fullscreen(bool on) { if (hwnd) set_fullscreen(hwnd, on, true); }
+bool host_is_fullscreen() { return fullscreen; }
 
 void host_request_quit() { quit = true; }
 
@@ -275,6 +281,7 @@ void host_frame(bool) {
         MenuInput mi{};
         input_menu_state(mi);
         custom_race_frame(mi);
+        options_pages_frame();
         if (!custom_race_panel_open() && ingame_menu_update(mi)) {
             ingame_menu_build();
             run_menu();

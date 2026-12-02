@@ -509,7 +509,14 @@ extern "C" void hook_course_menu_setup(CPU* c, RecompFunc orig) {
     }
     orig(c);
     if (os_mode() == 6) { map_restore(); return; }
-    if (!g_cfg.arcade_extra) return;
+    if (!g_cfg.arcade_extra) {   // switched off on the Options screen after the menu was extended
+        if (extended) {
+            mem_w8(OS_MENU, (uint8_t)BASE_COURSES);
+            mem_w32(OS_MENU + 8, OS_ITEMS);
+            if (mem_r8(OS_MENU + 1) >= BASE_COURSES) mem_w8(OS_MENU + 1, BASE_COURSES - 1);
+        }
+        return;
+    }
     for (uint32_t i = 0; i < BASE_COURSES * 12; i += 4) mem_w32(EXT_ITEMS + i, mem_r32(OS_ITEMS + i));
     uint32_t six = mem_r32(OS_ITEMS + BADGE_6 * 12 + 4), eight = mem_r32(OS_ITEMS + BADGE_8 * 12 + 4);
     for (int k = 0; k < N_EXTRA; k++) {

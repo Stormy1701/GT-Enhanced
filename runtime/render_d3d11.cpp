@@ -36,6 +36,7 @@ extern std::string g_gameshot_path;   // custom_race.cpp (GT_CARSHOTS)
 extern float g_gameshot_rect[4];
 
 namespace {
+volatile bool g_settings_changed = false;   // render_settings_changed (Options screen)
 
 const char* kShaderSrc = R"HLSL(
 cbuffer Present : register(b0) {
@@ -371,6 +372,7 @@ public:
     std::vector<UiItem> gt_hud_items;
     bool menu_hd = false;        // menu / message text redrawn with the vector font
     HudOverlay overlay;
+    bool overlay_ok = false;
     HudOverlay race_font;        // upright face for the race HUD (gt_hud.cpp)
     bool race_font_ok = false;
     HdAssets hd;                 // HD menu / loading screen artwork
@@ -429,6 +431,7 @@ public:
         hud_mode = config_int("video.hud", 2);
         bool want_hud = config_int("video.hud_style", 1) == 1, want_menu = config_int("video.menu_style", 0) == 1;
         bool font_ok = ok && (want_hud || want_menu) && overlay.init(dev);
+        overlay_ok = font_ok;
         hud_hd = font_ok && want_hud;
         race_font_ok = hud_hd && race_font.init(dev, 1);
         g_gt_hud_on = hud_hd;   // the race HUD elements stop drawing their sprites (gt_hud.cpp)
@@ -2199,7 +2202,23 @@ public:
         if (ss_on) ss_copy(sx0, sy0, dx, dy, w, h);
     }
 
+    // The Options screen changed a video setting (options_pages.cpp): read them again.
+    void reload_settings() {
+        hud_mode = config_int("video.hud", 2);
+        bool want_hud = config_int("video.hud_style", 1) == 1;
+        if (want_hud && !overlay_ok && ok) overlay_ok = overlay.init(dev);
+        hud_hd = overlay_ok && want_hud;
+        if (hud_hd && !race_font_ok) race_font_ok = race_font.init(dev, 1);
+        g_gt_hud_on = hud_hd;
+        g_gt_hud_edges = g_cfg.widescreen && hud_mode == 2;
+        int ss = std::clamp(config_int("video.menu_ssaa", 2), 0, 4);
+        if (ss != ss_ssaa) {
+            ss_release();
+            ss_ssaa = ss;
+        }
+    }
     void present(const DisplayInfo& d) override {
+        if (g_settings_changed) { g_settings_changed = false; reload_settings(); }
         soft->present(d);
         presents++;
         if (const char* e = getenv("GT_VRAMDUMP"))
@@ -3080,6 +3099,8 @@ D3D11Renderer* g_d3d;
 
 bool g_capture_next;
 std::string g_capture_path;
+
+void render_settings_changed() { g_settings_changed = true; }
 
 Renderer* make_d3d11_renderer(void* hwnd, int w, int h) {
     g_d3d = new D3D11Renderer((HWND)hwnd, w, h);

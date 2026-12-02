@@ -10,6 +10,12 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
+#ifndef GT_HEADLESS_ONLY
+#include <atomic>
+#include <memory>
+#include <thread>
+#include "updater.h"
+#endif
 
 HostConfig g_cfg;
 void config_load(const std::string& path);
@@ -30,7 +36,7 @@ static void usage() {
             "  --press LIST          headless: scripted input, e.g. start@300,cross@420+10\n"
             "  --log MASK            log channels (hex): 1 bios 2 cd 4 dma 8 irq 10 gpu 20 spu 40 mem 80 dispatch\n"
             "  --unlock-tracks       every Arcade course selectable (testing; the save is not changed)\n"
-            "  --launcher / --no-launcher   show / skip the settings window\n"
+            "  --launcher / --no-launcher   show / skip the startup window (disc image, updates)\n"
             "  --data DIR            keep settings, saves, screenshots and the log in DIR\n"
             "  --original-ai / --original-handling   the game's own opponents / player-car handling\n"
             "  --no-widescreen --no-pgxp --no-filter\n");
@@ -72,9 +78,39 @@ std::string find_disc() {
     return fallback;
 }
 
+#ifndef GT_HEADLESS_ONLY
+// At startup: is a newer release out (and not skipped)? Asks GitHub from a
+// thread and waits at most 2.5 s for the answer, so a slow or missing
+// connection only costs that once. Not for copies RecompLauncher updates.
+static bool startup_update_check(UpdateInfo& out) {
+    int config_int(const char* key, int def);
+    std::string config_str(const char* key, const char* def);
+    if (!config_int("update.check", 1) || managed_by_recomplauncher()) return false;
+    struct Shared { std::atomic<bool> done{false}; UpdateInfo u; };
+    auto sh = std::make_shared<Shared>();
+    std::string repo = update_repo();
+    std::thread([sh, repo] {
+        sh->u = update_check(repo);
+        sh->done = true;
+    }).detach();
+    for (int i = 0; i < 125 && !sh->done; i++) Sleep(20);
+    if (!sh->done) { rt_log(0, "update check: no answer in time"); return false; }
+    const UpdateInfo& u = sh->u;
+    if (!u.ok) { rt_log(0, "update check: %s", u.error.c_str()); return false; }
+    rt_log(0, "update check: latest %s, this %s", u.version.c_str(), app_version());
+    if (!u.newer || u.version == config_str("update.skip", "")) return false;
+    out = u;
+    return true;
+}
+#endif
+
 // The wrong disc: say so and exit with code 3 (RecompLauncher explains that code).
 [[noreturn]] static void wrong_disc(const char* why) {
     rt_log(0, "wrong disc: %s", why);
+#ifndef GT_HEADLESS_ONLY
+    void launcher_disc_rejected(const std::string& path);
+    if (!g_cfg.headless) launcher_disc_rejected(g_cfg.disc_path);   // the window asks for another next time
+#endif
     host_error_box("That disc image isn't Gran Turismo (USA), SCUS-94194, the only release this "
                    "recompilation runs. Pick that disc's .cue file.");
     exit(3);
@@ -108,11 +144,19 @@ int main(int argc, char** argv) {
                      a == "--test-func" || a == "--mc-selftest" || a == "--mc-selftest-keep" || a == "--frames")
                 skip = true;
         }
-        int config_int(const char* key, int def);
-        bool run_launcher(const std::string& ini_path);
-        if (force || (!skip && config_int("launcher.show", 1))) {
-            if (!run_launcher("gtrecomp.ini")) return 0;
-            config_load("gtrecomp.ini");
+        // The window comes up only when it is needed: no usable disc image yet (the
+        // first run), a newer release out, or --launcher. Everything else is on the
+        // game's Options screen.
+        bool launcher_disc_ready();
+        bool run_launcher(const std::string& ini_path, const UpdateInfo* update);
+        if (!skip) {
+            bool disc_ok = launcher_disc_ready();
+            UpdateInfo upd;
+            bool offer = startup_update_check(upd);
+            if (force || !disc_ok || offer) {
+                if (!run_launcher("gtrecomp.ini", offer ? &upd : nullptr)) return 0;
+                config_load("gtrecomp.ini");
+            }
         }
     }
 #endif
