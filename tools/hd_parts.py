@@ -10,8 +10,8 @@ drawn from scratch and written to the HD asset folder:
                           boxes) and drawn by a z-buffered rasteriser in numpy;
                           the lines come from its buffers (silhouettes, depth
                           jumps, creases, part boundaries), so hidden lines are
-                          really hidden. Weight reduction is a faded car, as
-                          the game's is.
+                          really hidden. Weight reduction is an exploded
+                          body shell (doors off, bonnet and boot lid lifted).
   ui_parttile_<name>.png  the shop hub's eight category pictures: flat grey
                           pictograms with dark detail lines, the same subjects
                           and layout as the game's, as 2D vector shapes, 512
@@ -1248,54 +1248,283 @@ def t_others(c):
     c.poly([(70, 720), (400, 720), (400, 795), (70, 795)], w=14)
 
 
-def weight_car(out=1024):
-    """Weight reduction: a coupe side on, light grey and fading toward its
-    tail, as the game shows a faded photograph of a car."""
-    SS = 2
-    N = out * SS
-    k = N / 1000.0
+# ---- weight reduction: an exploded body shell --------------------------------------
+# A saloon's body-in-white, the near doors pulled off sideways, the bonnet and boot
+# lid lifted clear, a roll cage showing through the empty glass openings. Car
+# space: x forward (nose +x), y up, z to the car's left (toward the viewer).
 
-    def mask(pts, smooth=3):
-        im = Image.new('L', (N, N), 0)
-        ImageDraw.Draw(im).polygon([(float(x) * k, float(y) * k) for x, y in chaikin(pts + [pts[0]], smooth)], fill=255)
-        return np.asarray(im, F32) / 255
+def grid(m, G, mat='steel', pid=None):
+    """A sheet through a rows x cols x 3 grid of points."""
+    G = np.asarray(G, F32)
+    r, c = G.shape[:2]
+    N = norm(np.cross(np.gradient(G, axis=1), np.gradient(G, axis=0))).reshape(-1, 3)
+    T = []
+    for i in range(r - 1):
+        for j in range(c - 1):
+            a, b = i * c + j, i * c + j + 1
+            T += [(a, b + c, b), (a, a + c, b + c)]
+    return m.add(G.reshape(-1, 3), N, T, mat, pid)
 
-    body = mask([(60, 640), (62, 585), (110, 560), (300, 530), (400, 460), (480, 425), (600, 420), (690, 440),
-                 (790, 520), (920, 545), (950, 585), (945, 640)])
-    glass = mask([(425, 470), (490, 440), (600, 437), (670, 455), (735, 520), (420, 522)], 2)
-    pillar = mask([(575, 438), (595, 438), (590, 522), (570, 522)], 0)
-    line_ = mask([(80, 590), (940, 590), (940, 596), (80, 596)], 0)
-    wheels = np.zeros((N, N), F32)
-    rims = np.zeros((N, N), F32)
-    for x in (215, 790):
-        wheels = np.maximum(wheels, mask([(x + math.cos(a) * 70, 640 + math.sin(a) * 70) for a in np.linspace(0, 6.28, 40)], 0))
-        rims = np.maximum(rims, mask([(x + math.cos(a) * 44, 640 + math.sin(a) * 44) for a in np.linspace(0, 6.28, 40)], 0))
-    arches = np.zeros((N, N), F32)
-    for x in (215, 790):
-        arches = np.maximum(arches, mask([(x + math.cos(a) * 84, 640 + math.sin(a) * 84) for a in np.linspace(0, 6.28, 40)], 0))
-    yy = (np.arange(N, dtype=F32)[:, None] + 0.5) / N
-    xx = (np.arange(N, dtype=F32)[None, :] + 0.5) / N
-    # body shading: a bright shoulder, a darker sill, dark glass, tyres, light rims
-    v = 0.86 - 0.55 * np.clip((yy - 0.5) / 0.16, 0, 1) + 0.08 * np.exp(-((yy - 0.55) / 0.02) ** 2)
-    v = np.broadcast_to(v, (N, N)).copy()
-    v = v * (1 - 0.25 * line_)
-    v = np.where(glass > 0.5, 0.22 + 0.2 * (1 - (yy - 0.44) / 0.08).clip(0, 1), v)
-    v = np.where(pillar > 0.5, 0.5, v)
-    v = np.where(arches > 0.5, 0.12, v)
-    v = np.where(wheels > 0.5, 0.1, v)
-    v = np.where(rims > 0.5, 0.62, v)
-    a = np.clip(body + arches * (yy > 0.6) + wheels, 0, 1)
-    fade = np.clip((xx - 0.04) / 0.55, 0, 1) ** 1.3
-    al = blur(a, 1.2 * SS) * fade
-    # motion: smear the faded half sideways
-    smear = np.asarray(Image.fromarray((np.clip(v, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(14 * SS)), F32) / 255
-    v = blur(v, 0.8 * SS) * fade + smear * (1 - fade)
-    rgba = np.zeros((N, N, 4), F32)
-    rgba[..., 0] = v * 0.96
-    rgba[..., 1] = v * 0.98
-    rgba[..., 2] = v * 1.02
-    rgba[..., 3] = np.clip(al * 0.95, 0, 1)
-    return down(rgba, out)
+
+def ruled(m, A, B, rows=4, mat='steel', pid=None):
+    A, B = np.asarray(A, F32), np.asarray(B, F32)
+    s = np.linspace(0, 1, rows, dtype=F32)[:, None, None]
+    return grid(m, A[None] + (B - A)[None] * s, mat, pid)
+
+
+def resample(pts, n, closed=False):
+    """n points evenly along a 2D/3D polyline (closed: the loop, first point repeated last)."""
+    p = np.asarray(pts, F32)
+    if closed:
+        p = np.vstack([p, p[:1]])
+    d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
+    t = np.linspace(0, d[-1], n)
+    return np.stack([np.interp(t, d, p[:, k]) for k in range(p.shape[1])], 1).astype(F32)
+
+
+def offset_loop(pts, d):
+    """A closed 2D loop (last point == first) moved d inward, mitred, the
+    miter capped so sharp corners stay tidy."""
+    p = np.asarray(pts, F32)[:-1]
+    area = 0.5 * np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
+    sg = 1.0 if area > 0 else -1.0   # counter-clockwise: inward is the left of travel
+    e0 = norm(p - np.roll(p, 1, 0))
+    e1 = norm(np.roll(p, -1, 0) - p)
+    n0 = np.stack([-e0[:, 1], e0[:, 0]], 1) * sg
+    n1 = np.stack([-e1[:, 1], e1[:, 0]], 1) * sg
+    bis = norm(n0 + n1)
+    k = 1.0 / np.maximum((bis * n1).sum(1), 0.5)
+    q = p + bis * (d * k)[:, None]
+    return np.vstack([q, q[:1]])
+
+
+def _W(x):
+    """Plan half width: the body's widest line, drawn in at nose and tail."""
+    x = np.asarray(x, F32)
+    return (0.86 - 0.11 * np.clip((x - 1.65) / 0.55, 0, 1) ** 2
+            - 0.07 * np.clip((-1.75 - x) / 0.48, 0, 1) ** 2)
+
+
+def _belt(x):
+    return 0.94 + 0.05 * np.clip((0.8 - np.asarray(x, F32)) / 2.5, 0, 1)
+
+
+def _zs(x, y):
+    """The body side's half width at (x, y): a slight barrel below the belt,
+    the glasshouse leaning in above it."""
+    x, y = np.asarray(x, F32), np.asarray(y, F32)
+    b = _belt(x)
+    lo = _W(x) - 0.04 * ((np.minimum(y, b) - 0.66) / 0.3) ** 2
+    return lo - 0.42 * np.maximum(y - b, 0)
+
+
+def _hood(x):
+    """The bonnet / wing top line ahead of the screen."""
+    return 0.955 - 0.13 * np.clip((np.asarray(x, F32) - 0.9) / 1.25, 0, 1) ** 1.5
+
+
+def _roof(x):
+    return 1.39 + 0.025 * np.sin(np.pi * np.clip((np.asarray(x, F32) + 1.18) / 1.2, 0, 1))
+
+
+def side(pts, s=1, inset=0.0):
+    """Side-view (x, y) points onto the body side (s = 1 left, -1 right)."""
+    p = np.asarray(pts, F32)
+    return np.stack([p[:, 0], p[:, 1], s * (_zs(p[:, 0], p[:, 1]) - inset)], 1)
+
+
+def across(xy, n=24, crown=0.0, inset=0.0, xbulge=0.0):
+    """A rows-of-one cross strip: the body side's width at each (x, y), t
+    from left to right, crowned up and bulged forward toward the middle."""
+    t = np.linspace(1, -1, n, dtype=F32)
+    x, y = float(xy[0]), float(xy[1])
+    z = (float(_zs(x, y)) - inset) * t
+    return np.stack([np.full(n, x) + xbulge * (1 - t ** 2), np.full(n, y) + crown * (1 - t ** 2), z], 1)
+
+
+def _arch(xc, r=0.42, y0=0.40):
+    """Bottom edge y over x for a panel cut round a wheel at xc."""
+    def f(x):
+        x = np.asarray(x, F32)
+        h = np.sqrt(np.maximum(r * r - (x - xc) ** 2, 0))
+        return np.where(np.abs(x - xc) < r, np.maximum(0.33 + h, y0), y0)
+    return f
+
+
+FRONT_X, REAR_X = 1.36, -1.30
+_fa, _ra = _arch(FRONT_X, y0=0.42), _arch(REAR_X)
+A_LINE = [(0.87, 0.95), (0.03, 1.39)]     # screen pillar, belt to roof
+C_LINE = [(-1.66, 0.99), (-1.18, 1.39)]   # rear screen, deck to roof
+
+
+def body_side(m, s, pid):
+    """The fixed side frame: sill, A / B / C pillars, roof rail, rear quarter, wing."""
+    n = 40
+    xs = np.linspace(0.95, -0.92, n)
+    ruled(m, side(np.stack([xs, np.full(n, 0.28)], 1), s), side(np.stack([xs, np.full(n, 0.40)], 1), s), 3, pid=pid)
+    # A pillar
+    a0 = resample(A_LINE, 24)
+    ruled(m, side(a0, s), side(a0 - [0.08, 0.0], s), 3, pid=pid)
+    # B pillar
+    yb = np.linspace(0.40, 1.37, 24)
+    ruled(m, side(np.stack([np.linspace(-0.36, -0.34, 24), yb], 1), s),
+          side(np.stack([np.linspace(-0.45, -0.43, 24), yb], 1), s), 3, pid=pid)
+    # C pillar: from the rear door's frame back to the rear screen
+    c0 = resample([(-1.02, float(_belt(-1.02))), (-0.95, 1.345)], 20)
+    c1 = resample(C_LINE, 20)
+    ruled(m, side(c0, s), side(c1, s), 5, pid=pid)
+    # rear quarter below the belt, cut round the rear wheel, to the tail
+    xq = np.linspace(-1.02, -2.20, 48)
+    ruled(m, side(np.stack([xq, _ra(xq)], 1), s), side(np.stack([xq, _belt(xq)], 1), s), 6, pid=pid)
+    # front wing, a panel of its own
+    xf = np.linspace(0.96, 2.12, 48)
+    ruled(m, side(np.stack([xf, _fa(xf)], 1), s), side(np.stack([xf, _hood(xf)], 1), s), 6)
+
+
+def door(m, outline, window, x0, x1, bottom, s=1):
+    """A door: the skin below the belt, a frame round the glass, a shut face
+    all round for its thickness. outline is the closed side-view shape."""
+    pid = m.ids + 1
+    m.ids += 1
+    lo = resample(outline, 160, closed=True)
+    ruled(m, side(lo, s), side(lo, s, inset=0.10), 2, pid=pid)
+    w = resample(window, 140, closed=True)
+    ruled(m, side(w, s), side(offset_loop(w, 0.055), s), 2, pid=pid)
+    ruled(m, side(w, s), side(w, s, inset=0.10), 2, pid=pid)
+    # the skin: bottom edge up to the belt, x across
+    xs = np.linspace(x1, x0, 40)
+    bot = bottom(xs)
+    ruled(m, side(np.stack([xs, bot], 1), s), side(np.stack([xs, _belt(xs)], 1), s), 6, pid=pid)
+    # an inner skin, so the open shut faces read as a box
+    ruled(m, side(np.stack([xs, bot], 1), s, 0.10), side(np.stack([xs, _belt(xs)], 1), s, 0.10), 4, pid=pid)
+
+
+def _fd():
+    b = float(_belt(0.92))
+    out = [(0.92, 0.40), (-0.36, 0.40), (-0.36, float(_belt(-0.36))), (-0.34, 1.355), (0.05, 1.355),
+           (0.86, 0.955), (0.92, b)]
+    win = [(-0.30, float(_belt(-0.30)) + 0.005), (-0.29, 1.355), (0.05, 1.355), (0.86, 0.955), (0.86, b + 0.005)]
+    return out, win
+
+
+def _rd():
+    arc = [(REAR_X + math.cos(a) * 0.42, 0.33 + math.sin(a) * 0.42)
+           for a in np.linspace(math.asin(0.07 / 0.42), math.radians(48), 10)]
+    out = [(-0.44, 0.40)] + arc + [(-1.02, float(_ra(-1.02))), (-1.02, float(_belt(-1.02))), (-0.95, 1.355),
+                                   (-0.43, 1.355), (-0.44, float(_belt(-0.44)))]
+    win = [(-0.49, float(_belt(-0.49)) + 0.005), (-0.48, 1.355), (-0.95, 1.355), (-1.02, float(_belt(-1.02)) + 0.005)]
+    return out, win
+
+
+def cross_sheet(m, xy_rows, n=24, crown=0.0, xb=0.0, pid=None):
+    """A sheet across the car through side-view stations [(x, y), ...]."""
+    return grid(m, np.stack([across(p, n, crown, xbulge=xb) for p in xy_rows]), pid=pid)
+
+
+V_WEIGHT = cam(-24, 15)
+
+
+@part('weight', V_WEIGHT)
+def m_weight(m):
+    for s in (1, -1):
+        m.ids += 1
+        body_side(m, s, m.ids)
+    # roof, screen header and cowl, rear header and deck rail
+    xr = np.linspace(0.04, -1.19, 30)
+    n = 40
+    t = np.linspace(1, -1, n, dtype=F32)
+    rows = []
+    for x in xr:   # crowned, its edges turning down to the door tops
+        y = float(_roof(x)) + 0.05 * (1 - t ** 2) - (float(_roof(x)) - 1.335) * t ** 10
+        rows.append(np.stack([np.full(n, x), y, t * _zs(np.full(n, x), y)], 1))
+    G = np.stack(rows)
+    grid(m, G)
+    hdr = m.ids + 1
+    cross_sheet(m, [A_LINE[1], (0.10, 1.355)], crown=0.05, pid=hdr)
+    cross_sheet(m, [(-1.18, 1.39), (-1.24, 1.355)], crown=0.05, pid=hdr)
+    cowl = m.ids + 1
+    m.ids += 1
+    cross_sheet(m, [(0.95, 0.93), A_LINE[0]], crown=0.01, pid=cowl)
+    cross_sheet(m, [(-1.60, 1.035), C_LINE[0], (-1.70, 0.99)], crown=0.02, pid=cowl)
+    # floor
+    xf = np.linspace(1.95, -1.95, 24)
+    grid(m, np.stack([np.stack([np.full(n, x), np.full(n, 0.30), t * 0.72], 1) for x in xf]), mat='dark')
+    # nose: wrapped bumper and front panel, lamps and grille set on it
+    def nose(u, v):   # u -1..1 across (left .. right), v 0..1 up
+        y = 0.30 + v * (float(_hood(2.12)) - 0.30)
+        x = 2.10 + 0.14 * (1 - u ** 6) - 0.05 * (1 - v) ** 3
+        return np.stack([x, y, -u * float(_W(2.12)) * (1 - 0.06 * (1 - v))], -1)
+
+    def nose_patch(u0, u1, v0, v1, d=0.0, pid=None, nu=20, nv=6):
+        U, V = np.meshgrid(np.linspace(u0, u1, nu), np.linspace(v0, v1, nv))
+        G = nose(U, V)
+        G[..., 0] += d
+        return grid(m, G, pid=pid)
+    nose_patch(-1, 1, 0, 1, nu=40, nv=10)
+    for a, b in ((-0.93, -0.55), (0.55, 0.93)):
+        nose_patch(a, b, 0.66, 0.93, 0.012, nu=10, nv=5)
+    nose_patch(-0.42, 0.42, 0.50, 0.86, 0.012, nu=14, nv=5)
+    nose_patch(-0.62, 0.62, 0.10, 0.32, 0.012, nu=16, nv=4)
+    # tail panel with its lamps
+    def tail(u, v):
+        y = 0.32 + v * (0.99 - 0.32)
+        x = -2.20 - 0.07 * (1 - u ** 6) + 0.04 * (1 - v) ** 3
+        return np.stack([x, y, -u * float(_W(-2.2)) * (1 - 0.05 * (1 - v))], -1)
+
+    def tail_patch(u0, u1, v0, v1, d=0.0, nu=20, nv=6):
+        U, V = np.meshgrid(np.linspace(u0, u1, nu), np.linspace(v0, v1, nv))
+        G = tail(U, V)
+        G[..., 0] -= d
+        return grid(m, G)
+    tail_patch(-1, 1, 0, 1, nu=40, nv=10)
+    for a, b in ((-0.95, -0.45), (0.45, 0.95)):
+        tail_patch(a, b, 0.62, 0.90, 0.012, nu=10, nv=5)
+    tail_patch(-0.30, 0.30, 0.66, 0.86, 0.012, nu=8, nv=4)
+    # the far doors stay on; the near ones come off and stand out to the side
+    fo, fw = _fd()
+    ro, rw = _rd()
+    fb = lambda x: np.full(len(x), 0.40, F32)
+    for s, off in ((-1, (0, 0)), (1, (0.10, -0.12))):
+        with m.at(t=(off[0], -0.02 * s, 1.15 * (s > 0))):
+            door(m, fo, fw, -0.36, 0.92, fb, s)
+        with m.at(t=(off[1], -0.02 * s, 1.15 * (s > 0))):
+            door(m, ro, rw, -1.02, -0.44, _ra, s)
+    # bonnet, swung up off its hinges at the screen and lifted clear
+    xh0, xh1 = 0.95, 2.13
+    nu, nv = 30, 26
+    U, T = np.meshgrid(np.linspace(0, 1, nu), np.linspace(1, -1, nv), indexing='ij')
+    X = xh0 + U * (xh1 - 0.07 * T ** 4 - xh0)
+    Y = _hood(X) + 0.045 * (1 - T ** 2) + 0.012
+    Z = T * (_zs(X, _hood(X)) - 0.015)
+    pv = np.array([xh0, float(_hood(xh0)), 0], F32)
+    R = rot(roll=6)
+    with m.at(R, pv + np.array([0.20, 0.42, 0], F32) - R @ pv):
+        grid(m, np.stack([X, Y, Z], -1))
+        ruled(m, np.stack([X[-1], Y[-1], Z[-1]], 1), np.stack([X[-1] - 0.015, Y[-1] - 0.06, Z[-1]], 1), 2)
+    # boot lid, the same, its back edge turning down
+    xb0, xb1 = -1.70, -2.20
+    U, T = np.meshgrid(np.linspace(0, 1, 20), np.linspace(1, -1, nv), indexing='ij')
+    X = xb0 + U * (xb1 + 0.05 * T ** 4 - xb0)
+    Y = 1.00 + 0.025 * (1 - T ** 2) + 0.03 * U - 0.06 * U ** 4
+    Z = T * (_W(X) - 0.03)
+    pv = np.array([xb0, 1.0, 0], F32)
+    R = rot(roll=-9)
+    with m.at(R, pv + np.array([-0.08, 0.26, 0], F32) - R @ pv):
+        grid(m, np.stack([X, Y, Z], -1))
+        ruled(m, np.stack([X[-1], Y[-1], Z[-1]], 1), np.stack([X[-1] + 0.01, Y[-1] - 0.14, Z[-1]], 1), 3)
+    # roll cage: main hoop at the B pillars, A-pillar bars, roof bars, door bars, back stays
+    r = 0.026
+    for s in (1, -1):
+        zi = 0.66
+        m.tube(chaikin([(0.80, 0.32, s * 0.72), (0.74, 0.93, s * 0.70), (0.06, 1.31, s * 0.56),
+                        (-0.47, 1.32, s * 0.56)], 2), r, 16)
+        m.tube([(0.78, 0.36, s * 0.73), (-0.46, 0.80, s * 0.72)], r, 16)
+        m.tube([(0.78, 0.80, s * 0.73), (-0.46, 0.38, s * 0.72)], r, 16)
+        m.tube([(-0.47, 1.30, s * 0.55), (-1.75, 0.34, s * 0.62)], r, 16)
+    m.tube(chaikin([(-0.47, 0.32, 0.73), (-0.47, 1.30, 0.58), (-0.47, 1.33, 0.0), (-0.47, 1.30, -0.58),
+                    (-0.47, 0.32, -0.73)], 3), r * 1.15, 16)
+    m.tube([(-0.47, 1.28, 0.55), (-0.47, 0.36, -0.70)], r, 16)
+    m.tube([(0.74, 0.93, 0.70), (0.74, 0.93, -0.70)], r, 16)
 
 
 def sheet(images, cols, path, bg=(14, 16, 22)):
@@ -1327,12 +1556,6 @@ def main():
         im.save(os.path.join(a.out, 'ui_partpic_%s.png' % name))
         shots.append(im)
         print('%-12s %6d tris  %.1fs' % (name, sum(len(t) for t in m.T), time.time() - t0))
-    if not only or 'weight' in only:
-        im = weight_car(a.size)
-        h = int(a.size / ASPECT)   # the car's band, at the part pictures' shape
-        im = im.crop((0, int(a.size * 0.575) - h // 2, a.size, int(a.size * 0.575) - h // 2 + h))
-        im.save(os.path.join(a.out, 'ui_partpic_weight.png'))
-        shots.append(im)
     tiles = []
     for name, f in TILES.items():
         if only and 'tile_' + name not in only and 'tiles' not in only:

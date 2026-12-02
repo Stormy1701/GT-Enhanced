@@ -652,7 +652,7 @@ void fe_play_se(int id) { g_se_queue = id; }
 // 0x8001409c (id) from a GTOS hook, frozen like any runtime call into the game.
 extern "C" void gtos_8001409c(CPU* c);
 void spu_hush(bool on);
-static void play_queued_se(CPU* c) {
+void play_queued_se(CPU* c) {
     if (g_se_queue < 0 || strcmp(module(), "gtos") != 0) return;
     int id = g_se_queue;
     g_se_queue = -1;

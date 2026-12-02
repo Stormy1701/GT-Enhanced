@@ -48,6 +48,7 @@ HOOKS = {
         # Redrawn front end (runtime/front_end.cpp)
         0x8001F178: "hook_fe_small_text",      # (ot, x, y, string, ?) small-font string (course records panel)
         0x8001E338: "hook_fe_time_text",       # (ot, x, y, string) a record time
+        0x8001CCA0: "hook_options_input",      # () Options screen input, per frame (options_pages.cpp plays its sounds here)
     },
     "gtmenu": {
         0x80028B18: "hook_gt_map_input",       # (pad, ?) GT mode town map: per-frame input (front_end.cpp HD town map)

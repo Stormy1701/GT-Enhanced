@@ -221,6 +221,8 @@ extern "C" void hook_save_unpack(CPU* c, RecompFunc orig) {
 int autosave_gtmenu_form() { return g_gtmenu_form; }
 bool gt_testdrive_active();   // gt_garage.cpp
 bool gt_dealer_parts_shop();  // gt_dealer.cpp: a tune shop page is up
+bool gt_wash_screen();        // gt_screens.cpp: the car wash is up
+bool gt_wash_take_skip();     // gt_screens.cpp: the car wash was left without a wash (once)
 
 // Once per frame (headless_frame, which the windowed host also runs).
 void autosave_tick() {
@@ -249,6 +251,15 @@ void autosave_tick() {
     if (e->garage_offset && g_gtmenu_form != 1) { stable = 0; return; }
     // A tune shop: parts bought there are saved once, on the way out.
     if (e->garage_offset && gt_dealer_parts_shop()) { stable = 0; return; }
+    // The car wash: nothing is saved while it is up, and on the way out only after a wash.
+    if (e->garage_offset && gt_wash_screen()) { stable = 0; return; }
+    if (e->garage_offset && gt_wash_take_skip()) {   // left without a wash: what it has now counts as saved
+        snap = file_form(*e);
+        stable = kStableFrames;
+        checked = true;
+        if (savelog()) rt_log(0, "autosave: car wash left without a wash, not saved");
+        return;
+    }
     // Racing: progress lands when the race is over.
     if (gt_car_telemetry().driving) { stable = 0; return; }
     // Every few frames is plenty (27 KB compare).

@@ -777,12 +777,12 @@ void change(Row& r, int d) {
     if (r.kind == CHOICE) {
         int n = (int)r.opts.size(), v = std::clamp(r.get(), 0, n - 1);
         int nv = std::clamp(v + d, 0, n - 1);
-        if (nv == v) return;
+        if (nv == v) { fe_play_se(SE_BUZZ); return; }   // the game buzzes at a value's end (0x80025258)
         r.set(nv);
         fe_play_se(SE_OK);
     } else if (r.kind == METER) {
         int v = r.get(), nv = std::clamp(v + d * 5, 0, r.vmax);
-        if (nv == v) return;
+        if (nv == v) { fe_play_se(SE_BUZZ); return; }
         r.set(nv);
         fe_play_se(SE_OK);
     } else if (r.kind == ACTION && r.act) {
@@ -1172,3 +1172,13 @@ void options_pages_draw(FeCanvas& c) {
 }
 
 #endif
+
+// 0x8001CCA0: the Options screen's input, every frame it is up. The game's
+// menu calls that play a queued sound (custom_race.cpp) don't run while one of
+// our pages is shown, so our pages' sounds are played from here, on the frame
+// of the press, as the game plays its own from this function.
+void play_queued_se(CPU* c);
+extern "C" void hook_options_input(CPU* c, RecompFunc orig) {
+    play_queued_se(c);
+    orig(c);
+}

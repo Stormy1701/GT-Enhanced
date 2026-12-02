@@ -666,9 +666,7 @@ def car_wash(W, H):
         span = (v > top) & (v < bot) & inside
         bc = (shade * strands)[..., None] * np.array([0.10, 0.45, 0.85], F32) + (shade ** 8)[..., None] * 0.35
         img = np.where(span[..., None], bc, img)
-        # the roller's axle cap
-        cap = (np.abs(v - top) < 0.012) & (np.abs(u - cx) < r * 0.6 * 9 / 16 * 1.6)
-        img = np.where(cap[..., None], np.array([0.5, 0.52, 0.56], F32), img)
+        # (no axle cap: its grey bar sat right under the header's CREDITS)
     # spray mist from the top and drifting droplets
     mist = np.clip(hs.fbm(u * 6, v * 3, 1.0, 23) * 0.8 + 0.2, 0, 1) * np.exp(-((v - 0.08) / 0.30) ** 2)
     img += (mist * 0.10)[..., None] * np.array([0.6, 0.85, 1.0], F32)

@@ -60,15 +60,23 @@ bool gt_screen_redrawn(uint32_t id) {
 // the car wash screen (a new car is clean, and WASH does nothing then).
 void gt_licence_track();
 void gt_licence_taken(int cls, int test);
-void gt_screens_vblank() {
-    gt_licence_track();
+namespace {
+// GT_DIRTY_CAR (car wash testing): every car in the garage is made dirty each time the wash screen opens.
+void wash_debug_dirt() {
     static const bool dirty = getenv("GT_DIRTY_CAR") != nullptr;
     static bool done = false;
-    if (!dirty || done || mem_r32(SCR_ID) != S_WASH) return;
-    if (uint32_t e = current_entry()) {
-        mem_w16(e + 90, 300);
-        done = true;
-    }
+    if ((mem_r32(SCR_ID) & 0xFFFF) != S_WASH) { done = false; return; }
+    if (!dirty || done) return;
+    int n = mem_r16(GARAGE_N);
+    if (n <= 0 || n > 100) return;
+    for (int i = 0; i < n; i++) mem_w16(GARAGE + 96u * (uint32_t)i + 90, 300);
+    done = true;
+}
+}  // namespace
+
+void gt_screens_vblank() {
+    gt_licence_track();
+    wash_debug_dirt();
 }
 
 // ---- where the pointer starts on the licence screens ------------------------------------
@@ -122,6 +130,51 @@ int gt_lic_cursor(uint32_t id) {
 
 void gt_put_pointer(int i) { put_pointer(i); }
 
+// ---- the car wash visit --------------------------------------------------------------------
+//
+// The pointer starts on WASH for a dirty car, on EXIT for a clean one (with a
+// message), and goes to EXIT once the car is washed. Autosave waits while the
+// screen is up and saves on the way out only after a wash.
+namespace {
+enum : int { WASH_BTN = 0, EXIT_BTN = 1 };
+bool g_wash_on = false;         // the wash screen is up (its page was set up)
+bool g_wash_clean_in = false;   // the car was clean when the screen opened
+bool g_wash_washed = false;     // washed on this visit
+bool g_wash_skip = false;       // left without a wash: autosave keeps what the card has
+
+void wash_frame(uint32_t id, bool entry) {
+    if (id != S_WASH) {
+        if (g_wash_on) {
+            g_wash_on = false;
+            if (!g_wash_washed) g_wash_skip = true;
+        }
+        return;
+    }
+    wash_debug_dirt();   // before the pointer is placed
+    uint32_t e = current_entry();
+    bool dirty = e && mem_r16(e + 90) != 0;
+    if (entry || !g_wash_on) {
+        g_wash_on = true;
+        g_wash_clean_in = !dirty;
+        g_wash_washed = false;
+        g_wash_skip = false;
+        if (mem_r32(LOC_COUNT) == 2) put_pointer(dirty ? WASH_BTN : EXIT_BTN);
+        return;
+    }
+    if (!g_wash_clean_in && !g_wash_washed && !dirty) {   // just washed
+        g_wash_washed = true;
+        if (mem_r32(LOC_COUNT) == 2) put_pointer(EXIT_BTN);
+    }
+}
+}  // namespace
+
+bool gt_wash_screen() { return g_wash_on; }
+bool gt_wash_take_skip() {
+    bool s = g_wash_skip;
+    g_wash_skip = false;
+    return s;
+}
+
 extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
     static const bool log = getenv("GT_MENULOG") != nullptr;
     orig(c);   // it runs every frame; a new page is a new screen id, or the first frame back from GTMAIN
@@ -135,6 +188,7 @@ extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
     bool entry = id != g_page || now - g_page_frame > 2;
     g_page = id;
     g_page_frame = now;
+    wash_frame(id, entry);
     if (!entry) return;
     int n = (int)mem_r32(LOC_COUNT);
     if (log) rt_log(0, "gt page %x (last %x), %d buttons, cursor %d, frame %llu", id, g_lic_last, n, (int)mem_r32(LOC_CUR), (unsigned long long)now);
@@ -785,6 +839,17 @@ void rail(FeCanvas& c, int first, bool shortcuts) {
     int cur = gt_lic_cursor(mem_r32(SCR_ID) & 0xFFFF);
     for (int i = 0; i < (shortcuts ? 4 : 1); i++, y += 92 * u) {
         bool sel = cur == first + i;
+        if (i == 0) {   // EXIT: the Simulation Home screen's own badge, ringed when selected
+            if (sel) {
+                c.disc(x, y, r * 1.7f, rgba(255, 112, 28, 70), rgba(255, 112, 28, 0));
+                c.disc(x, y, r + 4 * u, ACCENT, ACCENT);
+                float w = c.text_w(kRailName[0], 18 * u, 1) + 30 * u;
+                c.slant(x + r + 14 * u, y - 17 * u, x + r + 14 * u + w, y + 17 * u, 6 * u, rgba(250, 251, 255, 245), rgba(212, 218, 232, 245));
+                c.text(kRailName[0], x + r + 30 * u, y, 18 * u, rgba(16, 18, 24), rgba(16, 18, 24), -1, 1);
+            }
+            fe_gt_exit_icon(c, x, y, r);
+            continue;
+        }
         if (sel) {
             c.disc(x, y, r * 1.7f, rgba(255, 112, 28, 70), rgba(255, 112, 28, 0));
             c.disc(x, y, r + 4 * u, ACCENT, ACCENT);
@@ -1223,9 +1288,11 @@ void car_wash(FeCanvas& c) {
     float u = c.u;
     frame(c, "fe_wash", 0.1f, "SIMULATION MODE  /  CAR WASH", "CAR WASH");
     rail(c, 1, false);
-    int cur = cursor();
     uint32_t e = current_entry();
     bool dirty = e && mem_r16(e + 90) != 0;
+    // before its page is set up GTMENU still has the last screen's pointer: show where it goes
+    int cur = g_wash_on ? cursor() : dirty ? WASH_BTN : EXIT_BTN;
+    bool clean_in = g_wash_on ? g_wash_clean_in : !dirty;
     // the car: the game's 3D layer, enlarged (its native spot: about x 60..250, y 45..165 of 320 x 240)
     float sx0 = 40, sy0 = 36, sx1 = 280, sy1 = 176, k = 4.0f * u;
     float cx = c.X0 + 860 * u, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy0 = 300 * u;
@@ -1261,6 +1328,11 @@ void car_wash(FeCanvas& c) {
             c.text("SPARKLING CLEAN", cx + 7 * u, by + 38 * u, 40 * u, rgba(255, 255, 255, a), rgba(220, 240, 255, a), 0, 0, 0, 2 * u);
         }
     }
+    if (clean_in && e) {   // the car came in clean: say so (the pointer is already on EXIT)
+        float bw = 640 * u, by = dy0 + dh + 30 * u;
+        c.slant(cx - bw * 0.5f, by, cx + bw * 0.5f, by + 76 * u, 14 * u, rgba(36, 44, 60, 235), rgba(22, 27, 38, 235), 1.5f * u);
+        c.text("YOUR CAR IS ALREADY CLEAN", cx + 7 * u, by + 38 * u, 34 * u, WHITE, rgba(210, 218, 234), 0, 0, 0, 2 * u);
+    }
     c.layer();
     // right: the price, the car's state, WASH
     float px0 = c.X1 - 96 * u - 470 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 900 * u;
@@ -1276,8 +1348,21 @@ void car_wash(FeCanvas& c) {
         c.text(car.name, px0 + 40 * u, ty, cap, SOFT, SOFT, -1, 1);
         ty += 46 * u;
     }
-    c.text(dirty ? "Dirty: a wash brings back its shine." : car.ok ? "Clean: nothing to wash." : "No car to wash.", px0 + 40 * u,
-           ty, 21 * u, dirty ? rgba(255, 186, 0) : DIM, dirty ? rgba(255, 186, 0) : DIM, -1, 1);
+    {   // the car's state, one or two lines, each shrunk to fit inside the panel
+        uint32_t col = dirty ? rgba(255, 186, 0) : DIM;
+        auto line = [&](const char* s) {
+            float cap = 21 * u, w = c.text_w(s, cap, 1), room = px1 - px0 - 80 * u;
+            if (w > room) cap *= room / w;
+            c.text(s, px0 + 40 * u, ty, cap, col, col, -1, 1);
+            ty += 32 * u;
+        };
+        if (dirty) {
+            line("Dirty:");
+            line("a wash brings back its shine.");
+        } else {
+            line(car.ok ? "Clean: nothing to wash." : "No car to wash.");
+        }
+    }
     // WASH: a round button
     bool sel = cur == 0;
     float bx = (px0 + px1) * 0.5f, by = py1 - 230 * u, br = 130 * u;
