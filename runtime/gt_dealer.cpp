@@ -677,7 +677,27 @@ int gt_dealer_nav(int dir) {
 // page's pointer (often a shortcut on the rail).
 void gt_dealer_frame() {
     View v;
-    if (!current(v) || (v.kind != K_CAT && v.kind != K_PART)) {
+    bool ok = current(v);
+    // The shop hub: the game always opens it on BRAKE. Back from a category the pointer
+    // goes on that category instead (the last one entered in this shop).
+    static std::string last_shop;   // the shop and category of the last part list open
+    static int last_cat = -1;
+    if (ok && v.kind == K_CAT) { last_shop = v.shop; last_cat = v.sub; }
+    if (ok && v.kind == K_SHOP && v.page.name != g_nav_page) {
+        g_nav_page = v.page.name;
+        if (v.shop == last_shop && last_cat >= 0)
+            for (int i = 0; i < own_links(v); i++) {
+                std::string t = v.page.links[(size_t)i].to;
+                t = t.substr(0, t.find('.'));
+                if (t.compare(0, v.shop.size() + 1, v.shop + "-") != 0 || category_of(t.substr(v.shop.size() + 1)) != last_cat)
+                    continue;
+                int to = table_of(v, i);
+                if (to >= 0 && to != (int)mem_r32(LOC_CUR)) gt_put_pointer(to);
+                break;
+            }
+        return;
+    }
+    if (!ok || (v.kind != K_CAT && v.kind != K_PART)) {
         if (!v.page.name.empty() && v.page.name != g_nav_page) g_nav_page.clear();
         return;
     }
