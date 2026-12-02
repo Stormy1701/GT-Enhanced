@@ -529,11 +529,13 @@ static void glyph_strings(const std::vector<PSpr>& spr, std::vector<PStr>& out) 
         char ch = glyph_char(p.u, p.v, p.w, p.h);
         if (ch) g.push_back({p.x0, p.y0, p.x1, p.y1, ch, p.bgr});
     }
-    std::sort(g.begin(), g.end(), [](const G& a, const G& b) {
-        float ya = (a.y0 + a.y1) * 0.5f, yb = (b.y0 + b.y1) * 0.5f;
-        if (std::fabs(ya - yb) > 4) return ya < yb;
-        return a.x0 < b.x0;
-    });
+    // lines (centres within 4 px of the line's first), each left to right; one comparator
+    // with that tolerance is not a strict order and mixed up lines a few px apart
+    std::sort(g.begin(), g.end(), [](const G& a, const G& b) { return a.y0 + a.y1 < b.y0 + b.y1; });
+    for (size_t i = 0, j; i < g.size(); i = j) {
+        for (j = i + 1; j < g.size() && (g[j].y0 + g[j].y1 - g[i].y0 - g[i].y1) * 0.5f <= 4; j++) {}
+        std::stable_sort(g.begin() + (long)i, g.begin() + (long)j, [](const G& a, const G& b) { return a.x0 < b.x0; });
+    }
     for (size_t i = 0; i < g.size();) {
         size_t j = i + 1;
         float h = g[i].y1 - g[i].y0;

@@ -14,7 +14,11 @@
 //                   trial), GTF-SPOT, VS (memory card battle)
 //   GTF-GT          the four cups: GTF-GT-S / -C / -G / -W
 //   GTF-SPECIAL     seven events (GTF-SPECIAL-FF / FR / 4 / L / JA / JB / BA)
-//                   and GTF-SPECIAL2 (the next page, still the game's)
+//                   and GTF-SPECIAL2, the next page
+//   GTF-SPECIAL2    six more (GTF-SPECIAL-MEGA / 300K / 11 / N / T / 112),
+//                   GTF-SPECIAL back and GTF-HIFI (a link the game never
+//                   shows: not drawn). The endurance races (300K, 11, 112)
+//                   are one race on one course: shown like spot races
 //   GTF-SPOT        five courses (GTF-SPOT-HIGH / GRAND / AUTUM / TRIAL / DEEP)
 //   GTF-TT          eleven courses (COURSE1..COURSEB: straight into GTMAIN)
 //                   and GTF-TT2, the next page
@@ -43,7 +47,7 @@
 namespace {
 constexpr uint32_t GARAGE = 0x8009BA9C, GARAGE_CUR = 0x8009B908, GARAGE_N = 0x8009B90A;
 
-enum Kind { K_NONE, K_HOME, K_GARAGE, K_GCAR, K_GTF, K_LEAGUE, K_SPECIAL, K_SPOT, K_TT, K_TT2, K_EVENT, K_INFO, K_LOADSAVE, K_CARD };
+enum Kind { K_NONE, K_HOME, K_GARAGE, K_GCAR, K_GTF, K_LEAGUE, K_SPECIAL, K_SPECIAL2, K_SPOT, K_TT, K_TT2, K_EVENT, K_INFO, K_LOADSAVE, K_CARD };
 
 struct Event {
     const char* page;
@@ -54,7 +58,7 @@ struct Event {
     const char* rule;
     const char* desc;
     const char* course;  // spot races: the course (COURSE.DAT name)
-    char icon;           // S C G W (a cup), F R 4 L (a drivetrain), J K B (flags), 0 a course
+    char icon;           // S C G W (a cup), F R 4 L (a drivetrain), J K B (flags), M speedometer, N T a stock / tuned car, 0 a course
 };
 const Event kEvents[] = {
     {"GTF-GT-S", "GT LEAGUE", "SUNDAY CUP", 3, 0, "License holders, no restriction on car type",
@@ -79,6 +83,18 @@ const Event kEvents[] = {
      "British craft against Japanese engineering, head to head on the circuit.", nullptr, 'K'},
     {"GTF-SPECIAL-BA", "SPECIAL EVENT", "UK vs US", 3, 1, "British and American cars only",
      "The old world against the new: British sports cars take on American muscle.", nullptr, 'B'},
+    {"GTF-SPECIAL-MEGA", "SPECIAL EVENT", "MEGASPEED CUP", 3, 1, "License holders, no restriction on car type",
+     "Flat out on the fastest courses there are: the ultra-high-speed battle is won on the straights.", nullptr, 'M'},
+    {"GTF-SPECIAL-300K", "SPECIAL EVENT", "GRAND VALLEY 300KM", 1, 2, "License holders, no restriction on car type",
+     "A 300 km endurance race round Grand Valley Speedway, the most scenic course of all. Tyres and fuel count.", "circuit", 0},
+    {"GTF-SPECIAL-11", "SPECIAL EVENT", "ALL-NIGHT ENDURANCE I", 1, 2, "License holders, no restriction on car type",
+     "A midsummer night's endurance race on Special Stage Route 11, the city circuit built on the streets.", "outbahn", 0},
+    {"GTF-SPECIAL-N", "SPECIAL EVENT", "NORMAL CAR SPEED CONTEST", 5, 1, "Normal cars only: no tuning parts, no race cars",
+     "Showroom cars as they left the factory: which production car is the fastest in the world?", nullptr, 'N'},
+    {"GTF-SPECIAL-T", "SPECIAL EVENT", "HARD-TUNED CAR SPEED CONTEST", 5, 2, "No racing-modified road cars",
+     "Road cars tuned to the limit battle it out for the world's number one spot.", nullptr, 'T'},
+    {"GTF-SPECIAL-112", "SPECIAL EVENT", "ALL-NIGHT ENDURANCE II", 1, 2, "No racing-modified road cars",
+     "The second all-night race through Special Stage Route 11, this time without racing-modified cars.", "outbahn", 0},
     {"GTF-SPOT-HIGH", "SPOT RACE", "HIGH SPEED RING", 1, -1, "No restrictions on license or car type",
      "A single race on a fast oval-like ring: long sweepers and a flat-out straight. Try it for fun, and to learn.", "testline", 0},
     {"GTF-SPOT-GRAND", "SPOT RACE", "GRAND VALLEY EAST", 1, -1, "No restrictions on license or car type",
@@ -96,6 +112,8 @@ const char* entry_of(const Event& e) {
         {"GTF-GT-S", "CHAMP_CS"}, {"GTF-GT-C", "CHAMP_CC"}, {"GTF-GT-G", "CHAMP_CG"}, {"GTF-GT-W", "CHAMP_CW"},
         {"GTF-SPECIAL-FF", "CHAMP_SFF"}, {"GTF-SPECIAL-FR", "CHAMP_SFR"}, {"GTF-SPECIAL-4", "CHAMP_S4"}, {"GTF-SPECIAL-L", "CHAMP_SL"},
         {"GTF-SPECIAL-JA", "SPECIAL_JA"}, {"GTF-SPECIAL-JB", "SPECIAL_JB"}, {"GTF-SPECIAL-BA", "SPECIAL_BA"},
+        {"GTF-SPECIAL-MEGA", "SPECIAL_MEGA"}, {"GTF-SPECIAL-300K", "SPECIAL_300K"}, {"GTF-SPECIAL-11", "SPECIAL_11"},
+        {"GTF-SPECIAL-N", "CHAMP_SN"}, {"GTF-SPECIAL-T", "CHAMP_ST"}, {"GTF-SPECIAL-112", "SPECIAL_112"},
     };
     for (const auto& k : kE)
         if (!strcmp(k.page, e.page)) return k.entry;
@@ -203,6 +221,7 @@ Kind kind_of(const std::string& n) {
     if (n == "GTF") return K_GTF;
     if (n == "GTF-GT") return K_LEAGUE;
     if (n == "GTF-SPECIAL") return K_SPECIAL;
+    if (n == "GTF-SPECIAL2") return K_SPECIAL2;
     if (n == "GTF-SPOT") return K_SPOT;
     if (n == "GTF-TT") return K_TT;
     if (n == "GTF-TT2") return K_TT2;
@@ -221,6 +240,7 @@ bool page_ok(const FeGtPage& p, Kind k) {
     case K_GTF: return n == 10;
     case K_LEAGUE: return n == 9;
     case K_SPECIAL: return n == 13;
+    case K_SPECIAL2: return n == 12;   // GTF-HIFI has no button
     case K_SPOT: return n == 10;
     case K_TT: return n == 17;
     case K_TT2: return n == 16;
@@ -275,8 +295,14 @@ bool gt_race_showroom() {
 }
 
 int gt_race_licence_needed(uint32_t prev) {
+    // special events' screens: page 1's 0x17..0x1D (Megaspeed, page 2, is 0x1A), page 2's normal / tuned
+    // car 0x14 / 0x15 and endurance races 0x1E..0x20; the event page seen last says which licence
     static const int kCup[4] = {0, 1, 1, 2}, kSpecial[7] = {0, 0, 0, 0, 1, 1, 1};
-    int by_id = prev >= 0x0E && prev <= 0x11 ? kCup[prev - 0x0E] : prev >= 0x17 && prev <= 0x1D ? kSpecial[prev - 0x17] : -1;
+    int by_id = prev >= 0x0E && prev <= 0x11   ? kCup[prev - 0x0E]
+                : prev >= 0x17 && prev <= 0x1D ? kSpecial[prev - 0x17]
+                : prev == 0x14                 ? 1
+                : prev == 0x15 || (prev >= 0x1E && prev <= 0x20) ? 2
+                                               : -1;
     if (by_id < 0) return -1;
     return g_last_event && g_last_event->lic >= 0 ? g_last_event->lic : by_id;
 }
@@ -585,10 +611,12 @@ std::vector<Row> rows(float ymax) {
     std::vector<FeString> v;
     for (const FeString& s : fe_strings())
         if (s.y1 <= ymax) v.push_back(s);
-    std::sort(v.begin(), v.end(), [](const FeString& a, const FeString& b) {
-        float ya = (a.y0 + a.y1) * 0.5f, yb = (b.y0 + b.y1) * 0.5f;
-        return std::fabs(ya - yb) > 4 ? ya < yb : a.x0 < b.x0;
-    });
+    // lines (centres within 4 px of the line's first), each left to right
+    std::sort(v.begin(), v.end(), [](const FeString& a, const FeString& b) { return a.y0 + a.y1 < b.y0 + b.y1; });
+    for (size_t i = 0, j; i < v.size(); i = j) {
+        for (j = i + 1; j < v.size() && (float)(v[j].y0 + v[j].y1 - v[i].y0 - v[i].y1) * 0.5f <= 4; j++) {}
+        std::stable_sort(v.begin() + (long)i, v.begin() + (long)j, [](const FeString& a, const FeString& b) { return a.x0 < b.x0; });
+    }
     std::vector<Row> out;
     for (const FeString& s : v) {
         float my = (s.y0 + s.y1) * 0.5f;
@@ -637,12 +665,14 @@ void trophy(FeCanvas& c, char letter, float cx, float cy, float s, bool dim) {
     c.text(t, cx, top + s * 0.15f, s * 0.22f, A(rgba(255, 255, 255)), A(rgba(230, 232, 240)), 0, 0, 0, s * 0.01f);
 }
 
-// A car seen from above with the driven wheels lit: F front, R rear, 4 all four; L a light car.
+// A car seen from above with the driven wheels lit: F front, R rear, 4 all four; L a light car;
+// N a stock car (no wheel lit), T a tuned one (wider, stripes and a rear wing).
 void drivetrain(FeCanvas& c, char k, float cx, float cy, float s, bool sel) {
     float w = s * 0.34f, h = s * 0.74f;
+    if (k == 'T') w *= 1.1f;
     uint32_t body = sel ? rgba(236, 240, 248) : rgba(200, 206, 220), dark = rgba(20, 22, 28), hot = ACCENT;
     if (k == 'L') { w *= 0.84f; h *= 0.82f; }
-    float ww = s * 0.09f, wh = s * 0.17f;
+    float ww = s * (k == 'T' ? 0.11f : 0.09f), wh = s * 0.17f;
     for (int i = 0; i < 4; i++) {
         bool front = i < 2;
         float wx = cx + (i % 2 ? 1 : -1) * (w * 0.5f + ww * 0.25f), wy = cy + (front ? -1 : 1) * h * 0.3f;
@@ -660,6 +690,16 @@ void drivetrain(FeCanvas& c, char k, float cx, float cy, float s, bool sel) {
     if (k == 'R' || k == '4') c.line(cx, cy - h * 0.26f, cx, cy + h * 0.3f, s * 0.025f, sh);
     if (k == 'F' || k == '4') c.line(cx - w * 0.5f, cy - h * 0.3f, cx + w * 0.5f, cy - h * 0.3f, s * 0.025f, sh);
     if (k == 'R' || k == '4') c.line(cx - w * 0.5f, cy + h * 0.3f, cx + w * 0.5f, cy + h * 0.3f, s * 0.025f, sh);
+    if (k == 'T') {   // racing stripes and a rear wing
+        c.layer();
+        c.rect(cx - w * 0.14f, cy - h * 0.48f, cx - w * 0.05f, cy - h * 0.17f, hot, hot);
+        c.rect(cx + w * 0.05f, cy - h * 0.48f, cx + w * 0.14f, cy - h * 0.17f, hot, hot);
+        c.rect(cx - w * 0.14f, cy + h * 0.21f, cx - w * 0.05f, cy + h * 0.46f, hot, hot);
+        c.rect(cx + w * 0.05f, cy + h * 0.21f, cx + w * 0.14f, cy + h * 0.46f, hot, hot);
+        c.rrect(cx - w * 0.62f, cy + h * 0.46f, cx + w * 0.62f, cy + h * 0.56f, s * 0.012f, rgba(40, 44, 56), dark);
+        c.rect(cx - w * 0.3f, cy + h * 0.4f, cx - w * 0.22f, cy + h * 0.47f, rgba(40, 44, 56), rgba(40, 44, 56));
+        c.rect(cx + w * 0.22f, cy + h * 0.4f, cx + w * 0.3f, cy + h * 0.47f, rgba(40, 44, 56), rgba(40, 44, 56));
+    }
     if (k == 'L') {   // a feather of weight: "kg" with a down arrow
         c.layer();
         c.text("kg", cx, cy + h * 0.33f, s * 0.12f, INK, INK, 0, 1);
@@ -705,6 +745,28 @@ void vs_flags(FeCanvas& c, char k, float cx, float cy, float s) {
     c.text("VS", cx, cy, s * 0.2f, WHITE, SOFT, 0, 0, 2.5f * c.u);
 }
 
+// A speedometer, the needle pinned near the top of the scale (Megaspeed).
+void speedometer(FeCanvas& c, float cx, float cy, float r, bool sel) {
+    uint32_t rim = sel ? rgba(236, 240, 248) : rgba(200, 206, 220);
+    c.disc(cx, cy, r, rim, rgba(150, 156, 172));
+    c.disc(cx, cy, r * 0.88f, rgba(20, 22, 30), rgba(10, 11, 15));
+    c.layer();
+    const float a0 = 2.356f, span = 4.712f;   // from lower left round to lower right
+    for (int i = 0; i <= 12; i++) {
+        float an = a0 + span * (float)i / 12.0f;
+        uint32_t col = i >= 10 ? rgba(255, 70, 50) : rim;
+        float r0 = i % 2 ? 0.66f : 0.58f;
+        c.line(cx + std::cos(an) * r * r0, cy + std::sin(an) * r * r0, cx + std::cos(an) * r * 0.78f, cy + std::sin(an) * r * 0.78f,
+               r * (i % 2 ? 0.035f : 0.06f), col);
+    }
+    c.layer();
+    float an = a0 + span * 0.94f;
+    c.line(cx, cy, cx + std::cos(an) * r * 0.72f, cy + std::sin(an) * r * 0.72f, r * 0.07f, ACCENT);
+    c.disc(cx, cy, r * 0.1f, rim, rim);
+    c.layer();
+    c.text("MEGA", cx, cy + r * 0.48f, r * 0.24f, WHITE, SOFT, 0, 1);
+}
+
 // A stopwatch (time trial).
 void stopwatch(FeCanvas& c, float cx, float cy, float r, uint32_t col, double t) {
     c.rect(cx - r * 0.14f, cy - r * 1.32f, cx + r * 0.14f, cy - r * 1.02f, col, col);
@@ -726,6 +788,8 @@ void event_icon(FeCanvas& c, const Event& e, float cx, float cy, float s, bool s
     if (e.icon == 'S' || e.icon == 'C' || e.icon == 'G' || e.icon == 'W') trophy(c, e.icon, cx, cy, s, false);
     else if (e.icon == 'F' || e.icon == 'R' || e.icon == '4' || e.icon == 'L') drivetrain(c, e.icon, cx, cy, s, sel);
     else if (e.icon == 'J' || e.icon == 'K' || e.icon == 'B') vs_flags(c, e.icon, cx, cy, s);
+    else if (e.icon == 'N' || e.icon == 'T') drivetrain(c, e.icon, cx, cy, s, sel);
+    else if (e.icon == 'M') speedometer(c, cx, cy, s * 0.42f, sel);
 }
 
 // A tile: selected (white, lifted), or a dark panel; an accent bar along the top.
@@ -799,15 +863,17 @@ float para(FeCanvas& c, const std::string& s, float x, float y, float cap, float
     return y;
 }
 // "B LICENSE" chip with the badge.
-void lic_line(FeCanvas& c, int lic, float x, float y, float s) {
+void lic_line(FeCanvas& c, int lic, float x, float y, float s, float room = 0) {
     if (lic < 0) {
         c.text("NO LICENSE NEEDED", x, y, s * 0.42f, rgba(70, 210, 140), rgba(70, 210, 140), -1, 1);
         return;
     }
     gt_lic_badge(c, lic, x + s * 0.5f, y, s);
     c.layer();
-    c.text(lic == 0 ? "B-CLASS LICENSE" : lic == 1 ? "A-CLASS LICENSE" : "INTERNATIONAL A-CLASS LICENSE", x + s * 1.25f, y, s * 0.36f, SOFT,
-           SOFT, -1, 1);
+    const char* t = lic == 0 ? "B-CLASS LICENSE" : lic == 1 ? "A-CLASS LICENSE" : "INTERNATIONAL A-CLASS LICENSE";
+    float cap = s * 0.36f, w = c.text_w(t, cap, 1);
+    if (room > 0 && w > room - s * 1.25f) cap *= (room - s * 1.25f) / w;   // fits the panel
+    c.text(t, x + s * 1.25f, y, cap, SOFT, SOFT, -1, 1);
 }
 
 const char* kCrumbRace = "SIMULATION MODE  /  GO RACE";
@@ -1051,7 +1117,7 @@ void event_panel(FeCanvas& c, const Event& e, float x0, float y0, float x1, floa
         c.text("ONE RACE", tx, y + 2 * u, 22 * u, SOFT, SOFT, -1, 1);
         y += 50 * u;
     }
-    lic_line(c, e.lic, tx, y + 28 * u, 62 * u);
+    lic_line(c, e.lic, tx, y + 28 * u, 62 * u, room);
     y += 86 * u;
     c.text(e.rule, tx, y, 20 * u, rgba(255, 196, 90), rgba(255, 196, 90), -1, 1);
     y += 52 * u;
@@ -1062,20 +1128,36 @@ void league(FeCanvas& c, const FeGtPage& p, Kind k) {
     float u = c.u;
     const char* title = k == K_LEAGUE ? "GT LEAGUE" : "SPECIAL EVENTS";
     gt_frame(c, "fe_race", 0.4f, kCrumbRace, title);
-    c.text(k == K_LEAGUE ? "GTF recognized championships" : "Series for one kind of car", c.X0 + 96 * u, 176 * u, 22 * u, SOFT, SOFT, -1, 1);
+    c.text(k == K_LEAGUE ? "GTF recognized championships" : k == K_SPECIAL2 ? "Speed contests and endurance races" : "Series for one kind of car",
+           c.X0 + 96 * u, 176 * u, 22 * u, SOFT, SOFT, -1, 1);
     rail(c, p);
     float ax0 = c.X0 + 860 * u, ax1 = c.X1 - 96 * u, ay0 = 236 * u, ay1 = 900 * u;
     float tw = k == K_LEAGUE ? 440 * u : 236 * u, th = k == K_LEAGUE ? 316 * u : 250 * u;
-    std::vector<Placed> pl = place(p, ax0, ay0 + (k == K_SPECIAL ? 56 * u : 0), ax1, ay1, tw, th);
+    std::vector<Placed> pl;
+    if (k == K_SPECIAL2) {   // the tabs at the top right are not tiles: the six events get the whole area
+        FeGtPage q = p;
+        q.btn.clear();
+        for (int b : p.btn) {
+            const std::string& to = p.links[(size_t)b].to;
+            if (to != "GTF-SPECIAL.HTM" && to != "GTF-HIFI.HTM") q.btn.push_back(b);
+        }
+        pl = place(q, ax0, ay0 + 60 * u, ax1, ay1, 300 * u, 290 * u);
+        for (int b : p.btn)
+            if (p.links[(size_t)b].to == "GTF-SPECIAL.HTM") pl.push_back({b, 0, 0, 0, 0});
+    } else {
+        pl = place(p, ax0, ay0 + (k == K_SPECIAL ? 56 * u : 0), ax1, ay1, tw, th);
+    }
     const Event* cur = nullptr;
     for (const Placed& t : pl) {
         const FeGtLink& l = p.links[(size_t)t.k];
         bool sel = t.k == p.sel;
         std::string pg = l.to.substr(0, l.to.find('.'));
-        if (pg == "GTF-SPECIAL2") {   // the next page: a small tab at the top right
-            float bx1 = ax1, bx0 = bx1 - 200 * u, by0 = ay0 - 4 * u, by1 = by0 + 46 * u;
+        if (pg == "GTF-HIFI") continue;   // never shown by the game either
+        if (pg == "GTF-SPECIAL2" || pg == "GTF-SPECIAL") {   // the next / previous page: a small tab at the top right
+            float bx1 = ax1, bx0 = bx1 - (pg == "GTF-SPECIAL" ? 250 : 200) * u, by0 = ay0 - 4 * u, by1 = by0 + 46 * u;
             c.card(bx0, by0, bx1, by1, sel, false, ACCENT);
-            c.text("NEXT PAGE", bx0 + 48 * u, (by0 + by1) * 0.5f, 18 * u, sel ? INK : WHITE, sel ? INK : WHITE, -1, 1);
+            c.text(pg == "GTF-SPECIAL" ? "PREVIOUS PAGE" : "NEXT PAGE", bx0 + 48 * u, (by0 + by1) * 0.5f, 18 * u, sel ? INK : WHITE,
+                   sel ? INK : WHITE, -1, 1);
             continue;
         }
         const Event* e = event_of(pg);
@@ -1083,7 +1165,8 @@ void league(FeCanvas& c, const FeGtPage& p, Kind k) {
         if (sel) cur = e;
         tile(c, t.x0, t.y0, t.x1, t.y1, sel, RACE, RACE_D);
         float cx = (t.x0 + t.x1) * 0.5f, cy = t.y0 + (t.y1 - t.y0) * 0.42f;
-        event_icon(c, *e, cx, cy, (k == K_LEAGUE ? 200 : 150) * u, sel);
+        if (e->course) fe_course_map(c, e->course, t.x0 + 30 * u, t.y0 + 30 * u, t.x1 - 30 * u, t.y1 - 70 * u, !sel);   // an endurance race
+        else event_icon(c, *e, cx, cy, (k == K_LEAGUE ? 200 : k == K_SPECIAL2 ? 170 : 150) * u, sel);
         c.layer();
         float cap = k == K_LEAGUE ? 26 * u : 19 * u, w = c.text_w(e->name, cap, 0);
         if (w > t.x1 - t.x0 - 40 * u) cap *= (t.x1 - t.x0 - 40 * u) / w;
@@ -1345,8 +1428,13 @@ void race_info(FeCanvas& c, const FeGtPage& p) {
         c.disc(x0 + 70 * u, ry + rh * 0.5f, 26 * u, RACE, RACE_D);
         c.layer();
         c.text(n, x0 + 70 * u, ry + rh * 0.5f, 26 * u, WHITE, WHITE, 0, 0);
-        c.text(course_name(crs[i]), x0 + 120 * u, ry + rh * 0.5f, 26 * u, WHITE, SOFT, -1, 1);
-        if (const char* f = course_file(crs[i])) fe_course_map(c, f, xm - 40 * u - rh * 1.6f, ry + 4 * u, xm - 40 * u, ry + rh - 4 * u);
+        const char* f = fe_gt_course_file(crs[i]);   // "rev_..." for a reverse course ("High Speed Ring II")
+        bool rev = f && !strncmp(f, "rev_", 4);
+        float ncap = 26 * u, room = xm - 40 * u - rh * 1.6f - 20 * u - (x0 + 120 * u);
+        std::string nm = course_name(crs[i]) + (rev ? " REVERSE" : "");
+        if (c.text_w(nm, ncap, 1) > room) ncap *= room / c.text_w(nm, ncap, 1);
+        c.text(nm, x0 + 120 * u, ry + rh * 0.5f, ncap, WHITE, SOFT, -1, 1);
+        if (f) fe_course_map(c, f, xm - 40 * u - rh * 1.6f, ry + 4 * u, xm - 40 * u, ry + rh - 4 * u);
         c.layer();
         if (i + 1 < crs.size()) c.rect(x0 + 40 * u, ry + rh - 1 * u, xm - 40 * u, ry + rh, rgba(255, 255, 255, 24), rgba(255, 255, 255, 24));
     }
@@ -1777,7 +1865,7 @@ bool gt_race_build(FeCanvas& c) {
     case K_GARAGE: garage(c, g_page); return true;
     case K_GCAR: garage_car(c, g_page); return true;
     case K_GTF: gtf(c, g_page); return true;
-    case K_LEAGUE: case K_SPECIAL: league(c, g_page, g_kind); return true;
+    case K_LEAGUE: case K_SPECIAL: case K_SPECIAL2: league(c, g_page, g_kind); return true;
     case K_SPOT: case K_TT: case K_TT2: courses(c, g_page, g_kind); return true;
     case K_EVENT: if (const Event* e = event_of(g_page.name)) { event_page(c, g_page, *e); return true; } return false;
     case K_INFO: race_info(c, g_page); return true;
