@@ -554,8 +554,6 @@ namespace {
 
 const uint32_t INK = rgba(16, 18, 24), RACE = rgba(226, 36, 40), RACE_D = rgba(140, 16, 20), HOME_C = rgba(40, 110, 255),
                HOME_D = rgba(20, 60, 170);
-const uint32_t kCupCol[4][2] = {{rgba(226, 70, 44), rgba(150, 30, 20)}, {rgba(214, 140, 70), rgba(130, 74, 30)},
-                                {rgba(214, 220, 232), rgba(130, 138, 156)}, {rgba(255, 200, 50), rgba(190, 120, 0)}};
 
 const FeGtLink* link(const FeGtPage& p, int k) { return k >= 0 && k < (int)p.links.size() ? &p.links[(size_t)k] : nullptr; }
 // The button of the link to `to`, -1 if none.
@@ -636,33 +634,21 @@ std::vector<Row> rows(float ymax) {
 
 // ---- drawings ------------------------------------------------------------------------
 
-// A trophy in laurels with the cup's letter.
+// The licence screens' polished trophy in the cup's metal (Sunday red, Clubman
+// bronze, Gran Turismo silver, World gold), the cup's letter engraved on the bowl.
 void trophy(FeCanvas& c, char letter, float cx, float cy, float s, bool dim) {
-    int ci = letter == 'S' ? 0 : letter == 'C' ? 1 : letter == 'G' ? 2 : 3;
-    uint32_t a = dim ? 150u : 255u;
-    auto A = [&](uint32_t col) { return (col & 0x00FFFFFFu) | (a << 24); };
-    uint32_t c0 = A(kCupCol[ci][0]), c1 = A(kCupCol[ci][1]);
-    // laurels: two arcs of leaves
-    for (int side = -1; side <= 1; side += 2)
-        for (int i = 0; i < 7; i++) {
-            float an = 3.14159f * (0.62f + 0.11f * i);
-            float lx = cx + side * std::cos(an) * -s * 0.46f, ly = cy + 0.05f * s - std::sin(an) * s * 0.42f;
-            c.disc(lx, ly, s * (0.065f - 0.004f * i), A(rgba(120, 170, 90)), A(rgba(60, 110, 50)));
-        }
-    // the cup: bowl, handles, stem, base
-    float bw = s * 0.30f, top = cy - s * 0.30f, bot = cy + s * 0.06f;
-    c.disc(cx - bw * 1.02f, top + s * 0.12f, s * 0.11f, c0, c1);
-    c.disc(cx + bw * 1.02f, top + s * 0.12f, s * 0.11f, c0, c1);
-    c.disc(cx - bw * 1.02f, top + s * 0.12f, s * 0.06f, A(rgba(14, 16, 22)), A(rgba(14, 16, 22)));
-    c.disc(cx + bw * 1.02f, top + s * 0.12f, s * 0.06f, A(rgba(14, 16, 22)), A(rgba(14, 16, 22)));
-    c.quad(cx - bw, top, cx + bw, top, cx + bw * 0.45f, bot, cx - bw * 0.45f, bot, c0, c1);
-    c.disc(cx, bot - s * 0.02f, bw * 0.45f, c1, c1);
-    c.rect(cx - bw * 1.05f, top - s * 0.035f, cx + bw * 1.05f, top + s * 0.01f, c0, c0);
-    c.rect(cx - s * 0.035f, bot, cx + s * 0.035f, cy + s * 0.22f, c1, c1);
-    c.rrect(cx - s * 0.17f, cy + s * 0.21f, cx + s * 0.17f, cy + s * 0.30f, s * 0.02f, c0, c1);
+    int metal = letter == 'S' ? 4 : letter == 'C' ? 1 : letter == 'G' ? 2 : 3;
+    int a = dim ? 150 : 255;
+    float h = s * 0.86f;   // the trophy's height
+    gt_hd_trophy(c, metal, cx, cy, h, a);
     c.layer();
+    // the bowl's front runs from cy - 0.365 h (under the lip) to cy + 0.035 h; the letter in its upper middle
+    static const uint32_t kEngrave[5] = {0, rgba(96, 42, 14), rgba(78, 84, 100), rgba(120, 66, 4), rgba(104, 12, 10)};
+    uint32_t ink = (kEngrave[metal] & 0x00FFFFFFu) | ((uint32_t)a << 24), lit = rgba(255, 255, 255, a * 110 / 255);
     char t[2] = {letter, 0};
-    c.text(t, cx, top + s * 0.15f, s * 0.22f, A(rgba(255, 255, 255)), A(rgba(230, 232, 240)), 0, 0, 0, s * 0.01f);
+    float ly = cy - 0.20f * h, cap = 0.20f * h;
+    c.text(t, cx + 0.008f * h, ly + 0.008f * h, cap, lit, lit, 0, 0);   // the cut's lit lower edge
+    c.text(t, cx, ly, cap, ink, ink, 0, 0);
 }
 
 // A car seen from above with the driven wheels lit: F front, R rear, 4 all four; L a light car;
@@ -1119,8 +1105,8 @@ void event_panel(FeCanvas& c, const Event& e, float x0, float y0, float x1, floa
     }
     lic_line(c, e.lic, tx, y + 28 * u, 62 * u, room);
     y += 86 * u;
-    c.text(e.rule, tx, y, 20 * u, rgba(255, 196, 90), rgba(255, 196, 90), -1, 1);
-    y += 52 * u;
+    y = para(c, e.rule, tx, y, 20 * u, room, rgba(255, 196, 90), 1.45f);   // wrapped to the panel
+    y += 22 * u;
     para(c, e.desc, tx, y, big ? 23 * u : 21 * u, room, SOFT);
 }
 

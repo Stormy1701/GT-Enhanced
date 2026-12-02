@@ -924,14 +924,15 @@ int menu_award(int cls, int test) {
 // polished metal (a key light from the upper left, a dark reflected band, a
 // rim light at the right).
 struct Metal { float d[3], l[3]; };
-const Metal kMetal[4] = {
+const Metal kMetal[5] = {
     {{40, 44, 54}, {118, 124, 140}},    // not cleared
     {{78, 34, 12}, {240, 160, 104}},    // bronze
     {{70, 76, 90}, {242, 246, 252}},    // silver
     {{104, 56, 2}, {255, 216, 86}},     // gold
+    {{92, 10, 8}, {255, 110, 84}},      // red anodised (the GT League's Sunday Cup)
 };
 uint32_t metal_col(int a, float n, float v, int alpha, float k = 1.0f) {
-    const Metal& m = kMetal[std::clamp(a, 0, 3)];
+    const Metal& m = kMetal[std::clamp(a, 0, 4)];
     n = std::clamp(n, -1.0f, 1.0f);
     float nz = std::sqrt(std::max(0.0f, 1 - n * n));
     float diff = std::max(0.0f, n * -0.5f + nz * 0.866f);
@@ -964,7 +965,7 @@ void metal_rev(FeCanvas& c, int a, float cx, float y0, float y1, F w, int cols, 
     }
 }
 void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255) {
-    a = std::clamp(a, 0, 3);
+    a = std::clamp(a, 0, 4);
     if (a == 0) alpha = alpha * 110 / 255;
     const float pi = 3.14159265f, E = 0.24f;
     int cols = std::clamp((int)(s / 4), 12, 128), rows = std::clamp((int)(s / 40), 4, 14);
@@ -1046,6 +1047,8 @@ void gt_trophy_items(std::vector<UiItem>& out, int award, float cx, float cy, fl
         if (op.kind == FeOp::UI)
             for (UiItem& it : op.ui) out.push_back(std::move(it));
 }
+// The licence screens' trophy on any canvas (gt_race.cpp: the GT League cups).
+void gt_hd_trophy(FeCanvas& c, int metal, float cx, float cy, float s, int alpha) { hd_trophy(c, metal, cx, cy, s, alpha); }
 namespace {
 
 void licence_classes(FeCanvas& c) {

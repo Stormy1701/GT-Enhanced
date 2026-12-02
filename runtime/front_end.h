@@ -215,6 +215,8 @@ void gt_garage_cpu(CPU* c);                            // GTMENU's input hook: s
 int gt_race_licence_needed(uint32_t prev_screen);
 // Parts of the licence screens shared with the race screens (gt_screens.cpp).
 void gt_lic_badge(FeCanvas& c, int cls, float cx, float cy, float s, bool dim = false);
+// metal 0 ghost, 1 bronze, 2 silver, 3 gold, 4 red; s = height, centred on (cx, cy)
+void gt_hd_trophy(FeCanvas& c, int metal, float cx, float cy, float s, int alpha = 255);
 void fe_gt_exit_icon(FeCanvas& c, float x, float y, float r, int a = 255);   // the Simulation Home screen's EXIT badge
 int gt_cursor();
 // The licence screens' parts (gt_screens.cpp): backdrop + header + credits / day /
