@@ -1,6 +1,6 @@
 // Built-in trophies: unlocked from what the runtime can read of the game,
 // shown as a toast, kept in saves/trophies.ini (id = unlock time), listed in
-// the in-game menu (ingame_menu.cpp).
+// the Trophies page of the Options screen (options_pages.cpp).
 //
 // Sources:
 //   - the player's car while driving (gt_controls.cpp): speed in mph as the HUD shows it

@@ -1,4 +1,4 @@
-// Runtime UI drawn over the game's picture (in-game settings menu, toasts).
+// Runtime UI drawn over the game's picture (toasts, the autosave card, runtime screens).
 #pragma once
 #include <string>
 #include <vector>
@@ -10,14 +10,11 @@ float ui_text_width(const std::string& s, float cap);
 float ui_text_width_font(const std::string& s, float cap, int font);   // 0 bold italic, 1 bold upright
 void ui_output_size(int& w, int& h);
 
-// ---- in-game settings menu (ingame_menu.cpp) ----
+// Edge-triggered menu navigation (runtime screens such as Custom Race).
 struct MenuInput {
-    bool up, down, left, right, accept, back, toggle;   // edge-triggered
+    bool up, down, left, right, accept, back, toggle;   // toggle: the pad's View / Esc / F1
 };
-bool ingame_menu_open();
-// One step of the menu; returns true while it is open (the game is paused).
-bool ingame_menu_update(const MenuInput& in);
-void ingame_menu_build();                  // fills g_ui (empty when closed)
+void ui_overlay_build();                   // fills g_ui: toasts, the autosave card (ingame_menu.cpp)
 // ---- Custom Race screen (custom_race.cpp) ----
 bool custom_race_panel_open();
 bool custom_race_panel_update(const MenuInput& in);   // true while it stays open

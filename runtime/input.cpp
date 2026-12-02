@@ -646,15 +646,11 @@ void input_shutdown() {
 
 void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     if (port != 0 || maxlen < 8) { out[0] = 0xFF; *len = 1; return; }
-    // While the settings menu is open (and until the buttons that closed it are
-    // released) the game sees an idle pad.
+    // Until the buttons that closed a runtime screen are released the game
+    // does not see them.
     XINPUT_GAMEPAD saved = xs.Gamepad;
-    if (ingame_menu_open()) xs.Gamepad = XINPUT_GAMEPAD{};
     xs.Gamepad.wButtons &= (WORD)~held_mask;
     struct Restore { XINPUT_GAMEPAD& d; XINPUT_GAMEPAD v; ~Restore() { d = v; } } restore{xs.Gamepad, saved};
-    bool keys_ok = focused;
-    if (ingame_menu_open()) focused = false;
-    struct RestoreF { bool& d; bool v; ~RestoreF() { d = v; } } restore_f{focused, keys_ok};
     static const char* names[16] = {"d_select", "d_l3", "d_r3", "d_start", "d_up", "d_right", "d_down", "d_left",
                                     "d_l2", "d_r2", "d_l1", "d_r1", "d_triangle", "d_circle", "d_cross", "d_square"};
     uint16_t btn = 0xFFFF;
@@ -671,7 +667,7 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     auto trig = [&](float v) { v = std::fabs(v); return v <= tdz ? 0.0f : (v - tdz) / (1.0f - tdz); };
     extern float g_trig_gas, g_trig_brake;   // gt_controls.cpp: gas / brake on their own
     // the wheel's pedals drive gas and brake whatever the pad bindings are
-    bool pedals = wheel.connected && !ingame_menu_open();
+    bool pedals = wheel.connected;
     float gas = std::max(trig(binding("gas")), pedals ? wheel.gas : 0.0f);
     float brake = std::max(trig(binding("brake")), pedals ? wheel.brake : 0.0f);
     g_trig_gas = g_cfg.analog_triggers ? gas : 0.0f;
@@ -699,7 +695,7 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     auto stick = [](float v) { return (uint8_t)std::clamp((int)std::lround(128.0f + v * 127.5f), 0, 255); };
     float lx = shape(binding("steer")), ly = shape(binding("steer_y"));
     // a wheel steers directly: no dead zone or curve
-    if (wheel.connected && !ingame_menu_open() && std::fabs(wheel.steer) > std::fabs(lx)) lx = wheel.steer;
+    if (wheel.connected && std::fabs(wheel.steer) > std::fabs(lx)) lx = wheel.steer;
     // With analog_triggers the right stick goes to the game as it is (for a
     // controller layout that uses it); gas and brake reach the car on their own.
     float ry = g_cfg.analog_triggers ? -binding("right_y")

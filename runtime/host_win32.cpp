@@ -169,7 +169,7 @@ void controller_feedback() {
     CarTelemetry t = gt_car_telemetry();
     TriggerFx l2, r2;
     float speed = std::clamp(t.speed / 160.0f, 0.0f, 1.0f);
-    if (t.driving && !ingame_menu_open()) {
+    if (t.driving) {
         l2.mode = TriggerFx::FEEDBACK;
         l2.start = 2;
         l2.strength = std::clamp(3 + (int)std::lround(speed * 5.0f), 1, 8);
@@ -190,7 +190,7 @@ void controller_feedback() {
     }
     input_set_rumble(g_motor_strong, g_motor_weak, l2, r2, 0xC00000u);
     WheelFfb f;
-    f.driving = t.driving && !ingame_menu_open();
+    f.driving = t.driving;
     f.v_long = t.v_long;
     f.v_lat = t.v_lat;
     f.yaw_rate = t.yaw_rate;
@@ -204,29 +204,6 @@ void controller_feedback() {
     f.rumble = g_motor_strong;   // the wheel has its own strength settings
     f.buzz = g_motor_weak;
     wheel_ffb(f);
-}
-
-void run_menu() {
-    TriggerFx off;
-    input_set_rumble(0, 0, off, off, 0x0060FF);
-    wheel_ffb(WheelFfb{});
-    while (ingame_menu_open() && !quit) {
-        MSG msg;
-        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessage(&msg);
-        }
-        input_poll();
-        MenuInput mi{};
-        input_menu_state(mi);
-        ingame_menu_update(mi);
-        ingame_menu_build();
-        ui_redraw();
-        Sleep(15);
-    }
-    input_suppress_until_release();
-    ingame_menu_build();
-    QueryPerformanceCounter(&next_frame);
 }
 
 // The Custom Race screen: the game runs on under it (its music too), so the
@@ -282,31 +259,10 @@ void host_frame(bool) {
         input_menu_state(mi);
         custom_race_frame(mi);
         options_pages_frame();
-        if (!custom_race_panel_open() && ingame_menu_update(mi)) {
-            ingame_menu_build();
-            run_menu();
-        }
-    }
-    // Debug: GT_MENU_TEST=F[,ROW[,CONFIRM]] screenshots the settings menu at frame F (menu_test.bmp).
-    if (const char* mt = getenv("GT_MENU_TEST")) {
-        int f = 0, row = 0, conf = 0;
-        sscanf(mt, "%d,%d,%d", &f, &row, &conf);
-        if (frames == (uint64_t)f) {
-            MenuInput t{};
-            t.toggle = true;
-            ingame_menu_update(t);
-            for (int i = 0; i < row; i++) { MenuInput d{}; d.down = true; ingame_menu_update(d); }
-            if (conf) { MenuInput d{}; d.accept = true; ingame_menu_update(d); }
-            ingame_menu_build();
-            g_capture_path = "menu_test.bmp";
-            g_capture_next = true;
-            ui_redraw();
-            while (ingame_menu_open()) { MenuInput d{}; d.back = true; ingame_menu_update(d); }
-        }
     }
     controller_feedback();
     ui_toast_tick();
-    ingame_menu_build();
+    ui_overlay_build();
     custom_race_panel_build();
     if (g_screenshot_frame && frames + 1 == (uint64_t)g_screenshot_frame) {
         g_capture_path = g_screenshot_path;

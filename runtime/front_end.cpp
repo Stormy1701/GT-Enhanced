@@ -1959,7 +1959,10 @@ void text_screen(FeCanvas& c) {
     if (top == SCR_2P_CARS) { two_player_screen(c); return; }
     if (top == SCR_OPTIONS && options_pages_active()) { options_pages_draw(c); return; }
     const char* crumb = top == SCR_OPTIONS ? "GRAN TURISMO" : top == SCR_REPLAY_THEATER ? "GRAN TURISMO" : "MEMORY CARD";
-    text_panel(c, g_pstr_shown, g_box_shown, crumb, top == SCR_REPLAY_THEATER ? "fe_course" : "fe_menu",
+    std::vector<PStr> strs = g_pstr_shown;
+    std::vector<PBox> boxes = g_box_shown;
+    if (top == SCR_OPTIONS) options_pages_game_strings(c, strs, boxes);
+    text_panel(c, strs, boxes, crumb, top == SCR_REPLAY_THEATER ? "fe_course" : "fe_menu",
                top == SCR_OPTIONS ? "OPTIONS" : "REPLAY THEATER");
     c.footer({{3, "Choose"}, {0, "Select"}, {1, "Back"}});
 }

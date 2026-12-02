@@ -273,6 +273,9 @@ bool options_pages_active();                          // one of them is up
 void options_pages_draw(FeCanvas& c);
 bool options_pages_pad(uint8_t& lo, uint8_t& hi);     // sio_pad.cpp: true when the pad is the page's (active-low bytes)
 void options_pages_frame();                           // host frame: input capture, flushing settings
+// A game page's printed strings and boxes before they are laid out (kept for a
+// flip to ours; ours sliding out beside it on a flip back).
+void options_pages_game_strings(FeCanvas& c, std::vector<FeString>& strs, std::vector<FeBox>& boxes);
 
 // The animated HD loading screen (GTMAIN's loading, Custom Race's set-up).
 void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string& title, const std::string& sub);
