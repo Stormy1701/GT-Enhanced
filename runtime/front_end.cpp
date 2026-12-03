@@ -1057,7 +1057,7 @@ void arcade_menu(FeCanvas& c) {
         {"Bonus Items", "BONUS ITEMS", "Rewards for clearing the Arcade: extra courses, cars and the Hi-Fi demo."},
         {"Load Game", "LOAD GAME", "Load your Arcade progress and records from a memory card."},
         {"Save Game", "SAVE GAME", "Save your Arcade progress and records to a memory card."},
-        {"Custom Race", "CUSTOM RACE", "Any of the game's cars, race cars too, on any circuit, forwards or reversed. Choose how quick your rivals are, the gearbox, tyre wear and fuel, then the course and laps; race cars meet race cars."},
+        {"Custom Race", "CUSTOM RACE", "Any of the game's cars, race cars too, on any circuit, forwards or reversed. Choose your rivals' pace, the gearbox and paint, then the course and laps."},
     };
     if (cur >= 0 && cur < (int)items.size()) {
         const char* title = nullptr; const char* desc = "";
@@ -1069,12 +1069,16 @@ void arcade_menu(FeCanvas& c) {
             size_t w = desc_s.find(" Win at every difficulty");
             if (w != std::string::npos) desc_s.erase(w);
         }
-        float px1 = c.X1 - 96 * u, px0 = px1 - 600 * u, py0 = c.H - 420 * u;
-        c.slant(px0, py0, px1, py0 + 250 * u, 0, PANEL, PANEL_D, 1.5f * u);
-        c.rect(px0, py0, px0 + 8 * u, py0 + 250 * u, accent((size_t)cur), accent((size_t)cur));
+        // the panel grows upwards to hold every line (its bottom edge stays put)
+        float px1 = c.X1 - 96 * u, px0 = px1 - 600 * u;
+        std::vector<std::string> lines = wrap(desc_s, 22 * u, px1 - px0 - 80 * u);
+        float ph = std::max(250 * u, 108 * u + (float)lines.size() * 40 * u + 2 * u);
+        float py0 = c.H - 170 * u - ph;
+        c.slant(px0, py0, px1, py0 + ph, 0, PANEL, PANEL_D, 1.5f * u);
+        c.rect(px0, py0, px0 + 8 * u, py0 + ph, accent((size_t)cur), accent((size_t)cur));
         c.text(title ? title : upper(items[(size_t)cur].label), px0 + 40 * u, py0 + 52 * u, 30 * u, WHITE, SOFT, -1, 0);
         float ty = py0 + 108 * u;
-        for (const std::string& l : wrap(desc_s, 22 * u, px1 - px0 - 80 * u)) {
+        for (const std::string& l : lines) {
             c.text(l, px0 + 40 * u, ty, 22 * u, SOFT, SOFT, -1, 1);
             ty += 40 * u;
         }
