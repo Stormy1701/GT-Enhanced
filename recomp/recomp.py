@@ -133,7 +133,9 @@ HOOKS = {
         0x80038FF8: "hook_post_test",       # (ot, x, y, ?, alpha) licence post-test screen
         0x80034F24: "hook_race_prize_run",  # (kind, place, prize, total, sp16 flags) runs the prize money screen
         0x800347D4: "hook_race_prize",     # (ot, x, y, ?, alpha) prize money after a GT mode race
-        0x80034C98: "hook_car_prize",       # (ot, x, y, ?, alpha) the car won at a championship's end
+        0x80034C98: "hook_champion",        # (ot, x, y, ?, alpha) "You Are The Series Champion!" (3D trophy)
+        0x8003CD18: "hook_new_car",         # (ot, x, y, ?, alpha) "You Have a New Car!" after it (state *0x800B533C)
+        0x8001EE20: "hook_prize_car_add",   # (code) put a car into the garage by code -> 0 if full (the prize car)
         0x8003844C: "hook_prize",          # (ot, x, y, ?, alpha) "GOLD PRIZE!" after a licence test passed
         0x8003B91C: "hook_list_input",      # (menu, pad) GTMAIN list menu input -> -1 none, -2 back, else the item
         0x80029F08: "hook_lic_award",       # () licence award check: time vs bronze / silver / gold

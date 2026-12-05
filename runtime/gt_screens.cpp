@@ -733,7 +733,7 @@ RacePrize g_rprize;
 uint64_t g_rprize_seen = ~0ull, g_rcar_seen = ~0ull;
 
 bool gt_race_prize_active() { return g_rprize_seen != ~0ull && frame_no() - g_rprize_seen <= 4; }
-bool gt_car_prize_active() { return g_rcar_seen != ~0ull && frame_no() - g_rcar_seen <= 4; }
+bool gt_champion_active() { return g_rcar_seen != ~0ull && frame_no() - g_rcar_seen <= 4; }
 
 static void race_prize_read() {
     RacePrize& p = g_rprize;
@@ -785,15 +785,82 @@ extern "C" void hook_race_prize_run(CPU* c, RecompFunc orig) {
     orig(c);
 }
 
-extern "C" void hook_car_prize(CPU* c, RecompFunc orig) {
+// A championship's end, after the bonus money (flags bit 0):
+// - 0x80034C98 "Congratulations!" / "You Are The" / "Series Champion!" over a
+//   turning 3D trophy (ARCADE2's model); timer s16 state +0x28: the lines at
+//   30 / 42, "Press Any Button" from 90.
+// - with a car won (flags bit 1) then 0x8003CD18 "You Have a New Car!" /
+//   "Check Your Garage"; its state *(0x800B533C) (= state +0x1C): +0 s8
+//   timer (stops at 60, the prompt from then), +9 kind (1 = "Bonus Item
+//   Acquired!", no second line).
+// The car: 0x80022DA4 picks one of the championship's prize cars at random
+// (codes as "a-emn", the HD pictures' names) and puts it into the garage
+// with 0x8001EE20 (code) -> 0 when the garage is full; only then bit 1.
+// Debug: GT_FORCE_PRIZECAR=code stands in for the car (with
+// GT_FORCE_RACEPRIZE=money,place,3,1 both screens follow a spot race's prize).
+std::string g_prize_car;
+int g_champ_timer = 0, g_newcar_timer = 0, g_newcar_kind = 0;
+uint64_t g_newcar_seen = ~0ull;
+
+bool gt_new_car_active() { return g_newcar_seen != ~0ull && frame_no() - g_newcar_seen <= 4; }
+
+extern "C" void hook_prize_car_add(CPU* c, RecompFunc orig) {
+    std::string code = ram_str(c->r[4], 8);
+    uint32_t ra = c->r[31];
+    orig(c);
+    if (ra == 0x80022EA8u && c->r[2] != 0) g_prize_car = code;
+}
+
+extern "C" void hook_champion(CPU* c, RecompFunc orig) {
     race_prize_read();
+    g_champ_timer = (int16_t)mem_r16(RPRIZE + 0x28);
     g_rcar_seen = frame_no();
     orig(c);
+}
+
+extern "C" void hook_new_car(CPU* c, RecompFunc orig) {
+    static const char* force = getenv("GT_FORCE_PRIZECAR");
+    if (force && *force) g_prize_car = force;
+    uint32_t st = mem_r32(0x800B533Cu);
+    if (st >= 0x80010000u && st < 0x80200000u) {
+        g_newcar_timer = (int8_t)mem_r8(st);
+        g_newcar_kind = (int8_t)mem_r8(st + 9);
+    }
+    g_newcar_seen = frame_no();
+    orig(c);
+}
+
+// GTMAIN's car names by code: codes 6 bytes each at *(0x800C0C44) + 32 (by
+// id), names *(0x800C0C4C) as length-prefixed strings (by id; a race car's
+// starts with 0x7F).
+static std::string gtmain_car_name(const std::string& code) {
+    uint32_t cb = mem_r32(0x800C0C44u), nb = mem_r32(0x800C0C4Cu);
+    auto ok = [](uint32_t p) { return p >= 0x80010000u && p < 0x80200000u; };
+    if (!ok(cb) || !ok(nb) || code.size() != 5) return "";
+    for (int id = 0; id < 344; id++) {
+        uint32_t r = cb + 32 + 6u * (uint32_t)id;
+        int k = 0;
+        while (k < 5 && mem_r8(r + (uint32_t)k) == (uint8_t)code[k]) k++;
+        if (k < 5) continue;
+        uint32_t p = nb;
+        for (int i = 0; i < id; i++) p += mem_r8(p) + 1u;
+        std::string s;
+        for (int i = 1, n = mem_r8(p); i <= n; i++) {
+            char ch = (char)mem_r8(p + (uint32_t)i);
+            if (!ch) break;
+            if (ch >= ' ' && ch < 0x7F) s += ch;
+        }
+        while (!s.empty() && s.back() == ' ') s.pop_back();
+        return s;
+    }
+    return "";
 }
 
 #ifdef GT_HEADLESS_ONLY
 void gt_prize_build(FeCanvas&) {}
 void gt_race_prize_build(FeCanvas&) {}
+void gt_champion_build(FeCanvas&) {}
+void gt_new_car_build(FeCanvas&) {}
 void gt_screen_build(FeCanvas&) {}
 void gt_brief_build(FeCanvas&) {}
 void gt_result_build(FeCanvas&) {}
@@ -2291,6 +2358,122 @@ void gt_race_prize_build(FeCanvas& c) {
     }
     if (p.timer >= 170) c.footer({{0, "Continue"}});
     else if (p.timer >= 130 && p.left > 0) c.footer({{0, "Skip"}});
+}
+
+namespace {
+uint32_t fade_col(uint32_t col, float f) { return (col & 0x00FFFFFFu) | ((uint32_t)(((col >> 24) & 0xFF) * f) << 24); }
+constexpr uint32_t PRIZE_GOLD = rgba(255, 214, 130), PRIZE_GOLD_D = rgba(255, 170, 60);
+
+// The panel both championship-end screens sit in, and the slow gold rays
+// behind their centrepiece at (cx, gy).
+void champ_frame(FeCanvas& c, const char* title, float& cx, float& x0, float& x1, float& y0, float& y1) {
+    float u = c.u;
+    c.brand = "GRAN TURISMO  SIMULATION";
+    c.backdrop("fe_race", 0.62f);
+    c.header("SIMULATION MODE  /  GO RACE", title);
+    cx = c.X0 + 960 * u, x0 = cx - 760 * u, x1 = cx + 760 * u, y0 = 230 * u, y1 = 900 * u;
+    c.slant(x0, y0, x1, y1, 0, rgba(14, 16, 22, 232), rgba(6, 7, 10, 242), 1.5f * u);
+    c.rect(x0, y0, x1, y0 + 6 * u, ACCENT, ACCENT_D);
+    c.layer();
+}
+void champ_rays(FeCanvas& c, float cx, float gy, float r, float f) {
+    double t = (double)c.t / 60.0;
+    const uint32_t glow = rgba(255, 216, 86, 0);
+    c.disc(cx, gy, r * 0.8f, glow | ((uint32_t)(54 * f) << 24), glow);
+    const int rays = 18;
+    for (int i = 0; i < rays; i++) {
+        float a0 = (float)(t * 0.08) + 6.2831853f * i / rays, a1 = a0 + 6.2831853f / rays * 0.42f;
+        c.quad(cx, gy, cx, gy, cx + std::cos(a1) * r, gy + std::sin(a1) * r * 0.62f, cx + std::cos(a0) * r, gy + std::sin(a0) * r * 0.62f,
+               glow | ((uint32_t)(22 * f) << 24), glow);
+    }
+}
+const char* code_logo(const std::string& code) {
+    switch (code.empty() ? 0 : code[0]) {
+    case 't': return "toyota";
+    case 'n': return "nissan";
+    case 'm': return "mitsubishi";
+    case 'h': return "honda";
+    case 'a': return "mazda";
+    case 's': return "subaru";
+    case 'l': return "aston";
+    case 'd': return "dodge";
+    case 'c': return "chevrolet";
+    case 'v': return "tvr";
+    }
+    return nullptr;
+}
+}  // namespace
+
+// "You Are The Series Champion!": the gold trophy in HD in place of the
+// game's turning model, the lines at the game's times.
+void gt_champion_build(FeCanvas& c) {
+    float u = c.u, cx, x0, x1, y0, y1;
+    int timer = g_champ_timer;
+    auto fade = [&](int at) { return std::clamp((timer - at) / 12.0f, 0.0f, 1.0f); };
+    champ_frame(c, "CONGRATULATIONS!", cx, x0, x1, y0, y1);
+
+    float gy = y0 + 250 * u, fc = fade(0);
+    champ_rays(c, cx, gy, 520 * u, fc);
+    c.layer();
+    hd_trophy(c, 3, cx, gy, 360 * u * (0.85f + 0.15f * fc), (int)(255 * fc));
+    c.layer();
+
+    float f1 = fade(30), f2 = fade(42);
+    if (f1 > 0) c.text("YOU ARE THE", cx, y1 - 190 * u, 24 * u, fade_col(ACCENT, f1), fade_col(rgba(255, 150, 80), f1), 0, 1);
+    if (f2 > 0)
+        c.text("SERIES CHAMPION!", cx, y1 - 116 * u, 70 * u * (0.92f + 0.08f * f2), fade_col(PRIZE_GOLD, f2), fade_col(PRIZE_GOLD_D, f2), 0, 0, 0, 3 * u);
+    if (timer >= 90) c.footer({{0, "Continue"}});
+}
+
+// "You Have a New Car!": the prize car itself (tools/hd_cars.py's picture),
+// its maker and name. Kind 1 is the game's "Bonus Item Acquired!" (no car).
+void gt_new_car_build(FeCanvas& c) {
+    float u = c.u, cx, x0, x1, y0, y1;
+    int timer = g_newcar_timer;
+    bool bonus = g_newcar_kind == 1;
+    const std::string& code = g_prize_car;
+    auto fade = [&](int at) { return std::clamp((timer - at) / 10.0f, 0.0f, 1.0f); };
+    champ_frame(c, bonus ? "BONUS ITEM" : "PRIZE CAR", cx, x0, x1, y0, y1);
+
+    float f1 = fade(0);
+    c.text(bonus ? "BONUS ITEM ACQUIRED!" : "YOU HAVE A NEW CAR!", cx, y0 + 84 * u, 62 * u * (0.92f + 0.08f * f1), fade_col(PRIZE_GOLD, f1),
+           fade_col(PRIZE_GOLD_D, f1), 0, 0, 0, 3 * u);
+    if (bonus) {
+        if (timer >= 60) c.footer({{0, "Continue"}});
+        return;
+    }
+
+    // the car on the gold glow
+    float gy = y0 + 350 * u, ph = 300 * u, pw = ph * 560.0f / 264.0f, fc = fade(6);
+    champ_rays(c, cx, gy, 520 * u, fc);
+    c.disc(cx, gy + ph * 0.42f, pw * 0.42f, rgba(255, 255, 255, (int)(26 * fc)), rgba(255, 255, 255, 0));   // the floor
+    c.layer();
+    float py0 = gy - ph * 0.5f, slide = (1 - fc) * 60 * u;
+    if (!code.empty())
+        c.image("car_" + code, cx - pw * 0.5f + slide, py0, cx + pw * 0.5f + slide, py0 + ph, rgba(255, 255, 255, (int)(255 * fc)));
+    else
+        c.image("car_covered", cx - pw * 0.5f, py0, cx + pw * 0.5f, py0 + ph, rgba(255, 255, 255, (int)(235 * fc)));
+    c.layer();
+
+    // the maker and the car's name, then where it went
+    float ny = y1 - 140 * u, f3 = fade(16);
+    if (f3 > 0) {
+        std::string name = gtmain_car_name(code);
+        std::string nm = name.empty() ? std::string("A NEW CAR") : fe_upper(name);
+        float cap = 46 * u, room = x1 - x0 - 320 * u;
+        float w = c.text_w(nm, cap);
+        if (w > room) { cap *= room / w; w = room; }
+        const char* logo = code_logo(code);
+        float ls = 84 * u, gap = 26 * u, tw = w + (logo ? ls + gap : 0), tx = cx - tw * 0.5f;
+        if (logo) {
+            c.logo(logo, tx + ls * 0.5f, ny, ls, rgba(255, 255, 255, (int)(255 * f3)));
+            tx += ls + gap;
+        }
+        c.layer();
+        c.text(nm, tx, ny, cap, fade_col(WHITE, f3), fade_col(rgba(210, 218, 234), f3), -1, 0, 0, 2.5f * u);
+        c.text("CHECK YOUR GARAGE", cx, ny + 66 * u, 20 * u, fade_col(SOFT, f3), fade_col(SOFT, f3), 0, 1);
+    }
+    if (timer >= 60) c.footer({{0, "Continue"}});
 }
 #endif
 

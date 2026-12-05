@@ -35,7 +35,7 @@ struct FeOp {
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTRPRIZE, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE,
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTRPRIZE, FE_GTCHAMP, FE_GTNEWCAR, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE,
                 FE_KEEP,     // FE_KEEP: the last GTMENU screen held while the game swaps pages
                 FE_FADE };   // FE_FADE: the last GTOS menu screen fading out while the game slides its window away
 int fe_screen();
@@ -243,8 +243,11 @@ void gt_prize_build(FeCanvas& c);
 // GTMAIN: the prize money after a GT mode race (and the car won at a championship's end).
 struct RacePrize { int flags = 0, kind = 0, place = 0, left = 0, total = 0, first = 0, timer = 0; };
 bool gt_race_prize_active();
-bool gt_car_prize_active();
+bool gt_champion_active();         // GTMAIN: "You Are The Series Champion!"
+bool gt_new_car_active();          // GTMAIN: "You Have a New Car!" after it
 void gt_race_prize_build(FeCanvas& c);
+void gt_champion_build(FeCanvas& c);
+void gt_new_car_build(FeCanvas& c);
 void gt_brief_build(FeCanvas& c);
 bool gt_post_active();             // GTMAIN: the menu after a licence test
 void gt_post_build(FeCanvas& c);

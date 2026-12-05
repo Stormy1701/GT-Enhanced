@@ -197,6 +197,8 @@ int detect_base() {
     if (!on) return FE_NONE;
     if (strcmp(module(), "gtmain") == 0) {
         int g = gt_prize_active()      ? FE_GTPRIZE
+                : gt_new_car_active()  ? FE_GTNEWCAR
+                : gt_champion_active() ? FE_GTCHAMP
                 : gt_race_prize_active() ? FE_GTRPRIZE
                 : gt_result_active()   ? FE_GTRESULT
                 : gt_brief_active()    ? FE_GTBRIEF
@@ -2057,6 +2059,8 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_GTRESULT: gt_result_build(c); break;
     case FE_GTPRIZE: gt_prize_build(c); break;
     case FE_GTRPRIZE: gt_race_prize_build(c); break;
+    case FE_GTCHAMP: gt_champion_build(c); break;
+    case FE_GTNEWCAR: gt_new_car_build(c); break;
     case FE_GTPOST: gt_post_build(c); break;
     case FE_GTRECORDS: gt_records_build(c); break;
     case FE_GTCARD: gt_card_build(c); break;
