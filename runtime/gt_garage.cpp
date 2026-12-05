@@ -487,8 +487,18 @@ void gt_garage_vblank() {
 
 bool gt_testdrive_active() { return g_td.state == TestDrive::LAUNCH || g_td.state == TestDrive::AWAY; }
 
-// From GTMENU's per-frame input hook (a CPU to call the game with): start a test drive.
+namespace {
+int g_menu_se = -1;   // a menu sound to play (gt_menu_se)
+}
+void gt_menu_se(int id) { g_menu_se = id; }
+
+// From GTMENU's per-frame input hook (a CPU to call the game with): a queued
+// menu sound, a test drive to start.
 void gt_garage_cpu(CPU* c) {
+    if (g_menu_se >= 0) {
+        if (in_gtmenu()) guest(c, 0x800123BC, (uint32_t)g_menu_se);
+        g_menu_se = -1;
+    }
     if (g_td.state != TestDrive::LAUNCH || !in_gtmenu()) return;
     int n = garage_count();
     if (autosave_gtmenu_form() != 1 || n >= 100) {
@@ -585,7 +595,11 @@ bool gt_garage_pad(uint8_t& lo, uint8_t& hi) {
         if (!event_page(p) || entry_link(p) != g_pick.entry) { g_pick.open = false; return false; }
         if (edge & 0x3000) { g_pick.open = false; g_swallow = true; return mask(); }
         std::vector<GCar> cars = sorted(g_sort, &g_pick.entry);
-        if (int d = list_step(g_pick.l, down)) g_pick.l.cur = std::clamp(g_pick.l.cur + d, 0, std::max(0, (int)cars.size() - 1));
+        if (int d = list_step(g_pick.l, down)) {
+            int to = std::clamp(g_pick.l.cur + d, 0, std::max(0, (int)cars.size() - 1));
+            if (to != g_pick.l.cur) gt_menu_se(0);
+            g_pick.l.cur = to;
+        }
         if (edge & 0x0400) g_sort = (g_sort + S_COUNT - 1) % S_COUNT;
         if (edge & 0x0800) g_sort = (g_sort + 1) % S_COUNT;
         if ((edge & 0x4000) && !cars.empty()) {
@@ -616,7 +630,11 @@ bool gt_garage_pad(uint8_t& lo, uint8_t& hi) {
     // the GARAGE page: up / down and the sort are ours while the list has the pointer
     if (p.name == "GARAGE" && sel_link() && *sel_link() == "LIST_GARAGE") {
         std::vector<GCar> cars = sorted(g_sort, nullptr);
-        if (int d = list_step(g_glist, down)) g_glist.cur = std::clamp(g_glist.cur + d, 0, std::max(0, (int)cars.size() - 1));
+        if (int d = list_step(g_glist, down)) {
+            int to = std::clamp(g_glist.cur + d, 0, std::max(0, (int)cars.size() - 1));
+            if (to != g_glist.cur) gt_menu_se(0);
+            g_glist.cur = to;
+        }
         if (edge & 0x0C00) {
             int idx = g_glist_pick;
             g_sort = (g_sort + (edge & 0x0400 ? S_COUNT - 1 : 1)) % S_COUNT;

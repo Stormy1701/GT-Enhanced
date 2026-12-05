@@ -431,6 +431,7 @@ void coll_move(int dir) {   // 0 up, 1 right, 2 down, 3 left, 4 / 5 the previous
         if (s >= 0) to = first_of(l, s);
         else if (dir == 4) to = first_of(l, c.sec);
     }
+    if (to != g_coll.cur) gt_menu_se(0);
     g_coll.cur = to;
 }
 }  // namespace
@@ -465,7 +466,8 @@ int gt_race_nav(int dir) {
     return g;
 }
 
-// A button that opens Load & Save (taken out): the rail's last shortcut, My Home's tile.
+// A button that is taken out: Load & Save (the rail's last shortcut, My Home's
+// tile) and Go Race's memory card battle (VS).
 bool gt_save_button(int i) {
     static FeGtPage p;
     static uint64_t at = ~0ull;
@@ -475,23 +477,21 @@ bool gt_save_button(int i) {
         p.name.clear();
         ok = in_gtmenu() && fe_gt_page(p);
     }
-    if (ok) return i >= 0 && i < (int)p.btn.size() && p.links[(size_t)p.btn[(size_t)i]].to.compare(0, 8, "LOADSAVE") == 0;
+    if (ok) {
+        if (i < 0 || i >= (int)p.btn.size()) return false;
+        const std::string& to = p.links[(size_t)p.btn[(size_t)i]].to;
+        return to.compare(0, 8, "LOADSAVE") == 0 || to == "VS";
+    }
     uint32_t id = mem_r32(SCR_ID) & 0xFFFF;   // the licence classes and machine test: button 7
     return (id == 8 || id == 0x28) && i == 7;
 }
 
 // Per frame (GTMENU's page set-up): the pointer off Load & Save (a page opens with
 // it on the button nearest the middle: My Home's LOAD & SAVE).
-void gt_race_frame() {
-    int cur = (int)mem_r32(LOC_CUR);
-    if (!gt_save_button(cur)) return;
-    refresh();
-    int to = g_kind == K_HOME ? link_button(g_page, "GARAGE.HTM") : 0;
-    if (to >= 0 && to != cur) gt_put_pointer(to);
 // The GT League opens on the cup used last (the Sunday Cup the first time), not
 // on the game's pick (the button nearest the middle: the Gran Turismo Cup).
-}
-
+void gt_race_frame() {
+    int cur = (int)mem_r32(LOC_CUR);
     {
         static std::string league_last = "GTF-GT-S";
         static uint64_t league_at = ~0ull;
@@ -521,6 +521,12 @@ void gt_race_frame() {
             }
         }
     }
+    if (!gt_save_button(cur)) return;
+    refresh();
+    int to = g_kind == K_HOME ? link_button(g_page, "GARAGE.HTM") : 0;
+    if (to >= 0 && to != cur) gt_put_pointer(to);
+}
+
 bool gt_collection_open() { return g_coll.open; }
 
 // The pad as the game is about to read it (active-low bytes): the Collection
@@ -941,14 +947,6 @@ void garage_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col) {
     c.disc(cx - w * 0.4f, cy + h * 0.55f, h * 0.09f, d, d);
     c.disc(cx + w * 0.4f, cy + h * 0.55f, h * 0.09f, d, d);
 }
-void card_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col) {
-    float w = s * 0.34f, h = s * 0.46f;
-    uint32_t d = rgba(20, 22, 30);
-    c.rrect(cx - w, cy - h, cx + w, cy + h, s * 0.05f, col, col);
-    c.rect(cx - w * 0.7f, cy - h * 0.72f, cx + w * 0.7f, cy - h * 0.1f, d, d);
-    for (int i = 0; i < 5; i++) c.rect(cx - w * 0.7f + i * w * 0.3f, cy + h * 0.5f, cx - w * 0.55f + i * w * 0.3f, cy + h * 0.86f, d, d);
-    c.quad(cx, cy - h * 0.62f, cx + w * 0.3f, cy - h * 0.36f, cx - w * 0.3f, cy - h * 0.36f, cx, cy - h * 0.62f, col, col);
-}
 void collection_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col);
 
 void home(FeCanvas& c, const FeGtPage& p) {
@@ -1067,7 +1065,11 @@ void gtf(FeCanvas& c, const FeGtPage& p) {
         {"VS", "TWO PLAYERS", "MEMORY CARD BATTLE", "Race a friend's car from their memory card."},
     };
     float ax0 = c.X0 + 860 * u, ax1 = c.X1 - 96 * u, ay0 = 236 * u, ay1 = 900 * u;
-    std::vector<Placed> pl = place(p, ax0, ay0, ax1, ay1, 440 * u, 196 * u);
+    FeGtPage q = p;   // the memory card battle is taken out (gt_save_button keeps the pointer off it)
+    q.btn.clear();
+    for (int b : p.btn)
+        if (p.links[(size_t)b].to != "VS") q.btn.push_back(b);
+    std::vector<Placed> pl = place(q, ax0, ay0, ax1, ay1, 440 * u, 290 * u);
     const Item* cur = nullptr;
     for (const Placed& t : pl) {
         const FeGtLink& l = p.links[(size_t)t.k];
@@ -1075,23 +1077,29 @@ void gtf(FeCanvas& c, const FeGtPage& p) {
         int idx = 0;
         for (int i = 0; i < 5; i++)
             if (l.to == kItems[i].to) { it = &kItems[i]; idx = i; }
-        if (!it) continue;
+        if (!it || idx == 4) continue;
         bool sel = t.k == p.sel;
         if (sel) cur = it;
         tile(c, t.x0, t.y0, t.x1, t.y1, sel, RACE, RACE_D);
         float ix = t.x0 + 90 * u, iy = (t.y0 + t.y1) * 0.5f + 6 * u;
         uint32_t ic = sel ? WHITE : SOFT;
         switch (idx) {
-        case 0: trophy(c, 'G', ix, iy, 130 * u, false); break;
+        case 0: gt_fe_trophy(c, sel ? 3 : 2, ix, iy - 4 * u, 130 * u); break;
         case 1: drivetrain(c, 'R', ix, iy, 140 * u, sel); break;
         case 2: stopwatch(c, ix, iy + 8 * u, 46 * u, ic, (double)c.t / 60.0); break;
         case 3: fe_course_map(c, "short", ix - 70 * u, iy - 60 * u, ix + 70 * u, iy + 60 * u); break;
-        case 4: card_icon(c, ix - 18 * u, iy, 80 * u, ic); card_icon(c, ix + 22 * u, iy + 8 * u, 80 * u, ic); break;
         }
         c.layer();
-        float tx = t.x0 + 180 * u;
-        c.text(it->kick, tx, t.y0 + 66 * u, 14 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-        title_text(c, it->name, tx, t.y0 + 112 * u, 30 * u, t.x1 - tx - 24 * u);
+        // the kicker over as many lines as it needs, the name under it: the block centred in the tile
+        float tx = t.x0 + 180 * u, room = t.x1 - tx - 24 * u;
+        std::vector<std::string> kl = fe_wrap(it->kick, 15 * u, room);
+        float kh = 22 * u, bh = kh * (float)kl.size() + 46 * u;
+        float ky = (t.y0 + t.y1) * 0.5f + 4 * u - bh * 0.5f + kh * 0.5f;
+        for (const std::string& l : kl) {
+            c.text(l, tx, ky, 15 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+            ky += kh;
+        }
+        title_text(c, it->name, tx, ky + 24 * u, 30 * u, room);
     }
     // the selected item, at the left
     float lx0 = c.X0 + 300 * u, lx1 = ax0 - 40 * u;

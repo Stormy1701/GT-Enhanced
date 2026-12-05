@@ -73,11 +73,11 @@ DAY_BLUE = dict(
 )
 
 COURSES = {
-    # High Speed Ring: bright summer blue, white at the horizon, and Tokyo on
-    # the horizon in place of the game's hills (tools/hd_skyline.py): the start
-    # line faces azimuth -95, the tower stands just right of it
-    'testline': dict(DAY_BLUE, skyline=dict(front=-95.0, tower_offset=9.0, tower_el=17.0, height_scale=1.7, seed=5,
-                                            haze='d5f0fb', colour='6f8494')),
+    # High Speed Ring: bright summer blue, white at the horizon, and a valley in
+    # the Japanese countryside in place of the game's hills (tools/hd_countryside.py):
+    # the start line faces azimuth -95, the valley opens onto a volcano straight down it, between the pits and the grandstand
+    'testline': dict(DAY_BLUE, countryside=dict(front=-95.0, volcano_az=-3.0, volcano_dist=34000.0,
+                                                haze='c3d8e8', haze_dist=11000.0)),
     # Grand Valley (Speedway and East): deep blue, pale horizon
     'circuit': dict(
         stops=[(0, 'a9c3ea'), (3, '7fa3de'), (6, '7195d5'), (10, '5e83ca'), (15, '476dbc'), (20, '3359b0'),
@@ -359,9 +359,9 @@ def render(name, W, H):
     rng = np.random.default_rng(7)
     out = out * 255 + rng.random(out.shape, dtype=F) - rng.random(out.shape, dtype=F)
     out = np.clip(np.rint(out), 0, 255).astype(np.uint8)
-    if 'skyline' in COURSES[name]:
-        import hd_skyline
-        hd_skyline.composite(out, COURSES[name], EL_MIN)
+    if 'countryside' in COURSES[name]:
+        import hd_countryside
+        hd_countryside.composite(out, COURSES[name], EL_MIN)
     return out
 
 
@@ -386,10 +386,10 @@ def main():
             done[src] = render(src, W, H)
         path = os.path.join(a.out, 'sky_%s.png' % n)
         Image.fromarray(done[src]).save(path, optimize=False, compress_level=6)
-        # a city skyline replaces the game's ring of hills: the runtime drops the
-        # ring for courses with a noring_<course>.png marker
+        # a rendered horizon replaces the game's ring of hills: the runtime drops
+        # the ring for courses with a noring_<course>.png marker
         marker = os.path.join(a.out, 'noring_%s.png' % n)
-        if 'skyline' in COURSES[src]:
+        if 'countryside' in COURSES[src]:
             Image.new('RGBA', (1, 1), (0, 0, 0, 0)).save(marker)
         elif os.path.exists(marker):
             os.remove(marker)

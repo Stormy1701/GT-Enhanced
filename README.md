@@ -35,7 +35,7 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | Street-lamp glows | Night courses (SSR5, Clubman, SSR11): the lamp flares (GTMAIN 0x800267B4: six spikes and a hexagon whose tips wander as the view moves) are rewritten into one round radial glow per lamp, steady in size, kept in the game's ordering table and corrected for the 16:9 squeeze (`runtime/gt_lamps.cpp`; `GT_LAMPS=0` shows the game's flares) |
 | Pop-up texts in HD | WRONG WAY and the other race messages, the replay's course title, the results (title, bars, order and gaps; in front of the interior cockpit) and the pause menu's Restart are drawn by the HD HUD |
 | Rear-view mirror | `full_mirror=1`: the mirror draws the sky dome and the ring of distant hills too (the game gives it a flat sky colour), so it shows the HD sky and hills |
-| High Speed Ring skyline | The course's HD sky carries a Tokyo skyline with a red-and-white lattice tower just right of straight ahead from the grid, in place of the game's distant hills (`tools/hd_skyline.py`, through `hd_sky.py`) |
+| High Speed Ring countryside | The course's HD sky carries a rendered 3D Japanese countryside in place of the game's distant hills: wooded foothills, terraced paddies and hamlets, hazy ranges and a snow-capped volcano at the end of the main straight (`tools/hd_countryside.py`, through `hd_sky.py`) |
 | Music (XA-ADPCM streams: title, race) | Working |
 | Geometry correction (wobble fix) | On (PGXP sub-pixel vertices, perspective-correct textures, and the camera's sub-unit position restored to scenery transforms); visual check in motion pending |
 | Full-detail cars | Working (`full_detail_cars=1`): opponents keep their near model and wheels at any distance |

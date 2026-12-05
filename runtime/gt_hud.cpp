@@ -65,6 +65,11 @@ struct Frame {
     bool map = false;
     float map_x = 0, map_y = 0;
     std::vector<MapDot> dots;
+    // the results' two buttons (Replay / NEXT): labels, the selected one, their boxes (native px)
+    bool bar = false;
+    std::string bar_opt[2];
+    int bar_sel = 0;
+    int16_t bar_box[2][4] = {};
 };
 Frame building, shown;
 uint8_t role = R_NONE;
@@ -416,6 +421,7 @@ void licence_targets(uint32_t out[3]) {
 uint64_t g_hud_vblank = 0;      // the last committed frame's vblank
 uint64_t g_results_from = ~0ull; // the race results came up (HD results panel animation)
 uint64_t g_results_last = 0;
+uint64_t g_bar_from = ~0ull, g_bar_last = 0;   // the results' Replay / NEXT buttons came up
 
 void gt_hud_commit(uint64_t now) {
     g_hud_vblank = now;
@@ -424,6 +430,10 @@ void gt_hud_commit(uint64_t now) {
     if (res) {
         if (g_results_from == ~0ull || now - g_results_last > 20) g_results_from = now;
         g_results_last = now;
+    }
+    if (building.bar) {
+        if (g_bar_from == ~0ull || now - g_bar_last > 20) g_bar_from = now;
+        g_bar_last = now;
     }
     shown = std::move(building);
     building = Frame{};
@@ -583,6 +593,26 @@ extern "C" void hook_hud_split(CPU* c, RecompFunc orig) { element(c, orig, R_SPL
 extern "C" void hook_hud_results(CPU* c, RecompFunc orig) { element(c, orig, R_RESLIST); }
 extern "C" void hook_hud_result_bars(CPU* c, RecompFunc orig) { element(c, orig, R_RESBOX); }
 extern "C" void hook_hud_big_word(CPU* c, RecompFunc orig) { element(c, orig, R_BIG); }
+// 0x80030A04 (ot, left, right): the two buttons under the results ("Replay", "NEXT"),
+// each a box from 0x8003093C (rects {x0, y0, x1, y1} at 0x80091328 / 0x80091330, text
+// font 1 centred in it); the selected one (s16 0x80091324: 0 left) blinks by the timer
+// at 0x80091326. All of it is linked into a0: dropped, and drawn in HD with the results.
+extern "C" void hook_hud_result_choice(CPU* c, RecompFunc orig) {
+    uint32_t ot = c->r[4];
+    if (!ram_ptr(ot) || (!g_gt_hud_on && !g_capture_clean)) { orig(c); return; }
+    Frame& f = building;
+    f.bar_opt[0] = read_str(c->r[5], 16);
+    f.bar_opt[1] = read_str(c->r[6], 16);
+    f.bar_sel = (int16_t)mem_r16(0x80091324u) != 0 ? 1 : 0;
+    for (int i = 0; i < 2; i++)
+        for (int k = 0; k < 4; k++) f.bar_box[i][k] = (int16_t)mem_r16(0x80091328u + 8u * (uint32_t)i + 2u * (uint32_t)k);
+    uint32_t head = mem_r32(ot);
+    orig(c);
+    mem_w32(ot, head);   // everything it linked sits in front of the old head
+    if (g_capture_clean) return;
+    f.bar = true;
+    f.any = true;
+}
 // 0x8002FA68 (ot, y, car): centred race message from car +2004 (WRONG WAY etc.), font 2, tinted
 // 0x80030470 () replay title: course name (font 3, white) and "Replay" into the HUD's entry
 extern "C" void hook_hud_replay_title(CPU* c, RecompFunc orig) { element(c, orig, R_REPLAY); }
@@ -853,6 +883,47 @@ std::vector<ResultRow> result_rows(const Frame& f) {
     return rows;
 }
 
+// The results' two buttons (Replay / NEXT) as cards like the result rows, centred on cx
+// from y down, u px per 1080p px; they come up with a short slide.
+void result_buttons(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& f, float cx, float y, float u) {
+    float t = g_bar_from == ~0ull ? 1e9f : (float)(g_hud_vblank - g_bar_from);
+    float k = std::clamp(t / 10.0f, 0.0f, 1.0f);
+    k = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
+    auto fade = [&](uint32_t c) { return (c & 0x00FFFFFFu) | ((uint32_t)((float)(c >> 24) * k) << 24); };
+    auto quad = [&](float x0, float y0, float x1, float y1, float lean, uint32_t c0, uint32_t c1, float feather) {
+        UiItem it;
+        it.kind = UiItem::QUAD;
+        it.pts = {x0 + lean, y0, x1 + lean, y0, x1, y1, x0, y1};
+        it.c0 = fade(c0); it.c1 = fade(c1); it.outline = feather;
+        out.push_back(std::move(it));
+    };
+    const uint32_t ACC = rgba(255, 112, 28), ACC_D = rgba(214, 64, 10);
+    float bw = 360 * u, bh = 74 * u, gap = 34 * u, lean = bh * 0.22f;
+    y += (1.0f - k) * 24 * u;
+    for (int i = 0; i < 2; i++) {
+        bool sel = f.bar_sel == i;
+        float x0 = cx - gap * 0.5f - bw + (float)i * (bw + gap), x1 = x0 + bw;
+        if (sel) {
+            quad(x0 - 6 * u, y - 6 * u, x1 + 6 * u, y + bh + 6 * u, lean, rgba(255, 112, 28, 70), rgba(255, 112, 28, 34), 10 * u);
+            quad(x0, y, x1, y + bh, lean, rgba(250, 251, 255, 250), rgba(212, 218, 232, 250), 1.2f * u);
+            quad(x0, y + bh - 6 * u, x1, y + bh, 6 * u * 0.22f, ACC, ACC_D, 0);
+        } else {
+            quad(x0, y, x1, y + bh, lean, rgba(14, 16, 22, 220), rgba(6, 7, 10, 232), 1.2f * u);
+        }
+        std::string s;
+        for (char ch : f.bar_opt[i]) s += (char)std::toupper((unsigned char)ch);
+        float cap = 28 * u, w = ov.text_width(s, cap), room = bw - 60 * u;
+        if (w > room && w > 0) cap *= room / w;
+        UiItem it;
+        it.kind = UiItem::TEXT;
+        it.x0 = (x0 + x1) * 0.5f + lean * 0.5f; it.y0 = y + bh * 0.5f; it.r = cap; it.align = 0;
+        it.c0 = it.c1 = fade(sel ? rgba(16, 18, 24) : rgba(255, 255, 255));
+        it.outline = 0;
+        it.text = s;
+        out.push_back(std::move(it));
+    }
+}
+
 void results_panel(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& f, float vx, float vy, float vw, float vh) {
     std::vector<ResultRow> rows = result_rows(f);
     if (rows.empty()) return;
@@ -891,7 +962,8 @@ void results_panel(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& 
     float rh = 78 * u, gap = 12 * u, w = 1160 * u;
     // laid out for the whole field (the game adds the rows one by one): the panel stays put
     int field = std::max(n, (int)std::clamp<int>(mem_r8(0x800B63C4), 1, 8));   // car count
-    float top = vy + (vh - ((float)field * (rh + gap) + 130 * u)) * 0.5f;
+    // (and room for the Replay / NEXT buttons under it)
+    float top = vy + (vh - ((float)field * (rh + gap) + 130 * u + 110 * u)) * 0.5f;
     float x0 = cxm - w * 0.5f, x1 = cxm + w * 0.5f;
     // header: an accent tick, RESULTS, the course
     float hy = top + 40 * u, slide = (1.0f - a0) * 60 * u;
@@ -930,13 +1002,14 @@ void results_panel(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& 
         uint32_t timec = i == 0 ? tc : vc;
         text(r.time, b - 60 * u, cy, 30 * u, fade(timec, k), fade(timec, k), 1, 0);
     }
+    if (f.bar) result_buttons(out, ov, f, cxm, top + 120 * u + (float)field * (rh + gap) + 34 * u, u);
 }
 
 }  // namespace
 
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, float vy, float vw, float vh, int mode) {
     const Frame& f = shown;
-    if (!f.any || (f.glyphs.empty() && !f.map && f.boxes.empty())) return false;
+    if (!f.any || (f.glyphs.empty() && !f.map && f.boxes.empty() && !f.bar)) return false;
     float s = vh / 240.0f, content = 320.0f * s;
     // hud=1/2: the HUD keeps the 4:3 proportions about the screen centre
     // (with hud=2 the elements were already moved out to the edges in native
@@ -1062,6 +1135,8 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
     bool results = false;
     for (const Glyph& gl : f.glyphs) results |= gl.role == R_RESLIST;
     if (results) results_panel(out, ov, f, vx, vy, vw, vh);
+    else if (f.bar)   // the buttons without the HD results list: where the game's boxes were
+        result_buttons(out, ov, f, vx + vw * 0.5f, vy + (float)f.bar_box[0][1] * s, vh / 1080.0f);
     // results bars: a box touching a screen edge runs to that edge of the picture
     for (const Box& b : f.boxes) {
         if (results) break;

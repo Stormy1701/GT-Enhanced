@@ -197,6 +197,7 @@ int detect_base() {
     if (!on) return FE_NONE;
     if (strcmp(module(), "gtmain") == 0) {
         int g = gt_prize_active()      ? FE_GTPRIZE
+                : gt_race_prize_active() ? FE_GTRPRIZE
                 : gt_result_active()   ? FE_GTRESULT
                 : gt_brief_active()    ? FE_GTBRIEF
                 : gt_keyboard_active() ? FE_GTKEYS
@@ -459,7 +460,11 @@ extern "C" void hook_gt_map_input(CPU* c, RecompFunc orig) {
     mem_w16(pad + 2, w2);
     mem_w16(pad + 4, w4);
     mem_w16(pad + 8, w8);
-    if (to != (int)mem_r32(GT_LOC_CUR)) gt_put_pointer(to);
+    if (to != (int)mem_r32(GT_LOC_CUR)) {
+        gt_put_pointer(to);
+        gt_menu_se(0);   // the game's move sound (its own move, 0x80028B18, plays it)
+        gt_garage_cpu(c);
+    }
 }
 
 // 0x8001F178 (ot, x, y, string, ?) / 0x8001E338 (ot, x, y, time string): the
@@ -2051,6 +2056,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_GTBRIEF: gt_brief_build(c); break;
     case FE_GTRESULT: gt_result_build(c); break;
     case FE_GTPRIZE: gt_prize_build(c); break;
+    case FE_GTRPRIZE: gt_race_prize_build(c); break;
     case FE_GTPOST: gt_post_build(c); break;
     case FE_GTRECORDS: gt_records_build(c); break;
     case FE_GTCARD: gt_card_build(c); break;
@@ -2059,6 +2065,7 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     case FE_GTPRE: gt_prerace_build(c); break;
     default: return false;
     }
+    gt_rail_flush(c);
     fe_place_band(c);
     if (s == FE_GT_HOME || s == FE_GTSCR || s == FE_TEXTSCR || s == FE_ARCADE) g_keep_ops = ops;
     return true;

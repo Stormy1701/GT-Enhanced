@@ -100,6 +100,7 @@ HOOKS = {
         0x800214C8: "hook_hud_results",     # (ot, y, count) results order: position, car, gap (font 2)
         0x80030898: "hook_hud_result_bars", # (ot, ?, y) results title + its black bars (0x8006F4D0 boxes)
         0x80030AAC: "hook_hud_result_bars", # (ot) results bottom bar
+        0x80030A04: "hook_hud_result_choice",  # (ot, left, right) results' Replay / NEXT bar (cursor s16 0x80091324)
         0x800300E4: "hook_hud_big_word",    # (ot, y, tint, message) large centred word: Results / Finish
         0x8002FA68: "hook_hud_message",     # (ot, y, car) centred race message (WRONG WAY ...) from car +2004
         0x8002FDE8: "hook_hud_split",       # (str) split time against the best lap ("+0.123" / "-0.123")
@@ -130,7 +131,10 @@ HOOKS = {
         0x8003C958: "hook_card_keyboard",   # (ot, keyboard, x, y, alpha) the name entry
         0x800395B4: "hook_records",         # (ot, x, y, alpha, session, list, records) the post-test records screen
         0x80038FF8: "hook_post_test",       # (ot, x, y, ?, alpha) licence post-test screen
-        0x8003844C: "hook_prize",           # (ot, x, y, ?, alpha) "GOLD PRIZE!" after a licence test passed
+        0x80034F24: "hook_race_prize_run",  # (kind, place, prize, total, sp16 flags) runs the prize money screen
+        0x800347D4: "hook_race_prize",     # (ot, x, y, ?, alpha) prize money after a GT mode race
+        0x80034C98: "hook_car_prize",       # (ot, x, y, ?, alpha) the car won at a championship's end
+        0x8003844C: "hook_prize",          # (ot, x, y, ?, alpha) "GOLD PRIZE!" after a licence test passed
         0x8003B91C: "hook_list_input",      # (menu, pad) GTMAIN list menu input -> -1 none, -2 back, else the item
         0x80029F08: "hook_lic_award",       # () licence award check: time vs bronze / silver / gold
         0x800298F0: "hook_brief_input",     # () licence briefing input: 0 none, 1 start the test, 2 (unused) back

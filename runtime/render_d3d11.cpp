@@ -1700,7 +1700,7 @@ public:
         }
         if (s.textured) {
             // a course whose HD sky carries its own skyline (hd/noring_<course>.png,
-            // tools/hd_skyline.py): the game's ring of hills is dropped
+            // tools/hd_countryside.py): the game's ring of hills is dropped
             if (srv && ring_replaced(sv.name)) { all_prims++; return true; }
             return hill_prim(v, s, sv);   // else the ring panel draws as usual
         }

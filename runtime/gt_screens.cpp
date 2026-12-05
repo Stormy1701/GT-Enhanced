@@ -32,7 +32,7 @@ constexpr uint32_t LOC_TABLE = 0x800A7600, LOC_COUNT = 0x800A75F4, LOC_CUR = 0x8
                    ARROW_Y = 0x800A75F8, CREDITS = 0x8009B8F4, DAYS = 0x8009B8F8, SCR_ID = 0x800A7854,
                    SCR_PREV = 0x800A7850;
 constexpr uint32_t GARAGE = 0x8009BA9C, GARAGE_CUR = 0x8009B908, GARAGE_N = 0x8009B90A;
-enum : uint32_t { S_LIC_CLASSES = 0x08, S_LIC_B = 0x09, S_LIC_A = 0x0A, S_LIC_IA = 0x0B, S_MTEST = 0x28, S_MT_400 = 0x29,
+enum : uint32_t { S_MAP = 0x01, S_LIC_CLASSES = 0x08, S_LIC_B = 0x09, S_LIC_A = 0x0A, S_LIC_IA = 0x0B, S_MTEST = 0x28, S_MT_400 = 0x29,
                   S_MT_1000 = 0x2A, S_MT_MAX = 0x2B, S_WASH = 0x31, S_MESSAGE = 0x292 };
 
 // The car in use's garage entry, 0 if none.
@@ -189,8 +189,19 @@ extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
     g_page = id;
     g_page_frame = now;
     wash_frame(id, entry);
-    if (!entry) return;
+    // The town map (screen 1) opens on HOME: put the pointer back on the button used last
+    // (not EXIT, which left GT mode). Load & Save stays out (gt_save_button).
+    static int map_last = -1;
     int n = (int)mem_r32(LOC_COUNT);
+    if (id == S_MAP && n > 2 && n <= 16) {
+        int cur = (int)mem_r32(LOC_CUR);
+        if (entry) {
+            if (map_last > 1 && map_last < n && map_last != cur && !gt_save_button(map_last)) put_pointer(map_last);
+        } else if (cur >= 0 && cur < n) {
+            map_last = cur;
+        }
+    }
+    if (!entry) return;
     if (log) rt_log(0, "gt page %x (last %x), %d buttons, cursor %d, frame %llu", id, g_lic_last, n, (int)mem_r32(LOC_CUR), (unsigned long long)now);
     int s = lic_start(id);
     if (s >= 0 && n == (id == S_LIC_CLASSES ? 8 : 9)) put_pointer(s);
@@ -706,8 +717,83 @@ extern "C" void hook_prize(CPU* c, RecompFunc orig) {
     orig(c);
 }
 
+// ---- the prize money after a GT mode race (GTMAIN) ----------------------------------------
+//
+// 0x80034F24 (kind, place, prize, new total, sp16 flags) runs the "prize
+// result menu": draw 0x800347D4 (ot, x, y, ?, alpha), input 0x80034438.
+// State 0x801D300C: +0 flags (bit 0 a championship's end, bit 1 a car won
+// too), +1 kind, +2 s8 place, +4 the prize still to pay in (it counts down
+// into the bank), +8 the new total, +0x46 s16 frames shown (title at 54,
+// prize row 66, line 78, bank row 90, counting 130, the prompt at 170).
+// The car prize after a championship is 0x80034C98 (same state).
+namespace {
+constexpr uint32_t RPRIZE = 0x801D300Cu;
+}  // namespace
+RacePrize g_rprize;
+uint64_t g_rprize_seen = ~0ull, g_rcar_seen = ~0ull;
+
+bool gt_race_prize_active() { return g_rprize_seen != ~0ull && frame_no() - g_rprize_seen <= 4; }
+bool gt_car_prize_active() { return g_rcar_seen != ~0ull && frame_no() - g_rcar_seen <= 4; }
+
+static void race_prize_read() {
+    RacePrize& p = g_rprize;
+    p.flags = mem_r8(RPRIZE);
+    p.kind = (int8_t)mem_r8(RPRIZE + 1);
+    p.place = (int8_t)mem_r8(RPRIZE + 2);
+    p.left = (int32_t)mem_r32(RPRIZE + 4);
+    p.total = (int32_t)mem_r32(RPRIZE + 8);
+    p.timer = (int16_t)mem_r16(RPRIZE + 0x46);
+    static const bool log = getenv("GT_BRIEFLOG") != nullptr;
+    static int last_timer = -1000;
+    static bool dumped = false;
+    if (log && !dumped) {
+        dumped = true;
+        for (uint32_t a : {0x800BCD40u, 0x800BCD31u, 0x800BCD19u, 0x800BCD69u, 0x800BCC3Cu, 0x800BCD66u, 0x800BCC55u})
+            rt_log(0, "race prize str %08x '%s'", a, ram_str(a, 40).c_str());
+        for (int i = 0; i < 8; i++) rt_log(0, "race prize place %d '%s'", i, ram_str(mem_r32(0x80091A30u + 4 * i), 40).c_str());
+    }
+    if (log && (p.timer / 20 != last_timer / 20)) {
+        rt_log(0, "race prize flags %x kind %d place %d left %d total %d timer %d step %d frame %llu", p.flags, p.kind, p.place, p.left,
+               p.total, p.timer, (int)mem_r32(RPRIZE + 0x14), (unsigned long long)frame_no());
+        last_timer = p.timer;
+    }
+}
+
+extern "C" void hook_race_prize(CPU* c, RecompFunc orig) {
+    if (g_rprize_seen == ~0ull || frame_no() - g_rprize_seen > 4) g_rprize.first = (int32_t)mem_r32(RPRIZE + 4);
+    race_prize_read();
+    g_rprize_seen = frame_no();
+    orig(c);
+}
+
+// 0x80034F24 itself: only GT_FORCE_RACEPRIZE=prize[,place[,flags[,kind]]] (debug) - a spot race
+// pays only a win (the call comes with prize 0 and shows nothing), so a test race
+// can show the screen.
+extern "C" void hook_race_prize_run(CPU* c, RecompFunc orig) {
+    static const char* f = getenv("GT_FORCE_RACEPRIZE");
+    if (f && *f) {
+        int money = 0, place = 0, flags = 0, kind = (int)c->r[4];
+        sscanf(f, "%d,%d,%d,%d", &money, &place, &flags, &kind);
+        c->r[4] = (uint32_t)kind;
+        rt_log(0, "race prize call kind %d place %d prize %d total %d flags %x -> forced %d place %d flags %x", (int)c->r[4], (int)c->r[5],
+               (int)c->r[6], (int)c->r[7], mem_r32(c->r[29] + 16), money, place, flags);
+        c->r[5] = (uint32_t)place;
+        c->r[6] = (uint32_t)money;
+        c->r[7] += (uint32_t)money;
+        mem_w32(c->r[29] + 16, (uint32_t)flags);
+    }
+    orig(c);
+}
+
+extern "C" void hook_car_prize(CPU* c, RecompFunc orig) {
+    race_prize_read();
+    g_rcar_seen = frame_no();
+    orig(c);
+}
+
 #ifdef GT_HEADLESS_ONLY
 void gt_prize_build(FeCanvas&) {}
+void gt_race_prize_build(FeCanvas&) {}
 void gt_screen_build(FeCanvas&) {}
 void gt_brief_build(FeCanvas&) {}
 void gt_result_build(FeCanvas&) {}
@@ -832,6 +918,10 @@ void icon(FeCanvas& c, Icon k, float cx, float cy, float r, uint32_t col) {
 }
 
 const char* kRailName[4] = {"EXIT", "MAP", "GO RACE", "MY HOME"};
+// The selected rail button's name tag reaches into the page, so it is drawn last, over the
+// page's cards and pictures (gt_rail_flush, from fe_build).
+struct RailTag { const char* name; float x, y; };
+RailTag g_rail_tag = {nullptr, 0, 0};
 // EXIT (button `first`) and, with shortcuts, the three after it, down the left side (the
 // game's fourth, Load & Save, is taken out: progress saves itself).
 void rail(FeCanvas& c, int first, bool shortcuts) {
@@ -843,9 +933,7 @@ void rail(FeCanvas& c, int first, bool shortcuts) {
             if (sel) {
                 c.disc(x, y, r * 1.7f, rgba(255, 112, 28, 70), rgba(255, 112, 28, 0));
                 c.disc(x, y, r + 4 * u, ACCENT, ACCENT);
-                float w = c.text_w(kRailName[0], 18 * u, 1) + 30 * u;
-                c.slant(x + r + 14 * u, y - 17 * u, x + r + 14 * u + w, y + 17 * u, 6 * u, rgba(250, 251, 255, 245), rgba(212, 218, 232, 245));
-                c.text(kRailName[0], x + r + 30 * u, y, 18 * u, rgba(16, 18, 24), rgba(16, 18, 24), -1, 1);
+                g_rail_tag = {kRailName[0], x + r, y};
             }
             fe_gt_exit_icon(c, x, y, r);
             continue;
@@ -854,9 +942,7 @@ void rail(FeCanvas& c, int first, bool shortcuts) {
             c.disc(x, y, r * 1.7f, rgba(255, 112, 28, 70), rgba(255, 112, 28, 0));
             c.disc(x, y, r + 4 * u, ACCENT, ACCENT);
             c.disc(x, y, r, rgba(250, 251, 255), rgba(212, 218, 232));
-            float w = c.text_w(kRailName[i], 18 * u, 1) + 30 * u;
-            c.slant(x + r + 14 * u, y - 17 * u, x + r + 14 * u + w, y + 17 * u, 6 * u, rgba(250, 251, 255, 245), rgba(212, 218, 232, 245));
-            c.text(kRailName[i], x + r + 30 * u, y, 18 * u, rgba(16, 18, 24), rgba(16, 18, 24), -1, 1);
+            g_rail_tag = {kRailName[i], x + r, y};
         } else {
             c.disc(x, y, r + 2 * u, rgba(255, 255, 255, 40), rgba(255, 255, 255, 40));
             c.disc(x, y, r, rgba(22, 24, 32, 235), rgba(10, 11, 15, 235));
@@ -1047,6 +1133,8 @@ void gt_trophy_items(std::vector<UiItem>& out, int award, float cx, float cy, fl
         if (op.kind == FeOp::UI)
             for (UiItem& it : op.ui) out.push_back(std::move(it));
 }
+// The trophy on a front-end canvas (gt_race.cpp: Go Race's GT League tile).
+void gt_fe_trophy(FeCanvas& c, int award, float cx, float cy, float s) { hd_trophy(c, award, cx, cy, s); }
 // The licence screens' trophy on any canvas (gt_race.cpp: the GT League cups).
 void gt_hd_trophy(FeCanvas& c, int metal, float cx, float cy, float s, int alpha) { hd_trophy(c, metal, cx, cy, s, alpha); }
 namespace {
@@ -2066,6 +2154,15 @@ void gt_frame(FeCanvas& c, const char* art, float dim, const std::string& crumb,
     frame(c, art, dim, crumb, title);
 }
 void gt_rail(FeCanvas& c, int first, bool shortcuts) { rail(c, first, shortcuts); }
+void gt_rail_flush(FeCanvas& c) {
+    if (!g_rail_tag.name) return;
+    float u = c.u, x = g_rail_tag.x, y = g_rail_tag.y;
+    c.layer();
+    float w = c.text_w(g_rail_tag.name, 18 * u, 1) + 30 * u;
+    c.slant(x + 14 * u, y - 17 * u, x + 14 * u + w, y + 17 * u, 6 * u, rgba(250, 251, 255, 245), rgba(212, 218, 232, 245));
+    c.text(g_rail_tag.name, x + 30 * u, y, 18 * u, rgba(16, 18, 24), rgba(16, 18, 24), -1, 1);
+    g_rail_tag.name = nullptr;
+}
 void gt_lic_badge(FeCanvas& c, int cls, float cx, float cy, float s, bool dim) { lic_badge(c, cls, cx, cy, s, dim); }
 int gt_cursor() { return cursor(); }
 
@@ -2096,6 +2193,104 @@ void gt_screen_build(FeCanvas& c) {
     c.layer();
     for (const FeString& p : fe_strings())
         c.text(p.s, X((float)p.x0), Y((p.y0 + p.y1) * 0.5f), std::max(10 * u, p.cap * k), WHITE, WHITE, -1, 1);
+}
+
+namespace {
+std::string commas(int64_t v) {
+    if (v < 0) v = 0;
+    std::string d = std::to_string(v), o;
+    for (size_t i = 0; i < d.size(); i++) {
+        if (i && (d.size() - i) % 3 == 0) o += ',';
+        o += d[i];
+    }
+    return o;
+}
+std::string ordinal(int n) {
+    const char* suf = (n % 100 >= 11 && n % 100 <= 13) ? "TH" : n % 10 == 1 ? "ST" : n % 10 == 2 ? "ND" : n % 10 == 3 ? "RD" : "TH";
+    return std::to_string(n) + suf;
+}
+}  // namespace
+
+// The prize money after a GT mode race: the place, then the prize counting
+// into the bank as the game does (its timer drives the rows and the prompt).
+// At a championship's end (flags bit 0) the place is the series standing and
+// gets the trophy in its metal.
+void gt_race_prize_build(FeCanvas& c) {
+    const RacePrize& p = g_rprize;
+    float u = c.u;
+    bool champ = (p.flags & 1) != 0;
+    bool pole = !champ && p.kind == 0 && p.place == 0;   // the game's "Pole Position" (qualifying)
+    int place = std::clamp(p.place, 0, 15) + 1;
+    int metal = pole || place == 1 ? 3 : place == 2 ? 2 : place == 3 ? 1 : 0;
+    c.brand = "GRAN TURISMO  SIMULATION";   // (GTMENU's status corner reads GTMENU's memory: not here)
+    c.backdrop("fe_race", 0.62f);
+    c.header("SIMULATION MODE  /  GO RACE", champ ? "CHAMPIONSHIP BONUS" : pole ? "POLE POSITION" : "RACE RESULT");
+    auto fade = [&](int at) { return std::clamp((p.timer - at) / 12.0f, 0.0f, 1.0f); };
+    auto with = [](uint32_t col, float f) { return (col & 0x00FFFFFFu) | ((uint32_t)(((col >> 24) & 0xFF) * f) << 24); };
+    double t = (double)c.t / 60.0;
+
+    float cx = c.X0 + 960 * u, x0 = cx - 760 * u, x1 = cx + 760 * u, y0 = 250 * u, y1 = 860 * u;
+    c.slant(x0, y0, x1, y1, 0, rgba(14, 16, 22, 232), rgba(6, 7, 10, 242), 1.5f * u);
+    c.rect(x0, y0, x1, y0 + 6 * u, ACCENT, ACCENT_D);
+    c.layer();
+
+    // left: the place (and the trophy at a championship's end)
+    float lx = x0 + 330 * u, ly = (y0 + y1) * 0.5f;
+    float fp = fade(54);
+    if (fp > 0) {
+        const Metal& m = kMetal[metal];
+        uint32_t light = rgba((int)m.l[0], (int)m.l[1], (int)m.l[2]), dark = rgba((int)(m.l[0] * 0.75f), (int)(m.l[1] * 0.65f), (int)(m.l[2] * 0.55f));
+        if (metal == 0) light = WHITE, dark = rgba(200, 208, 224);
+        uint32_t lc = light & 0x00FFFFFFu;
+        c.disc(lx, ly - 30 * u, 270 * u, lc | ((uint32_t)(70 * fp) << 24), lc);
+        if (metal) {
+            const int rays = 14;
+            for (int i = 0; i < rays; i++) {
+                float a0 = (float)(t * 0.12) + 6.2831853f * i / rays, a1 = a0 + 6.2831853f / rays * 0.45f, r = 300 * u;
+                c.quad(lx, ly - 30 * u, lx, ly - 30 * u, lx + std::cos(a1) * r, ly - 30 * u + std::sin(a1) * r, lx + std::cos(a0) * r,
+                       ly - 30 * u + std::sin(a0) * r, lc | ((uint32_t)(26 * fp) << 24), lc);
+            }
+        }
+        c.layer();
+        if (champ && metal) {
+            hd_trophy(c, metal, lx, ly - 70 * u, 330 * u * (0.85f + 0.15f * fp), (int)(255 * fp));
+            c.layer();
+            c.text(ordinal(place), lx, ly + 160 * u, 72 * u, with(light, fp), with(dark, fp), 0, 0, 0, 4 * u);
+            c.text("IN THE CHAMPIONSHIP", lx, ly + 222 * u, 20 * u, with(SOFT, fp), with(SOFT, fp), 0, 1);
+        } else {
+            c.text(pole ? "POLE" : ordinal(place), lx, ly - 30 * u, 150 * u * (0.9f + 0.1f * fp), with(light, fp), with(dark, fp), 0, 0, 0, 6 * u);
+            c.text(champ ? "IN THE CHAMPIONSHIP" : pole ? "FASTEST IN QUALIFYING" : "PLACE", lx, ly + 90 * u, 22 * u, with(SOFT, fp), with(SOFT, fp), 0, 1);
+        }
+    }
+    c.rect(x0 + 640 * u, y0 + 70 * u, x0 + 642 * u, y1 - 70 * u, rgba(255, 255, 255, 30), rgba(255, 255, 255, 30));
+
+    // right: the prize, then the bank
+    float rx0 = x0 + 720 * u, rx1 = x1 - 80 * u;
+    float f1 = fade(66), f2 = fade(78), f3 = fade(90);
+    if (f1 > 0) {
+        c.text(champ ? "CHAMPIONSHIP BONUS" : pole ? "POLE POSITION BONUS" : "PRIZE MONEY", rx0, y0 + 110 * u, 22 * u, with(ACCENT, f1), with(rgba(255, 150, 80), f1), -1, 1);
+        // the prize as it pays in: the full amount struck in gold, what is still to pay below it
+        c.text(commas(p.first) + " Cr.", rx0, y0 + 190 * u, 74 * u, with(rgba(255, 214, 130), f1), with(rgba(255, 170, 60), f1), -1, 0, 0, 3 * u);
+    }
+    if (f2 > 0) {
+        float by = y0 + 300 * u;
+        c.rect(rx0, by, rx1, by + 2 * u, with(rgba(255, 255, 255, 40), f2), with(rgba(255, 255, 255, 40), f2));
+        // the bar: how much of the prize has gone in
+        float k = p.first > 0 ? std::clamp(1.0f - (float)p.left / (float)p.first, 0.0f, 1.0f) : 1.0f;
+        float bx0 = rx0, bx1 = rx1, bt = by + 40 * u, bb = bt + 14 * u;
+        c.rect(bx0, bt, bx1, bb, with(rgba(255, 255, 255, 26), f2), with(rgba(255, 255, 255, 26), f2));
+        if (k > 0) c.rect(bx0, bt, bx0 + (bx1 - bx0) * k, bb, with(ACCENT, f2), with(rgba(255, 150, 80), f2));
+        c.text(p.left > 0 ? "TO PAY IN  " + commas(p.left) + " Cr." : "PAID IN", rx1, bb + 30 * u, 19 * u, with(DIM, f2), with(DIM, f2), 1, 1);
+    }
+    if (f3 > 0) {
+        float sy = y0 + 470 * u;
+        c.text("TOTAL CREDITS", rx0, sy, 22 * u, with(SOFT, f3), with(SOFT, f3), -1, 1);
+        bool counting = p.left > 0 && p.timer >= 130;
+        uint32_t vc = counting ? rgba(255, 236, 190) : WHITE;
+        c.text(commas((int64_t)p.total - p.left) + " Cr.", rx0, sy + 80 * u, 64 * u, with(vc, f3), with(rgba(210, 218, 234), f3), -1, 0, 0, 3 * u);
+    }
+    if (p.timer >= 170) c.footer({{0, "Continue"}});
+    else if (p.timer >= 130 && p.left > 0) c.footer({{0, "Skip"}});
 }
 #endif
 

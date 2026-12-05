@@ -35,7 +35,7 @@ struct FeOp {
 // The screen being redrawn now (0 none). While non-zero the renderer drops
 // the game's 2D primitives and clears to transparent.
 enum FeScreen { FE_NONE, FE_ARCADE, FE_DIFFICULTY, FE_MAKER, FE_CAR, FE_COURSE, FE_CUSTOM, FE_LOADING, FE_TITLE,
-                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE,
+                FE_GT_HOME, FE_HOLD, FE_TEXTSCR, FE_GTSCR, FE_GTBRIEF, FE_GTRESULT, FE_GTPRIZE, FE_GTRPRIZE, FE_GTPOST, FE_GTRECORDS, FE_GTCARD, FE_GTFILES, FE_GTKEYS, FE_GTPRE,
                 FE_KEEP,     // FE_KEEP: the last GTMENU screen held while the game swaps pages
                 FE_FADE };   // FE_FADE: the last GTOS menu screen fading out while the game slides its window away
 int fe_screen();
@@ -184,8 +184,10 @@ bool fe_gt_page(FeGtPage& p);
 bool gt_race_page();
 // My Home's pointer moves (GARAGE, COLLECTION, the rail): the button to go to, -1 not My Home.
 int gt_race_nav(int dir);
-bool gt_save_button(int i);   // button i opens Load & Save (taken out: the pointer is kept off it)
+bool gt_save_button(int i);   // button i opens Load & Save or the memory card battle (taken out: the pointer is kept off it)
 void gt_race_frame();         // per frame, GTMENU's page set-up
+// The licence screens' trophy (gt_screens.cpp), award 0 none .. 3 gold, s = its height.
+void gt_fe_trophy(FeCanvas& c, int award, float cx, float cy, float s);
 // The Collection (My Home's TRADE button): takes the pad (active-low bytes) while it is up.
 bool gt_collection_pad(uint8_t& lo, uint8_t& hi);
 bool gt_collection_open();
@@ -210,6 +212,9 @@ void gt_garage_frame();                                // GTMENU's page set-up, 
 void gt_garage_vblank();                               // every frame
 struct CPU;
 void gt_garage_cpu(CPU* c);                            // GTMENU's input hook: start a test drive
+// One of GTMENU's menu sounds (0x800123BC: 0 the pointer move, 5 select) for a
+// move of ours, played from GTMENU's input hook (gt_garage_cpu) on its CPU.
+void gt_menu_se(int id);
 // The licence that the event the game's message (screen 0x292) came from needs: 0 B, 1 A,
 // 2 International A; -1: the message is not from a race page.
 int gt_race_licence_needed(uint32_t prev_screen);
@@ -223,6 +228,8 @@ int gt_cursor();
 // car in use, and the EXIT (button `first`) + shortcut rail down the left.
 void gt_frame(FeCanvas& c, const char* art, float dim, const std::string& crumb, const std::string& title);
 void gt_rail(FeCanvas& c, int first, bool shortcuts);
+// The selected rail button's name tag, drawn over the rest of the page (fe_build, last).
+void gt_rail_flush(FeCanvas& c);
 void gt_screen_build(FeCanvas& c);
 void gt_screens_vblank();
 // The licence test briefing GTMAIN shows before each test (its strings come
@@ -233,6 +240,11 @@ bool gt_result_active();           // GTMAIN: "Test Results" right after a licen
 void gt_result_build(FeCanvas& c);
 bool gt_prize_active();            // GTMAIN: "GOLD PRIZE!" (silver, bronze) after a test passed
 void gt_prize_build(FeCanvas& c);
+// GTMAIN: the prize money after a GT mode race (and the car won at a championship's end).
+struct RacePrize { int flags = 0, kind = 0, place = 0, left = 0, total = 0, first = 0, timer = 0; };
+bool gt_race_prize_active();
+bool gt_car_prize_active();
+void gt_race_prize_build(FeCanvas& c);
 void gt_brief_build(FeCanvas& c);
 bool gt_post_active();             // GTMAIN: the menu after a licence test
 void gt_post_build(FeCanvas& c);

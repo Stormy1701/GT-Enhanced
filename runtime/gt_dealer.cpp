@@ -637,17 +637,84 @@ std::vector<std::vector<int>> part_rows(const View& v) {
 }
 int g_nav_last_own = -1;          // the page's own button the pointer was on last (back from the rail)
 std::string g_nav_page;           // the page the pointer was placed on as it opened
+
+// A car's info page (new / used / special), laid out anew: the rail, then the car with
+// its previous / next arrows and the colour under it, then the panel at the right with
+// SPEC and INFO side by side over BUY. Up from BUY goes back to whichever of SPEC / INFO
+// the pointer came down from.
+int info_nav(const View& v, int cur, int dir, bool rail) {
+    auto tb = [&](const char* to) {
+        int k = link_index(v.page, to);
+        return k >= 0 ? table_of(v, k) : -1;
+    };
+    int spec = tb("CARINFO_SPEC"), more = tb("CARINFO_MORE"), buy = tb("CARINFO_BUY"), col = tb("CARINFO_COLOR_NEXT"),
+        car = tb("CAR_SELECT"), prev = tb("CARINFO_PREV"), next = tb("CARINFO_NEXT");
+    static std::string upper_page;   // SPEC or INFO, the one last on, for this page
+    static int upper = -1;
+    if (upper_page != v.page.name) { upper_page = v.page.name; upper = -1; }
+    if (cur >= 0 && (cur == spec || cur == more)) upper = cur;
+    int up_btn = upper >= 0 && (upper == spec || upper == more) ? upper : spec >= 0 ? spec : more;
+    int panel = up_btn >= 0 ? up_btn : buy;   // the panel's way in from the left
+    auto pick = [&](std::initializer_list<int> l) {
+        for (int x : l)
+            if (x >= 0) return x;
+        return cur;
+    };
+    if (rail) return dir == 1 ? pick({col, prev, car, panel}) : cur;
+    if (cur == spec) {
+        if (dir == 1) return pick({more});
+        if (dir == 2) return pick({buy});
+        if (dir == 3) return pick({col, next, v.rail});
+        return cur;
+    }
+    if (cur == more) {
+        if (dir == 3) return pick({spec, col, v.rail});
+        if (dir == 2) return pick({buy});
+        return cur;
+    }
+    if (cur == buy) {
+        if (dir == 0) return pick({up_btn});
+        if (dir == 3) return pick({col, next, v.rail});
+        return cur;
+    }
+    if (cur == col) {
+        if (dir == 3) return v.rail;
+        if (dir == 1) return pick({panel});
+        if (dir == 0) return pick({car, next, prev});
+        return cur;
+    }
+    if (cur == car) {
+        if (dir == 3) return pick({prev, v.rail});
+        if (dir == 1) return pick({next, panel});
+        if (dir == 2) return pick({col});
+        return cur;
+    }
+    if (cur == prev) {
+        if (dir == 3) return v.rail;
+        if (dir == 1) return pick({car, next, panel});
+        if (dir == 2) return pick({col});
+        return cur;
+    }
+    if (cur == next) {
+        if (dir == 3) return pick({car, prev, v.rail});
+        if (dir == 1) return pick({panel});
+        if (dir == 2) return pick({col});
+        return cur;
+    }
+    return -1;   // a button not drawn here: the game's own move
+}
 }  // namespace
 
 int gt_dealer_nav(int dir) {
     View v;
-    if (!current(v) || (v.kind != K_CAT && v.kind != K_PART)) return -1;
+    if (!current(v) || (v.kind != K_CAT && v.kind != K_PART && v.kind != K_INFO)) return -1;
     int n = (int)v.btn.size(), cur = (int)mem_r32(LOC_CUR);
     if (v.rail < 0 || v.rail + 5 > n) return -1;
     if (cur < 0 || cur >= n) cur = v.rail;
     bool rail = cur >= v.rail;
     auto clampi = [](int x, int a, int b) { return x < a ? a : x > b ? b : x; };
     if (rail && (dir == 0 || dir == 2)) return clampi(cur + (dir == 0 ? -1 : 1), v.rail, v.rail + 3);   // no Load & Save
+    if (v.kind == K_INFO) return info_nav(v, cur, dir, rail);
     if (v.kind == K_CAT) {
         std::vector<int> items = cat_items(v);
         if (items.empty()) return cur;
