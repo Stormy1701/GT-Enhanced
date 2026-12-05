@@ -488,8 +488,39 @@ void gt_race_frame() {
     refresh();
     int to = g_kind == K_HOME ? link_button(g_page, "GARAGE.HTM") : 0;
     if (to >= 0 && to != cur) gt_put_pointer(to);
+// The GT League opens on the cup used last (the Sunday Cup the first time), not
+// on the game's pick (the button nearest the middle: the Gran Turismo Cup).
 }
 
+    {
+        static std::string league_last = "GTF-GT-S";
+        static uint64_t league_at = ~0ull;
+        refresh();
+        if (g_kind == K_LEAGUE) {
+            uint64_t now = vbl();
+            bool entry = league_at == ~0ull || now - league_at > 2;
+            league_at = now;
+            if (entry) {
+                auto cup = [](const std::string& pg) {   // the button of a cup page (its link "GTF-GT-S.HTM")
+                    for (size_t i = 0; i < g_page.btn.size(); i++) {
+                        const std::string& t = g_page.links[(size_t)g_page.btn[i]].to;
+                        if (t.substr(0, t.find('.')) == pg) return (int)i;
+                    }
+                    return -1;
+                };
+                int to = cup(league_last);
+                if (to < 0) to = cup("GTF-GT-S");
+                if (to >= 0 && to != cur) {
+                    gt_put_pointer(to);
+                    cur = to;
+                    g_page_at = ~0ull;   // read the page again: its selection is the new one
+                }
+            } else if (cur >= 0 && cur < (int)g_page.btn.size()) {
+                const std::string& to = g_page.links[(size_t)g_page.btn[(size_t)cur]].to;
+                if (to.compare(0, 7, "GTF-GT-") == 0) league_last = to.substr(0, to.find('.'));
+            }
+        }
+    }
 bool gt_collection_open() { return g_coll.open; }
 
 // The pad as the game is about to read it (active-low bytes): the Collection
