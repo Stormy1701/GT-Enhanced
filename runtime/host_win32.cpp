@@ -156,6 +156,22 @@ bool host_is_fullscreen() { return fullscreen; }
 
 void host_request_quit() { quit = true; }
 
+// Options' Restart Now: a new copy of the game with the same command line
+// (disc, --data ...), then this one quits as Quit Game does.
+bool host_restart_game() {
+    wchar_t exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
+    std::wstring cmd = GetCommandLineW();
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    quit = true;
+    return true;
+}
+
 void gameplay_notify(const std::string& text) { ui_toast(text); }
 
 extern float g_motor_strong, g_motor_weak;   // input.cpp

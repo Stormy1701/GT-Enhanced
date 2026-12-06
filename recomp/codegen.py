@@ -187,7 +187,10 @@ class Emitter:
         if hook:
             # Original body is renamed; the public symbol calls the runtime hook.
             self.w(f"void {name}_orig(CPU* c);")
-            self.w(f"void {name}(CPU* c) {{ {hook}(c, {name}_orig); }}")
+            if hook in getattr(m, "keep_hooks", ()):
+                self.w(f"void {name}(CPU* c) {{ {hook}(c, {name}_orig); }}")
+            else:   # Original Game mode: the game's own function, no enhancement
+                self.w(f"void {name}(CPU* c) {{ if (g_original_game) {name}_orig(c); else {hook}(c, {name}_orig); }}")
             name = name + "_orig"
         self.w(f"void {name}(CPU* c) {{")
         self.w("    const uint32_t ra0 = R(31); (void)ra0;")

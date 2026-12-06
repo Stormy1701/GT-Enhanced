@@ -70,6 +70,8 @@ static inline uint32_t mem_r32(uint32_t a) {
     return mem_read32_slow(p);
 }
 extern uint32_t g_isolate_cache;
+/* Original Game mode: the enhancement hooks pass straight to the game's own code (codegen.py) */
+extern int g_original_game;
 #ifdef RT_WATCH
 void rt_watch_hit(uint32_t phys, uint32_t v, int width);
 extern uint32_t g_watch_lo, g_watch_hi;

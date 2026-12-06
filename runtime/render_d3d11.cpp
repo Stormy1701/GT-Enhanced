@@ -430,7 +430,8 @@ public:
         ok = init();
         hud_mode = config_int("video.hud", 2);
         bool want_hud = config_int("video.hud_style", 1) == 1, want_menu = config_int("video.menu_style", 0) == 1;
-        bool font_ok = ok && (want_hud || want_menu) && overlay.init(dev);
+        // (Original Game: the Options screen's pages still need the font)
+        bool font_ok = ok && (want_hud || want_menu || g_cfg.original_game) && overlay.init(dev);
         overlay_ok = font_ok;
         hud_hd = font_ok && want_hud;
         race_font_ok = hud_hd && race_font.init(dev, 1);
@@ -1573,7 +1574,7 @@ public:
     bool pad_drawn[2] = {}, pad_box_ok[2] = {};      // per display buffer (VRAM y 0..255 / 256..511)
     float pad_box[2][4] = {}, pad_cur[2][4] = {{1e9f, 1e9f, -1e9f, -1e9f}, {1e9f, 1e9f, -1e9f, -1e9f}};
     bool pad_picture(const HwVtx* v, int n, const RState& s, const RVtx* in) {
-        if (!pad_screen || g_in_race || !hd.active()) return false;
+        if (!pad_screen || g_in_race || !hd.active() || g_cfg.original_game) return false;
         ID3D11ShaderResourceView* srv = hd.named(prompt_style() == 2 ? "ui_pad_dualsense" : "ui_pad_xbox");
         if (!srv) return false;
         float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
@@ -1952,7 +1953,7 @@ public:
     // Push a 2D primitive, then classify it.
     void push_2d(HwVtx* v, int n, const RState& draw, const RState& clip) {
         if (fe_screen() != FE_NONE) { fe_2d(v, n, draw, clip); return; }
-        if (n == 3 && hd.active() && loading_bar(v, draw)) return;
+        if (n == 3 && hd.active() && !g_cfg.original_game && loading_bar(v, draw)) return;
         if (!draw.semi && n >= 3) {   // an opaque full-screen 2D background replaces the frame
             float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
             for (int i = 1; i < n; i++) {

@@ -7,6 +7,7 @@
 CPU g_cpu;
 uint32_t g_log_mask = 0;
 uint32_t g_isolate_cache = 0;
+int g_original_game = 0;   // set from game.original_game at start (input.cpp)
 
 static FILE* g_logfile;
 

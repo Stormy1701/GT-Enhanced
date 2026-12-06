@@ -38,6 +38,7 @@ interior_x=-0.36         ; its eye point in metres from the car's centre (x righ
 interior_y=1.05
 interior_z=-0.35
 restart_option=1         ; "Restart" in the in-race pause menu (races, time trials, licence tests)
+original_game=0          ; 1 = Original Game: every enhancement off (the game as it was), from the next start
 
 [update]
 check=1                  ; look for a newer release at startup (the startup window offers it)
@@ -283,6 +284,7 @@ uint8_t to_byte(float v) { return (uint8_t)std::clamp((int)std::lround(v * 255.0
 
 }  // namespace
 
+void config_original_game(bool on);
 void config_load(const std::string& path) {
     std::istringstream def(kDefaultIni);
     parse_ini(def);
@@ -351,6 +353,34 @@ void config_load(const std::string& path) {
     g_pause_restart = getf("game.restart_option", 1) != 0;
     std::string pr = get("input.prompts", "auto");
     g_cfg.prompts = pr == "xbox" ? 1 : pr == "playstation" ? 2 : 0;
+    config_original_game(getf("game.original_game", 0) != 0);
+}
+
+// Original Game mode (game.original_game, or --original-game), set at start:
+// the hooks, the renderer and the HD assets are set up from it. Every
+// enhancement takes the game's own value for this run only; the file keeps
+// the player's choices for when it is switched off. Controls, resolution,
+// window and wheel stay as set.
+void config_original_game(bool on) {
+    g_cfg.original_game = on;
+    g_original_game = on ? 1 : 0;
+    if (!on) return;
+    g_cfg.widescreen = g_cfg.pgxp = g_cfg.texture_filter = g_cfg.full_track = false;
+    g_cfg.draw_distance = 1.0f;
+    g_cfg.unlock_all_tracks = g_cfg.arcade_extra = false;
+    g_cfg.smart_ai = g_cfg.stable_braking = g_cfg.open_pits = g_cfg.auto_repair = false;
+    g_cfg.autosave = false;
+    g_cfg.speed_kph = false;   // the game's own mph
+    g_cfg.full_detail_cars = g_cfg.full_mirror = g_cfg.hd_sky = g_cfg.hd_hills = false;
+    g_cfg.interior_view = false;
+    g_cfg.trigger_effects = g_cfg.analog_triggers = false;
+    extern bool g_pause_restart;
+    g_pause_restart = false;
+    static const char* const kOff[][2] = {
+        {"video.hud_style", "0"}, {"video.menu_ssaa", "0"}, {"video.full_track", "0"}, {"video.draw_distance", "1"},
+        {"video.full_detail_cars", "0"}, {"video.full_mirror", "0"}, {"video.hd_sky", "0"}, {"video.hd_hills", "0"},
+    };
+    for (auto& kv : kOff) cfg[kv[0]] = kv[1];
 }
 
 // Write the in-game settings back to the ini.

@@ -192,6 +192,16 @@ int detect_base() {
     static const bool on = config_int("video.front_end", 1) != 0 && config_int("video.menu_art", 1) != 0;
 #endif
     if (g_cfg.headless) return FE_NONE;
+    if (g_cfg.original_game) {
+        // Original Game: the game's own screens, but for Options, whose extra
+        // pages (where Original Game is switched off) are drawn by the redraw.
+        if (!on || strcmp(module(), "gtos") != 0) return FE_NONE;
+        uint32_t ctx = mem_r32(OS_CTX_PTR);
+        if (!ram_ptr(ctx)) return FE_NONE;
+        int depth = (int8_t)mem_r8(ctx + 256);
+        if (depth < 1 || depth > 15) return FE_NONE;
+        return mem_r32(ctx + 192 + 4 * (uint32_t)depth) == SCR_OPTIONS ? FE_TEXTSCR : FE_NONE;
+    }
     if (custom_race_panel_open() || custom_race_starting()) return FE_CUSTOM;   // always in the new style
     if (loading_now() && (on || custom_race_active())) return FE_LOADING;
     if (!on) return FE_NONE;
@@ -393,6 +403,56 @@ bool fe_circle_is_back() {
            s == FE_GTSCR;
 }
 
+// ---- the title's Quit Game -------------------------------------------------------
+//
+// The redrawn title has a fifth item under its two rows: Quit Game. The
+// game's own cursor (0x8004DACC) stays on the item above it while Quit Game
+// is chosen: Down from the bottom row picks it (the game never sees that
+// press), and while it is picked the game sees an idle pad but for Up, which
+// goes back. Cross / Circle quits.
+namespace {
+bool g_title_quit = false;
+uint16_t g_title_prev = 0;
+uint16_t g_title_swallow = 0;   // Up that left Quit Game: not the game's until let go
+}  // namespace
+
+bool fe_title_quit_chosen() { return g_title_quit; }
+
+void host_request_quit();
+bool fe_title_pad(uint8_t& lo, uint8_t& hi) {
+#ifdef GT_HEADLESS_ONLY
+    (void)lo, (void)hi;
+    return false;
+#else
+    uint16_t held = (uint16_t)~(lo | (uint16_t)hi << 8);
+    uint16_t edge = held & (uint16_t)~g_title_prev;
+    g_title_prev = held;
+    if (g_cfg.original_game || fe_screen() != FE_TITLE) {
+        g_title_quit = false;
+        g_title_swallow = 0;
+        return false;
+    }
+    enum : uint16_t { B_UP = 0x0010, B_DOWN = 0x0040, B_CIRCLE = 0x2000, B_CROSS = 0x4000 };
+    g_title_swallow &= held;
+    if (!g_title_quit) {
+        if (g_title_swallow) {
+            lo |= (uint8_t)g_title_swallow;
+            hi |= (uint8_t)(g_title_swallow >> 8);
+        }
+        if ((edge & B_DOWN) && (mem_r8(0x8004DACC) & 3) >= 2) {
+            g_title_quit = true;
+            lo |= (uint8_t)B_DOWN;   // not the game's
+            return true;
+        }
+        return false;
+    }
+    if (edge & (B_CROSS | B_CIRCLE)) host_request_quit();
+    else if (edge & B_UP) g_title_quit = false, g_title_swallow = B_UP;
+    lo = hi = 0xFF;   // the game sees an idle pad (Up included: it would move its cursor)
+    return true;
+#endif
+}
+
 // A screen that shows the game's car showroom (the car screen, Custom Race).
 bool fe_showroom_screen() {
     int s = fe_screen();
@@ -401,9 +461,9 @@ bool fe_showroom_screen() {
 
 void fe_vblank() {
     debug_makers();
-    if (strcmp(module(), "gtmenu") == 0) gt_screens_vblank();
+    if (strcmp(module(), "gtmenu") == 0 && !g_cfg.original_game) gt_screens_vblank();
     // TEMP (testing): unlimited credits in GT mode. Remove before release.
-    if (strcmp(module(), "gtmenu") == 0 && mem_r32(GT_CREDITS) < 50000000u) mem_w32(GT_CREDITS, 99999999u);
+    if (strcmp(module(), "gtmenu") == 0 && !g_cfg.original_game && mem_r32(GT_CREDITS) < 50000000u) mem_w32(GT_CREDITS, 99999999u);
     static std::string last;
     if (last != module()) {
         last = module();
@@ -1501,6 +1561,8 @@ void hold_screen(FeCanvas& c) {
 }
 }  // namespace
 
+bool fe_title_quit_chosen();
+
 // ---- title screen --------------------------------------------------------------------
 //
 // The title is a 24-bit movie with its four items uploaded over it every
@@ -1537,13 +1599,13 @@ void title_screen(FeCanvas& c) {
     float ny = ly + lh + 70 * u;
     c.text("GRAN TURISMO ENHANCED", cx, ny, 90 * u, WHITE, rgba(214, 220, 236), 0, 0, 5 * u, 6 * u);
     c.text("THE REAL DRIVING SIMULATOR", cx, ny + 80 * u, 34 * u, WHITE, rgba(214, 220, 236), 0, 1, 3 * u);
-    // the four items, two columns
-    int cur = mem_r8(0x8004DACC) & 3;
-    static const struct { const char* label; int icon; } kItems[4] = {
-        {"Arcade Mode", 0}, {"Replay Theater", 2}, {"Simulation Mode", 1}, {"Options", 2}};
-    float colx[2] = {cx - 520 * u, cx + 160 * u}, rowy[2] = {c.H - 290 * u, c.H - 200 * u};
+    // the four items, two columns, and Quit Game under them (fe_title_pad)
+    int cur = fe_title_quit_chosen() ? 4 : mem_r8(0x8004DACC) & 3;
+    static const struct { const char* label; int icon; } kItems[5] = {
+        {"Arcade Mode", 0}, {"Replay Theater", 2}, {"Simulation Mode", 1}, {"Options", 2}, {"Quit Game", 3}};
+    float colx[2] = {cx - 520 * u, cx + 160 * u}, rowy[3] = {c.H - 330 * u, c.H - 245 * u, c.H - 160 * u};
     float pulse = 0.5f + 0.5f * (float)std::sin(t * 5.0);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int col = i & 1, row = i >> 1;
         float x = colx[col], y = rowy[row];
         bool sel = i == cur;
@@ -1558,6 +1620,14 @@ void title_screen(FeCanvas& c) {
         int a = sel ? 255 : 205;
         if (kItems[i].icon == 2) {
             chequer(c, x, y - 18 * u, 36 * u, (uint32_t)a);
+        } else if (kItems[i].icon == 3) {   // a power sign
+            float r = 17 * u, px = x + 42 * u;
+            uint32_t ic = rgba(236, 238, 246, a);
+            for (int k = 0; k < 28; k++) {
+                float a0 = 0.75f + k * 0.17f, a1 = a0 + 0.17f;   // the ring, open at the top
+                c.line(px + std::sin(a0) * r, y - std::cos(a0) * r, px + std::sin(a1) * r, y - std::cos(a1) * r, 4 * u, ic);
+            }
+            c.line(px, y - r - 4 * u, px, y - 2 * u, 4 * u, ic);
         } else {
             uint32_t ic = kItems[i].icon == 0 ? rgba(22, 56, 232, a) : rgba(214, 14, 20, a);
             c.slant(x, y - 20 * u, x + 84 * u, y + 20 * u, 16 * u, ic, ic, 1.5f * u);

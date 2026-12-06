@@ -23,8 +23,9 @@
 // flip slides both pages as the game's do, cut at the screen's edges.
 //
 // Settings take effect at once (resolution at the next start) and are written
-// to gtrecomp.ini as they change. Game Settings also has Exit Game; the last
-// page lists the trophies.
+// to gtrecomp.ini as they change. Game Settings also has Original Game (every
+// enhancement off, from the next start: Restart Now relaunches) and Quit
+// Game; the last page lists the trophies.
 #include "rt.h"
 #include "front_end.h"
 #include <algorithm>
@@ -63,6 +64,7 @@ void render_settings_changed();
 void host_set_fullscreen(bool on);
 bool host_is_fullscreen();
 void host_request_quit();
+bool host_restart_game();
 void fe_play_se(int id);   // custom_race.cpp: one of the game's menu sounds (0x8001409c)
 extern bool g_pause_restart;
 #include "trophies.h"
@@ -74,8 +76,9 @@ constexpr uint32_t OPT_MENU = 0x8004E81C;
 constexpr int GAME_PAGES = 5;
 // Of the game's pages only Configuration 1 and 2 are kept: Configuration 3
 // and Analog Setting 1P / 2P carry the 0x40 flag the page menu (0x80023DA4)
-// skips, so Left / Right pass over them.
-constexpr int LAST_GAME_PAGE = 1;
+// skips, so Left / Right pass over them. Original Game keeps all five.
+int last_game_page() { return g_cfg.original_game ? GAME_PAGES - 1 : 1; }
+#define LAST_GAME_PAGE last_game_page()
 // The sounds the game's Options screen makes (0x8001409c ids): page flip 1
 // (0x80023DA4), cursor 0, a value changed / a page entered / confirmed 5,
 // a page left with Triangle 3, a refused press 6.
@@ -476,39 +479,67 @@ Row flag(const char* label, const char* help, const char* off, const char* on, b
     });
 }
 
+// An enhancement's row: dimmed (and passed over) in Original Game, which
+// runs with the game's own value; the choice is kept for when it ends.
+Row enh(Row r) {
+    auto was = r.enabled;
+    r.enabled = [was] { return !g_cfg.original_game && (!was || was()); };
+    return r;
+}
+// Original Game as saved (from the next start) and as running
+bool original_saved() { return config_str("game.original_game", "0") != "0"; }
+
 struct Res { const char* name; int w, h; };
 const Res kRes[] = {{"Native", 320, 240}, {"2x", 640, 480}, {"720p", 1280, 720},
                     {"1080p", 1920, 1080}, {"1440p", 2560, 1440}, {"4K", 3840, 2160}};
 const int kLocks[] = {0, 180, 270, 360, 450, 540, 720};
 
 std::vector<Page> g_pages;
-bool g_exit_armed = false;   // Exit Game pressed once: the next Cross quits
+bool g_exit_armed = false;   // Quit Game pressed once: the next Cross quits
 
 void build_pages() {
     g_pages.clear();
     {   // ---- the game
         Page p{"Game Settings", "Arcade Mode, the opponents and your car."};
+        p.blurb_fn = [] {
+            if (original_saved() != g_cfg.original_game)
+                return std::string("Original Game changes when the game restarts: choose Restart Now.");
+            return std::string(g_cfg.original_game ? "Original Game: the game as it was, every enhancement off."
+                                                   : "Arcade Mode, the opponents and your car.");
+        };
+        p.rows.push_back(head("Game Mode", C_HEAD_Y));
+        p.rows.push_back(choice("Original Game",
+                                "On: every enhancement off, the game as it was. Controls, resolution and window stay. From the next start.",
+                                {"Off", "On"}, [] { return original_saved() ? 1 : 0; },
+                                [](int v) { put("game", "original_game", b01(v)); }));
+        Row rs{ACTION, "Restart Now", "Start the game again, so the Original Game change takes effect. Progress since the last save is lost."};
+        rs.value = [] { return original_saved() != g_cfg.original_game ? std::string("To apply") : std::string(); };
+        rs.act = [](int d) {
+            if (d == 0 && !host_restart_game()) { g_note = "The game could not be started again."; g_note_until = vblank() + 240; }
+        };
+        rs.enabled = [] { return original_saved() != g_cfg.original_game; };
+        p.rows.push_back(rs);
         p.rows.push_back(head("Arcade Mode", C_HEAD_Y));
-        p.rows.push_back(choice("Cars & Courses", "All Open: every course and maker in Arcade Mode. Your save is not changed.",
+        p.rows.push_back(enh(choice("Cars & Courses", "All Open: every course and maker in Arcade Mode. Your save is not changed.",
                                 {"As Earned", "All Open"}, [] { return g_cfg.unlock_all_tracks ? 1 : 0; }, [](int v) {
                                     g_cfg.unlock_all_tracks = v != 0;
                                     put("game", "unlock_all", b01(v));
                                     if (config_int("dev.unlock_all_tracks", 0)) put("dev", "unlock_all_tracks", "0");
-                                }));
-        p.rows.push_back(flag("Extra Courses", "Special Stage Route 11, Autumn Ring Mini and Sunset Coast Road in Arcade Mode.",
-                              "Off", "On", &g_cfg.arcade_extra, "game", "arcade_extra_courses"));
+                                })));
+        p.rows.push_back(enh(flag("Extra Courses", "Special Stage Route 11, Autumn Ring Mini and Sunset Coast Road in Arcade Mode.",
+                              "Off", "On", &g_cfg.arcade_extra, "game", "arcade_extra_courses")));
         p.rows.push_back(head("Racing", C_HEAD_R));
-        p.rows.push_back(flag("Opponents", "Smarter: varied lines, safer braking, and they race you for position.",
-                              "Original", "Smarter", &g_cfg.smart_ai, "game", "smart_ai"));
-        p.rows.push_back(flag("Braking", "Stable: no snap when braking or lifting off with the wheel turned.",
-                              "Original", "Stable", &g_cfg.stable_braking, "game", "stable_braking"));
-        p.rows.push_back(flag("Pit Lanes", "Open: drive into the pits. Custom Race stops for tyres and fuel.",
-                              "Closed", "Open", &g_cfg.open_pits, "game", "open_pits"));
-        p.rows.push_back(choice("Restart", "Restart in the pause menu of races, time trials and licence tests.",
+        p.rows.push_back(enh(flag("Opponents", "Smarter: varied lines, safer braking, and they race you for position.",
+                              "Original", "Smarter", &g_cfg.smart_ai, "game", "smart_ai")));
+        p.rows.push_back(enh(flag("Braking", "Stable: no snap when braking or lifting off with the wheel turned.",
+                              "Original", "Stable", &g_cfg.stable_braking, "game", "stable_braking")));
+        p.rows.push_back(enh(flag("Pit Lanes", "Open: drive into the pits. Custom Race stops for tyres and fuel.",
+                              "Closed", "Open", &g_cfg.open_pits, "game", "open_pits")));
+        p.rows.push_back(enh(choice("Restart", "Restart in the pause menu of races, time trials and licence tests.",
                                 {"Off", "On"}, [] { return g_pause_restart ? 1 : 0; }, [](int v) {
                                     g_pause_restart = v != 0;
                                     put("game", "restart_option", b01(v));
-                                }));
+                                })));
         p.rows.push_back(head("Controller", C_HEAD_B));
         p.rows.push_back(choice("Controller Type", "What the game is told is plugged in. DualShock: analogue steering, gas and brake.",
                                 {"DualShock", "Digital"},
@@ -526,7 +557,7 @@ void build_pages() {
                                     put("input", "prompts", v == 1 ? "xbox" : v == 2 ? "playstation" : "auto");
                                 }));
         p.rows.push_back(head("Game", C_HEAD_Y));
-        Row ex{ACTION, "Exit Game", "Quit to the desktop. Progress since the last save is lost."};
+        Row ex{ACTION, "Quit Game", "Close the game and go back to the desktop. Progress since the last save is lost."};
         ex.value = [] { return g_exit_armed ? std::string("Press again to quit") : std::string(); };
         ex.act = [](int d) {
             if (d != 0) return;
@@ -554,19 +585,19 @@ void build_pages() {
         p.rows.push_back(choice("Display Mode", "Borderless: the picture fills the monitor the window is on. F11 also switches.",
                                 {"Window", "Borderless"}, [] { return host_is_fullscreen() ? 1 : 0; },
                                 [](int v) { host_set_fullscreen(v != 0); }));
-        p.rows.push_back(choice("Widescreen", "16:9 in races and replays. The menus stay 4:3.", {"Off", "On"},
+        p.rows.push_back(enh(choice("Widescreen", "16:9 in races and replays. The menus stay 4:3.", {"Off", "On"},
                                 [] { return g_cfg.widescreen ? 1 : 0; }, [](int v) {
                                     g_cfg.widescreen = v != 0;
                                     pgxp_set_ws_scale(g_cfg.widescreen ? 0.75 : 1.0);
                                     put("video", "widescreen", b01(v));
                                     render_settings_changed();
-                                }));
+                                })));
         p.rows.push_back(head("Race HUD", C_HEAD_R));
-        p.rows.push_back(choice("HUD Style", "HD: the race HUD redrawn at full resolution.", {"Original", "HD"},
+        p.rows.push_back(enh(choice("HUD Style", "HD: the race HUD redrawn at full resolution.", {"Original", "HD"},
                                 [] { return std::clamp(config_int("video.hud_style", 1), 0, 1); }, [](int v) {
                                     put("video", "hud_style", std::to_string(v));
                                     render_settings_changed();
-                                }));
+                                })));
         Row pos = choice("HUD Position", "Where the race HUD sits on a widescreen picture.",
                          {"Stretched", "4:3 Centre", "Screen Edges"},
                          [] { return std::clamp(config_int("video.hud", 2), 0, 2); }, [](int v) {
@@ -574,27 +605,27 @@ void build_pages() {
                              render_settings_changed();
                          });
         pos.enabled = [] { return g_cfg.widescreen; };
-        p.rows.push_back(pos);
+        p.rows.push_back(enh(pos));
         g_pages.push_back(std::move(p));
     }
     {   // ---- picture
         Page p{"Picture Quality", "How the 3D scenery and cars are drawn."};
         p.rows.push_back(head("Scenery", C_HEAD_Y));
-        p.rows.push_back(flag("Draw Distance", "Whole Track: every part of the course is drawn, no pop-in.",
-                              "Original", "Whole Track", &g_cfg.full_track, "video", "full_track"));
-        p.rows.push_back(flag("Geometry", "Corrected: no wobbling polygons, perspective-correct textures.",
-                              "Original", "Corrected", &g_cfg.pgxp, "video", "pgxp"));
-        p.rows.push_back(flag("Textures", "Smooth: bilinear filtering of the 3D scenery.", "Sharp", "Smooth",
-                              &g_cfg.texture_filter, "video", "texture_filter"));
+        p.rows.push_back(enh(flag("Draw Distance", "Whole Track: every part of the course is drawn, no pop-in.",
+                              "Original", "Whole Track", &g_cfg.full_track, "video", "full_track")));
+        p.rows.push_back(enh(flag("Geometry", "Corrected: no wobbling polygons, perspective-correct textures.",
+                              "Original", "Corrected", &g_cfg.pgxp, "video", "pgxp")));
+        p.rows.push_back(enh(flag("Textures", "Smooth: bilinear filtering of the 3D scenery.", "Sharp", "Smooth",
+                              &g_cfg.texture_filter, "video", "texture_filter")));
         p.rows.push_back(head("Cars", C_HEAD_R));
-        p.rows.push_back(flag("Car Detail", "Full: opponents keep their near model at any distance.",
-                              "Original", "Full", &g_cfg.full_detail_cars, "video", "full_detail_cars"));
-        p.rows.push_back(choice("Menu Anti-Aliasing", "Supersampled car models on the menu screens.", {"Off", "On"},
+        p.rows.push_back(enh(flag("Car Detail", "Full: opponents keep their near model at any distance.",
+                              "Original", "Full", &g_cfg.full_detail_cars, "video", "full_detail_cars")));
+        p.rows.push_back(enh(choice("Menu Anti-Aliasing", "Supersampled car models on the menu screens.", {"Off", "On"},
                                 [] { return config_int("video.menu_ssaa", 2) ? 1 : 0; }, [](int v) {
                                     int cur = config_int("video.menu_ssaa", 2);
                                     put("video", "menu_ssaa", std::to_string(v ? (cur > 0 ? cur : 2) : 0));
                                     render_settings_changed();
-                                }));
+                                })));
         g_pages.push_back(std::move(p));
     }
     {   // ---- button mapping
@@ -826,7 +857,7 @@ void navigate(uint16_t held) {
         return;
     }
     Row* er = g_row >= 0 ? &p.rows[(size_t)g_row] : nullptr;
-    bool exit_press = er && er->kind == ACTION && er->label == "Exit Game" && (edge & B_CROSS);
+    bool exit_press = er && er->kind == ACTION && er->label == "Quit Game" && (edge & B_CROSS);
     if (g_exit_armed && !exit_press && (edge || up || down || left || right)) g_exit_armed = false;
     if (back) { g_edit = false; fe_play_se(SE_CANCEL); return; }
     if (g_row < 0) return;
@@ -876,6 +907,7 @@ bool is_label(const FeString& s) { return s.y0 >= 40 && s.y0 <= 62 && s.cap >= 1
 
 // Configuration 3 and the Analog Setting pages are left out of the ring.
 void hide_game_pages() {
+    if (g_cfg.original_game) return;
     uint32_t tab = mem_r32(OPT_MENU + 8);
     if (!ram_ptr(tab) || mem_r8(OPT_MENU) != GAME_PAGES) return;
     for (int i = LAST_GAME_PAGE + 1; i < GAME_PAGES; i++) mem_w8(tab + 12 * (uint32_t)i, mem_r8(tab + 12 * (uint32_t)i) | 0x40u);
@@ -1155,7 +1187,7 @@ void options_pages_draw(FeCanvas& c) {
         help = r.kind == BIND ? std::string(kColName[g_col]) + " for " + kActs[r.bind].label +
                                     ".   Set: press a new input.   Clear: none."
                               : r.help;
-        if (g_exit_armed && r.label == "Exit Game") help = "Press Cross again to quit to the desktop. Any other button: stay.";
+        if (g_exit_armed && r.label == "Quit Game") help = "Press Cross again to quit to the desktop. Any other button: stay.";
     } else {
         help = p.blurb_fn ? p.blurb_fn() : p.blurb;
     }

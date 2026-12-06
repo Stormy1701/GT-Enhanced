@@ -148,6 +148,14 @@ HOOKS = {
     "gtend": {},
 }
 
+# Hooks that still run in Original Game mode (every other hook then calls the
+# game's own function): the Options screen keeps the runtime's pages, which is
+# where Original Game is switched off again.
+KEEP_IN_ORIGINAL = {
+    "hook_front_text",     # the Options screen's strings, for its redraw
+    "hook_options_input",  # the runtime pages' sounds
+}
+
 
 def load_psx_exe(path):
     d = open(path, "rb").read()
@@ -188,6 +196,7 @@ def build_modules(root):
         m.file = fn
         m.bios_stubs = bios_stubs(m)
         m.hooks = HOOKS[name]
+        m.keep_hooks = KEEP_IN_ORIGINAL
         mods.append(m)
     setjmp = {}
     for m in mods:

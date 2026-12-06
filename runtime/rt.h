@@ -172,6 +172,7 @@ struct HostConfig {
     float interior_x = -0.36f, interior_y = 1.05f, interior_z = -0.35f;   // eye point, m from the car's centre
     bool hd_hills = true;         // races: HD distant-hill panels (hd/hill_<course>_<key>.png, tools/hd_hills.py)
     bool hd_sky = false;          // races: HD sky panorama (hd/sky_<course>.png, gt_sky.cpp) instead of the game's dome
+    bool original_game = false;   // Original Game mode: every enhancement off for this run (input.cpp, g_original_game)
     bool headless = false;
     bool skip_fmv = false;
     bool unthrottled = false;

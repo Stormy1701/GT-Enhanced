@@ -181,6 +181,9 @@ bool HdAssets::init(ID3D11Device* d, ID3D11DeviceContext* c, const std::string& 
         if (ext != ".png") continue;
         std::string stem = p.stem().string();
         for (char& ch : stem) ch = (char)tolower((unsigned char)ch);
+        // Original Game: none of the replacement art, only the runtime's own
+        // screen pictures (the Options screen's backdrop)
+        if (g_cfg.original_game && stem.rfind("ui_", 0) != 0) continue;
         if (stem.size() == 18 && stem[16] == '_' && (stem[17] == 'l' || stem[17] == 'r')) {
             images.push_back({p.string()});
             sides.push_back({stem, (int)images.size() - 1});
