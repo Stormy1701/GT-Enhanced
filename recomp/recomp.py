@@ -95,6 +95,7 @@ HOOKS = {
         0x800306B0: "hook_hud_title",       # (ot, y, message, second line) race start messages: course name
         0x800305E4: "hook_hud_count",       # (ot, y) start countdown digit / START
         0x800301BC: "hook_hud_map",         # (ot, x, y) course map sprite + car dots
+        0x8002C95C: "hook_hud_tyres",       # (ot, x, y, car) endurance races: car outline + four tyre boxes from wheel +215
         0x8002FD94: "hook_hud_lap_popup",   # (?, str) lap time shown mid-screen as a lap ends
         0x80030470: "hook_hud_replay_title",  # () replay: course name + "Replay" (font 3) into the HUD entry
         0x800214C8: "hook_hud_results",     # (ot, y, count) results order: position, car, gap (font 2)

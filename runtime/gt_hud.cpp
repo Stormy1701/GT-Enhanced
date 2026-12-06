@@ -55,8 +55,13 @@ struct MapDot { float x, y; uint32_t rgb; };
 // A flat box an element drew (results bars), native px; rgb 0xBBGGRR.
 struct Box { int16_t x0, y0, x1, y1; uint32_t rgb; bool semi; };
 struct Tach { bool on = false; float x = 0, y = 0, rpm = 0, full = 1; int n = 0, red = 0; };
+// Endurance races' tyre graphic (0x8002C95C): a 16x26 car seen from above at
+// (x, y) native, its tyres (front left, front right, rear left, rear right)
+// coloured by the signed byte at wheel +215 (see tyre_colour).
+struct Tyres { bool on = false; float x = 0, y = 0; float v[4] = {}; };
 struct Frame {
     Tach tach;
+    Tyres tyres;
     std::vector<Glyph> glyphs;
     std::vector<Box> boxes;
     std::vector<std::pair<uint32_t, uint32_t>> elem_pkts;   // packets (24-bit) the HUD elements wrote
@@ -581,7 +586,26 @@ extern "C" void hook_hud_record(CPU* c, RecompFunc orig) { element(c, orig, R_RE
 extern "C" void hook_hud_fastest(CPU* c, RecompFunc orig) { element(c, orig, R_FASTEST); }
 extern "C" void hook_hud_lap(CPU* c, RecompFunc orig) { element(c, orig, R_LAP); }
 extern "C" void hook_hud_position(CPU* c, RecompFunc orig) { element(c, orig, R_POS); }
-extern "C" void hook_draw_tach(CPU* c, RecompFunc orig) { element(c, orig, R_TACH); }
+extern "C" void hook_draw_tach(CPU* c, RecompFunc orig) {
+    uint32_t ot = c->r[4];
+    element(c, orig, R_TACH);
+    // debug: the endurance races' tyre graphic in any race, where the game puts it
+    // (GT_TYREHUD=2: and a sweep of wear values, as the wear byte stays 0 outside them)
+    static const char* force = getenv("GT_TYREHUD");
+    if (force && ram_ptr(ot)) {
+        if (force[0] == '2') {
+            static int k = 0;
+            k++;
+            for (int w = 0; w < 4; w++) mem_w8(0x800B6880u + 215 + 68 * w, (uint8_t)(int8_t)(((k / 2 + 64 * w) % 256) - 128));
+        }
+        uint32_t saved[32];
+        std::copy(c->r, c->r + 32, saved);
+        c->r[4] = ot; c->r[5] = 216; c->r[6] = 192; c->r[7] = 0x800B6880u;
+        c->r[31] = 0x80023434u;
+        rt_call(c, 0x8002C95Cu);
+        std::copy(saved, saved + 32, c->r);
+    }
+}
 extern "C" void hook_hud_title(CPU* c, RecompFunc orig) { element(c, orig, R_TITLE); }
 extern "C" void hook_hud_count(CPU* c, RecompFunc orig) { element(c, orig, R_COUNT); }
 extern "C" void hook_hud_lap_popup(CPU* c, RecompFunc orig) { element(c, orig, R_LAPPOP); }
@@ -682,6 +706,54 @@ extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
     building.any = true;
     building.map_x = ox;
     building.map_y = oy;
+}
+
+// ---- tyre graphic (endurance races) ------------------------------------------------
+//
+// 0x8002C95C (ot, x, y, car) runs for race types 19-21 (0x800CB828, the
+// endurance races) at (216, 192): four 2x6 flat boxes, the tyres, at (x + 1 /
+// x + 12, y + 2 / y + 17), each coloured from the signed byte at car +215 +
+// 68 * wheel by 0x8002C8AC, behind them a 16x26 car sprite from VRAM. It was
+// never part of the HD HUD: it stayed a 320x240 picture in the game's ordering
+// table (behind the interior view's cockpit), and without the HUD's packet tag
+// the renderer's widescreen squeeze took it or not frame to frame, so it
+// jumped sideways. With the HD HUD its packets are unlinked and it is redrawn.
+extern "C" void hook_hud_tyres(CPU* c, RecompFunc orig) {
+    uint32_t ot = c->r[4], car = c->r[7];
+    if (g_capture_clean && ram_ptr(ot)) {
+        uint32_t head = mem_r32(ot);
+        orig(c);
+        mem_w32(ot, head);
+        return;
+    }
+    c->r[5] += (uint32_t)edge_shift((int)c->r[5]);
+    float x = (float)(int32_t)c->r[5], y = (float)(int32_t)c->r[6];
+    uint32_t pkt0 = mem_r32(PKT_PTR);
+    uint32_t old_head = ram_ptr(ot) ? mem_r32(ot) & 0xFFFFFF : 0;
+    orig(c);
+    uint32_t pkt1 = mem_r32(PKT_PTR);
+    building.elem_pkts.push_back({pkt0 & 0xFFFFFF, pkt1 & 0xFFFFFF});
+    static const bool log = getenv("GT_TYRELOG") != nullptr;
+    static int n = 0;
+    if (log && ram_ptr(car) && n++ % 15 == 0)
+        rt_log(0, "tyres: %d %d %d %d at %.0f,%.0f", (int8_t)mem_r8(car + 215), (int8_t)mem_r8(car + 283),
+               (int8_t)mem_r8(car + 351), (int8_t)mem_r8(car + 419), x, y);
+    if (!g_gt_hud_on || !ram_ptr(ot) || !ram_ptr(car) || pkt1 <= pkt0 || pkt1 - pkt0 > 0x1000) return;
+    // the car sprite (0x64-0x67) and the tyre boxes (0x28-0x2B); its draw-mode packet stays
+    std::vector<uint32_t> drop;
+    for (uint32_t p = pkt0, len; p < pkt1; p += len) {
+        uint32_t words = mem_r32(p) >> 24;
+        len = 4 * (words + 1);
+        uint8_t cmd = (uint8_t)mem_r8(p + 7);
+        if ((words == 4 && (cmd & 0xFC) == 0x64) || (words == 5 && (cmd & 0xFC) == 0x28)) drop.push_back(p & 0xFFFFFF);
+    }
+    unlink(ot, old_head, [&](uint32_t a) { return std::find(drop.begin(), drop.end(), a) != drop.end(); });
+    Tyres& t = building.tyres;
+    t.on = true;
+    t.x = x;
+    t.y = y;
+    for (int w = 0; w < 4; w++) t.v[w] = (float)(int8_t)mem_r8(car + 215 + 68 * w);
+    building.any = true;
 }
 
 // ---- HD text (windowed build) ----------------------------------------------------
@@ -823,6 +895,44 @@ void fuel_gauge(std::vector<UiItem>& out, const Tach& t, float ox, float oy, flo
     label("F", cx, y0 - 5.5f * s, 5.0f, WHITE, WHITE_B);
     label("E", cx, y1 + 5.5f * s, 5.0f, low ? rgba(255, 70, 50) : WHITE, low ? rgba(200, 40, 30) : WHITE_B);
     label("FUEL", cx, y1 + 12.5f * s, 4.2f, ORANGE_T, ORANGE_B);
+}
+
+// The tyre graphic's colour for a wear byte, as 0x8002C8AC makes it (v x 4):
+// black below -64, blue -> green (cold, new) up to 0, green -> yellow up
+// to 64, yellow -> red at 127 (worn out).
+uint32_t tyre_colour(float v) {
+    float q = v * 4.0f;
+    if (q < -255.0f) return rgba(0, 0, 0);
+    if (q < 0) return rgba(0, (int)(255 + q), (int)-q);
+    if (q < 256.0f) return rgba((int)q, 255, 0);
+    return rgba(255, std::max(0, (int)(511 - q)), 0);
+}
+
+// The endurance races' tyre graphic at output resolution, in the game's
+// layout (16x26 native px at t.x, t.y): a black box, the chassis in grey (two
+// axles and the spine between them), a 3x7 block for each tyre in its colour.
+// Each tyre gets a dark grey rim so a cold one (black) still shows.
+void tyre_graphic(std::vector<UiItem>& out, const Tyres& t, float ox, float oy, float s) {
+    auto box = [&](float x0, float y0, float x1, float y1, float r, uint32_t c0, uint32_t c1) {
+        UiItem it;
+        it.kind = UiItem::RRECT;
+        it.x0 = ox + (t.x + x0) * s; it.y0 = oy + (t.y + y0) * s;
+        it.x1 = ox + (t.x + x1) * s; it.y1 = oy + (t.y + y1) * s;
+        it.r = r * s; it.c0 = c0; it.c1 = c1;
+        out.push_back(it);
+    };
+    box(0, 0, 16, 26, 1.6f, rgba(8, 8, 8, 235), rgba(8, 8, 8, 235));
+    const uint32_t G0 = rgba(84, 84, 84), G1 = rgba(56, 56, 56);
+    box(4.6f, 4.9f, 11.4f, 6.6f, 0.5f, G0, G1);     // front axle
+    box(4.6f, 19.9f, 11.4f, 21.6f, 0.5f, G0, G1);   // rear axle
+    box(7.1f, 5.5f, 8.9f, 21.0f, 0.5f, G0, G1);     // spine
+    const float tx[4] = {1, 12, 1, 12}, ty[4] = {2, 2, 17, 17};
+    for (int w = 0; w < 4; w++) {
+        uint32_t c = tyre_colour(t.v[w]);
+        int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+        box(tx[w] - 0.45f, ty[w] - 0.45f, tx[w] + 3.45f, ty[w] + 7.45f, 1.1f, rgba(46, 46, 46), rgba(34, 34, 34));
+        box(tx[w], ty[w], tx[w] + 3, ty[w] + 7, 0.8f, c, rgba(r * 3 / 4, g * 3 / 4, b * 3 / 4));
+    }
 }
 
 // ---- race results (HD) -----------------------------------------------------------------
@@ -1009,7 +1119,7 @@ void results_panel(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& 
 
 bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, float vy, float vw, float vh, int mode) {
     const Frame& f = shown;
-    if (!f.any || (f.glyphs.empty() && !f.map && f.boxes.empty() && !f.bar)) return false;
+    if (!f.any || (f.glyphs.empty() && !f.map && f.boxes.empty() && !f.bar && !f.tyres.on)) return false;
     float s = vh / 240.0f, content = 320.0f * s;
     // hud=1/2: the HUD keeps the 4:3 proportions about the screen centre
     // (with hud=2 the elements were already moved out to the edges in native
@@ -1061,6 +1171,7 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         }
     }
     if (f.tach.on) tach(out, f.tach, origin(f.tach.x), vy, s);
+    if (f.tyres.on) tyre_graphic(out, f.tyres, origin(f.tyres.x), vy, s);
     // Custom Race with fuel: a fuel gauge standing at the rev counter's left
     if (f.tach.on) {
         int custom_race_fuel_percent();
