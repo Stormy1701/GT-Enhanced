@@ -11,6 +11,15 @@ int g_original_game = 0;   // set from game.original_game at start (input.cpp)
 
 static FILE* g_logfile;
 
+static bool g_log_quiet;   // not to stderr (the setup step's stderr is read by RecompLauncher)
+
+// Log to this file only, instead of gtrecomp.log and stderr (the setup step).
+void rt_log_to(const char* path) {
+    if (g_logfile) fclose(g_logfile);
+    g_logfile = fopen(path, "w");
+    g_log_quiet = true;
+}
+
 void rt_log(uint32_t ch, const char* fmt, ...) {
     (void)ch;
     if (!g_logfile) g_logfile = fopen("gtrecomp.log", "w");
@@ -19,7 +28,7 @@ void rt_log(uint32_t ch, const char* fmt, ...) {
     char buf[1024];
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    fprintf(stderr, "%s\n", buf);
+    if (!g_log_quiet) fprintf(stderr, "%s\n", buf);
     if (g_logfile) { fprintf(g_logfile, "%s\n", buf); fflush(g_logfile); }
 }
 
@@ -152,7 +161,7 @@ static void vblank_event(uint64_t due) {
     spu_tick_frame();
     host_frame(true);
     if ((g_log_mask & LOG_TRACE) && frame % 30 == 0) rt_log(LOG_TRACE, "frame %llu: polling at %08x a0=%08x v0=%08x ra=%08x in_irq=%u sr=%08x stat=%03x mask=%03x", (unsigned long long)frame, g_cpu.pc, g_cpu.r[4], g_cpu.r[2], g_cpu.r[31], g_cpu.in_irq, g_cpu.sr, irq_read(0), irq_read(1));
-    if (const char* df = getenv("GT_DUMP_FRAME"))
+    if (const char* df = dev_env("GT_DUMP_FRAME"))
         if (frame == strtoull(df, nullptr, 10))
             if (FILE* f = fopen("ram_frame.bin", "wb")) { fwrite(g_ram, 1, sizeof g_ram, f); fclose(f); }
     if (g_cfg.max_frames && frame >= (uint64_t)g_cfg.max_frames) {
@@ -303,7 +312,7 @@ void rt_syscall(CPU* c) {
 uint32_t g_watch_lo = 0xFFFFFFFF, g_watch_hi = 0;
 static struct WatchInit {
     WatchInit() {
-        if (const char* e = getenv("GT_WATCH")) {
+        if (const char* e = dev_env("GT_WATCH")) {
             unsigned lo = 0, hi = 0;
             if (sscanf(e, "%x:%x", &lo, &hi) == 2) { g_watch_lo = lo & 0x1FFFFF; g_watch_hi = hi & 0x1FFFFF; }
         }
@@ -312,9 +321,9 @@ static struct WatchInit {
 void rt_watch_hit(uint32_t phys, uint32_t v, int width) {
     static int hits = 0;
     static bool dumped = false;
-    static const uint64_t from = getenv("GT_WATCH_FROM") ? strtoull(getenv("GT_WATCH_FROM"), nullptr, 10) : 0;
+    static const uint64_t from = dev_env("GT_WATCH_FROM") ? strtoull(dev_env("GT_WATCH_FROM"), nullptr, 10) : 0;
     if (g_cpu.cycles / CYCLES_PER_FRAME < from) return;
-    const char* at = getenv("GT_WATCH_FUNC");
+    const char* at = dev_env("GT_WATCH_FUNC");
     if (!dumped && (!at || g_cpu.pc == (uint32_t)strtoul(at, nullptr, 16))) {
         dumped = true;
         if (FILE* f = fopen("ram_watch.bin", "wb")) { fwrite(g_ram, 1, sizeof g_ram, f); fclose(f); }

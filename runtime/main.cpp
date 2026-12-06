@@ -29,13 +29,16 @@ extern DisplayInfo g_last_display;
 
 static void usage() {
     fprintf(stderr,
-            "usage: gtrecomp --disc <game.cue> [options]\n"
+            "usage: gtrecomp --disc <game.cue|game.chd> [options]\n"
+#ifdef GT_DEV_TOOLS
             "  --headless            no window (software renderer)\n"
             "  --frames N            exit after N frames\n"
             "  --dump-every N        headless: write frame/VRAM BMPs every N frames\n"
             "  --press LIST          headless: scripted input, e.g. start@300,cross@420+10\n"
             "  --log MASK            log channels (hex): 1 bios 2 cd 4 dma 8 irq 10 gpu 20 spu 40 mem 80 dispatch\n"
             "  --unlock-tracks       every Arcade course selectable (testing; the save is not changed)\n"
+#endif
+            "  --prepare             check the disc image and set up the data folder, then exit (RecompLauncher)\n"
             "  --launcher / --no-launcher   show / skip the startup window (disc image, updates)\n"
             "  --data DIR            keep settings, saves, screenshots and the log in DIR\n"
             "  --original-game       Original Game: every enhancement off\n"
@@ -43,7 +46,7 @@ static void usage() {
             "  --no-widescreen --no-pgxp --no-filter\n");
 }
 
-// Look for a .cue next to the exe, in the working directory, and up to two
+// Look for a .cue or .chd next to the exe, in the working directory, and up to two
 // folders above the exe (the build/bin layout), each including its subfolders.
 std::string find_disc() {
     namespace fs = std::filesystem;
@@ -69,7 +72,7 @@ std::string find_disc() {
                 fs::path p = it->path();
                 std::string ext = p.extension().string();
                 for (char& ch : ext) ch = (char)tolower((unsigned char)ch);
-                if (ext != ".cue") continue;
+                if (ext != ".cue" && ext != ".chd") continue;
                 std::string name = p.filename().string();
                 if (name.find("Gran Turismo") != std::string::npos) return p.string();
                 if (fallback.empty()) fallback = p.string();
@@ -113,9 +116,28 @@ static bool startup_update_check(UpdateInfo& out) {
     if (!g_cfg.headless) launcher_disc_rejected(g_cfg.disc_path);   // the window asks for another next time
 #endif
     host_error_box("That disc image isn't Gran Turismo (USA), SCUS-94194, the only release this "
-                   "recompilation runs. Pick that disc's .cue file.");
+                   "recompilation runs. Pick that disc's .cue or .chd file.");
     exit(3);
 }
+
+const char* load_boot_exe(uint32_t& entry, uint32_t& gp, uint32_t& size, const char*& module) {
+    std::vector<uint8_t> exe;
+    if (!iso_read_file("SCUS_941.94", exe) || exe.size() < 0x800 || memcmp(exe.data(), "PS-X EXE", 8) != 0)
+        return "SCUS_941.94 not found";
+    uint32_t pc, taddr, tsize;
+    memcpy(&pc, &exe[0x10], 4); memcpy(&gp, &exe[0x14], 4);
+    memcpy(&taddr, &exe[0x18], 4); memcpy(&tsize, &exe[0x1C], 4);
+    memcpy(g_ram + (taddr & 0x1FFFFF), exe.data() + 0x800, std::min<size_t>(tsize, exe.size() - 0x800));
+    // The boot executable is PSLZ-packed like the others: unpack in place.
+    size = 0;
+    entry = pslz_unpack(pc, &size);
+    if (!entry) return "SCUS_941.94 is not the packed executable this build expects";
+    module = nullptr;
+    if (!dispatch_lookup(entry, &module)) return "executable differs from the recompiled build (wrong region or revision?)";
+    return nullptr;
+}
+
+int run_prepare(const std::string& disc);   // prepare.cpp
 
 int main(int argc, char** argv) {
     // One folder for everything the game writes (settings, saves, screenshots, the log),
@@ -128,11 +150,27 @@ int main(int argc, char** argv) {
             if (std::string(argv[i]) == "--data") data = argv[i + 1];
         if (!data.empty()) {
             std::error_code ec;
+            // a relative --disc is from where we were started, not the data folder
+            static std::vector<std::string> abs_args;
+            abs_args.reserve(argc);
+            for (int i = 1; i + 1 < argc; i++)
+                if (std::string(argv[i]) == "--disc" && argv[i + 1][0]) {
+                    abs_args.push_back(std::filesystem::absolute(argv[i + 1], ec).string());
+                    if (!ec) argv[i + 1] = abs_args.back().data();
+                }
             std::filesystem::create_directories(data, ec);
             std::filesystem::current_path(data, ec);
             if (ec) fprintf(stderr, "cannot use data folder %s: %s\n", data.c_str(), ec.message().c_str());
         }
     }
+    // RecompLauncher's setup step: check the disc image, set up the data folder, exit.
+    for (int i = 1; i < argc; i++)
+        if (std::string(argv[i]) == "--prepare") {
+            std::string disc;
+            for (int k = 1; k + 1 < argc; k++)
+                if (std::string(argv[k]) == "--disc") disc = argv[k + 1];
+            return run_prepare(disc);
+        }
 #ifndef GT_HEADLESS_ONLY
     config_load("gtrecomp.ini");
     // Settings launcher, unless the command line already says what to run.
@@ -141,9 +179,12 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; i++) {
             std::string a = argv[i];
             if (a == "--launcher") force = true;
-            else if (a == "--no-launcher" || a == "--disc" || a == "--headless" || a == "--press" || a == "--shots" ||
-                     a == "--test-func" || a == "--mc-selftest" || a == "--mc-selftest-keep" || a == "--frames")
+            else if (a == "--no-launcher" || a == "--disc") skip = true;
+#ifdef GT_DEV_TOOLS
+            else if (a == "--headless" || a == "--press" || a == "--shots" || a == "--test-func" ||
+                     a == "--mc-selftest" || a == "--mc-selftest-keep" || a == "--frames")
                 skip = true;
+#endif
         }
         // The window comes up only when it is needed: no usable disc image yet (the
         // first run), a newer release out, or --launcher. Everything else is on the
@@ -165,11 +206,6 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { if (i + 1 >= argc) { usage(); exit(2); } return argv[++i]; };
         if (a == "--disc") g_cfg.disc_path = next();
-        else if (a == "--headless") g_cfg.headless = true;
-        else if (a == "--frames") g_cfg.max_frames = std::stoi(next());
-        else if (a == "--dump-every") g_dump_every = std::stoi(next());
-        else if (a == "--press") headless_set_script(next());
-        else if (a == "--log") g_log_mask = (uint32_t)std::stoul(next(), nullptr, 16);
         else if (a == "--no-widescreen") g_cfg.widescreen = false;
         else if (a == "--launcher" || a == "--no-launcher") {}
         else if (a == "--data") next();  // used above
@@ -187,12 +223,19 @@ int main(int argc, char** argv) {
         else if (a == "--original-ai") g_cfg.smart_ai = false;
         else if (a == "--original-handling") g_cfg.stable_braking = false;
         else if (a == "--closed-pits") g_cfg.open_pits = false;
-        else if (a == "--unlock-tracks") g_cfg.unlock_all_tracks = true;
         else if (a == "--no-extra-courses") g_cfg.arcade_extra = false;
         else if (a == "--no-pgxp") g_cfg.pgxp = false;
         else if (a == "--no-filter") g_cfg.texture_filter = false;
         else if (a == "--play-fmv") g_cfg.skip_fmv = false;
         else if (a == "--skip-fmv") g_cfg.skip_fmv = true;
+#ifdef GT_DEV_TOOLS
+        // test switches: scripted and headless runs, logging, function tests
+        else if (a == "--headless") g_cfg.headless = true;
+        else if (a == "--frames") g_cfg.max_frames = std::stoi(next());
+        else if (a == "--dump-every") g_dump_every = std::stoi(next());
+        else if (a == "--press") headless_set_script(next());
+        else if (a == "--log") g_log_mask = (uint32_t)std::stoul(next(), nullptr, 16);
+        else if (a == "--unlock-tracks") g_cfg.unlock_all_tracks = true;
         else if (a == "--unthrottled") g_cfg.unthrottled = true;
         else if (a == "--record-wav") g_record_wav = next();
         else if (a == "--test-func") {
@@ -237,32 +280,28 @@ int main(int argc, char** argv) {
         }
         else if (a == "--screenshot-at") { g_screenshot_frame = std::stoi(next()); g_screenshot_path = next(); }
 #endif
+#endif  // GT_DEV_TOOLS
         else { usage(); return 2; }
     }
     if (g_cfg.disc_path.empty()) g_cfg.disc_path = find_disc();
     if (g_cfg.disc_path.empty()) {
         usage();
         host_error_box("No disc image found.\n\nSet disc= under [game] in gtrecomp.ini to the path of your "
-                       "Gran Turismo (USA) .cue file, or put the disc folder next to gtrecomp.exe.");
+                       "Gran Turismo (USA) .cue or .chd file, or put the disc folder next to gtrecomp.exe.");
         return 2;
     }
     rt_log(0, "disc: %s", g_cfg.disc_path.c_str());
-    if (!g_disc.open(g_cfg.disc_path)) rt_fatal("cannot open disc image %s", g_cfg.disc_path.c_str());
+    if (!g_disc.open(g_cfg.disc_path)) {
+        // exit code 2: RecompLauncher asks for the disc image again
+        rt_log(0, "cannot open disc image %s", g_cfg.disc_path.c_str());
+        host_error_box(("The disc image can't be read:\n" + g_cfg.disc_path +
+                        "\n\nPick your Gran Turismo (USA) .cue file again (with its .bin beside it), or its .chd.").c_str());
+        return 2;
+    }
 
-    std::vector<uint8_t> exe;
-    if (!iso_read_file("SCUS_941.94", exe) || exe.size() < 0x800 || memcmp(exe.data(), "PS-X EXE", 8) != 0)
-        wrong_disc("SCUS_941.94 not found");
-    uint32_t pc, gp, taddr, tsize;
-    memcpy(&pc, &exe[0x10], 4); memcpy(&gp, &exe[0x14], 4);
-    memcpy(&taddr, &exe[0x18], 4); memcpy(&tsize, &exe[0x1C], 4);
-    memcpy(g_ram + (taddr & 0x1FFFFF), exe.data() + 0x800, std::min<size_t>(tsize, exe.size() - 0x800));
-    // The boot executable is PSLZ-packed like the others: unpack in place.
-    uint32_t boot_size = 0;
-    uint32_t entry = pslz_unpack(pc, &boot_size);
-    if (!entry) wrong_disc("SCUS_941.94 is not the packed executable this build expects");
+    uint32_t entry = 0, gp = 0, boot_size = 0;
     const char* boot_mod = nullptr;
-    if (!dispatch_lookup(entry, &boot_mod))
-        wrong_disc("executable differs from the recompiled build (wrong region or revision?)");
+    if (const char* why = load_boot_exe(entry, gp, boot_size, boot_mod)) wrong_disc(why);
     rt_log(0, "boot: %s, entry %08x (%x bytes)", boot_mod, entry, boot_size);
 
     host_init(0);

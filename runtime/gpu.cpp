@@ -228,7 +228,7 @@ bool complete_depth(RVtx* v, int n) {
 // ring of distant hills (gt_sky.cpp) once: hill_<course>_<key>.ppm/.pgm
 // (decoded colours / alpha) and a line in hills_<course>.txt.
 void hill_capture(const RState& s, const RVtx* v, int n) {
-    static const bool on = getenv("GT_HILLLOG") != nullptr;
+    static const bool on = dev_env("GT_HILLLOG") != nullptr;
     if (!on || !g_dma_ot_entry) return;
     GtSkyView sv;
     if (!gt_sky_view(g_dma_ot_entry, &sv)) return;
@@ -495,7 +495,7 @@ void polyline_word(uint32_t w) {
 // (160x80 15-bit at VRAM 448,128) as {u32 vblank, u32 course cursor, pixels}
 // when its last slice lands (tools/course_preview.py reads it).
 void preview_dump(int x, int y, int w, int h) {
-    static FILE* f = [] { const char* e = getenv("GT_PREVIEWDUMP"); return e ? fopen(e, "wb") : nullptr; }();
+    static FILE* f = [] { const char* e = dev_env("GT_PREVIEWDUMP"); return e ? fopen(e, "wb") : nullptr; }();
     if (!f || x + w != 608 || y + h != 208 || x < 448 || y < 128) return;
     const uint16_t* v = g_renderer->vram();
     if (!v) return;
@@ -506,7 +506,7 @@ void preview_dump(int x, int y, int w, int h) {
 }
 
 void gpu_init() {
-    if (const char* e = getenv("GT_PRIMLOG")) primlog_frame = strtoull(e, nullptr, 10);
+    if (const char* e = dev_env("GT_PRIMLOG")) primlog_frame = strtoull(e, nullptr, 10);
     if (!g_renderer) g_renderer = make_soft_renderer();
     mode = CMD;
     fifo_n = need = 0;

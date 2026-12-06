@@ -63,7 +63,11 @@ float ui_button_glyph(int which, float cx, float cy, float r) {
 
 int prompt_style() {
     if (g_cfg.prompts == 1 || g_cfg.prompts == 2) return g_cfg.prompts;
-    static int last = 1;
+    // until a pad is used: the one RecompLauncher saw (RECOMPLAUNCHER_PAD), else Xbox
+    static int last = [] {
+        const char* p = getenv("RECOMPLAUNCHER_PAD");
+        return p && strcmp(p, "playstation") == 0 ? 2 : 1;
+    }();
     int t = input_active_pad_type();
     if (t == 1 || t == 2) last = t;
     return last;

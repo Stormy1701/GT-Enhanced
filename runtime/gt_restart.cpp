@@ -25,7 +25,6 @@
 // placed in the table's slot 8 only while the menu code runs (the word
 // after the table belongs to other data).
 #include "rt.h"
-#include "trophies.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -144,7 +143,7 @@ void pause_draw_names(bool on) {
 extern "C" void hook_pause_input(CPU* c, RecompFunc orig) {
     uint32_t list = mem_r32(MENU_LIST_PTR);
     int cur = (int8_t)mem_r8(MENU_CURSOR);
-    static const bool plog = getenv("GT_PAUSELOG") != nullptr;
+    static const bool plog = dev_env("GT_PAUSELOG") != nullptr;
     if (plog) {
         static int last = -9;
         int open = (int8_t)mem_r8(0x800B6408u);
@@ -162,7 +161,6 @@ extern "C" void hook_pause_input(CPU* c, RecompFunc orig) {
     if (mem_r8(EXIT_CODE) == 5 && code0 != 5) {
         restart_pending = true;
         rt_log(0, "pause: restart");
-        trophy_unlock("take_two");
     }
 }
 

@@ -65,14 +65,10 @@ uint16_t headless_buttons() {
 
 void headless_frame() {
     frame_no++;
-    void trophies_tick();
-    trophies_tick();
-    void debug_menu_tick();
-    debug_menu_tick();   // GT_DEBUG_PROGRESS (before autosave looks at the block)
     void autosave_tick();
     autosave_tick();
     // Debug: GT_RAMDUMP=F1,F2,... writes main RAM to ram_<F>.bin at those frames.
-    if (const char* e = getenv("GT_RAMDUMP")) {
+    if (const char* e = dev_env("GT_RAMDUMP")) {
         for (const char* p = e; *p;) {
             unsigned long long f = strtoull(p, (char**)&p, 10);
             if (f == frame_no) {
@@ -95,7 +91,7 @@ void headless_frame() {
 void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
     if (port != 0 || maxlen < 4) { out[0] = 0xFF; *len = 1; return; }
     // Debug: GT_FAKE_NEGCON=F,I,II reports a NeGcon from frame F on (I/II analogue 0-255).
-    if (const char* e = getenv("GT_FAKE_NEGCON")) {
+    if (const char* e = dev_env("GT_FAKE_NEGCON")) {
         unsigned long long f0 = 0;
         int i = 0, ii = 0;
         if (sscanf(e, "%llu,%d,%d", &f0, &i, &ii) == 3 && maxlen >= 8) {
@@ -119,7 +115,7 @@ void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
         }
     }
     // Debug: GT_FAKE_TRIGGERS=F,GAS,BRAKE holds the analogue gas / brake (0-255) from frame F on.
-    if (const char* e = getenv("GT_FAKE_TRIGGERS")) {
+    if (const char* e = dev_env("GT_FAKE_TRIGGERS")) {
         unsigned long long f0 = 0;
         int g = 0, br = 0;
         extern float g_trig_gas, g_trig_brake;
@@ -129,7 +125,7 @@ void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
         }
     }
     // Debug: GT_FAKE_WHEEL=F,STEER holds a racing wheel's steering (-100..100 %, + = right) from frame F on.
-    if (const char* e = getenv("GT_FAKE_WHEEL")) {
+    if (const char* e = dev_env("GT_FAKE_WHEEL")) {
         unsigned long long f0 = 0;
         int st = 0;
         extern bool g_wheel_active;
@@ -141,7 +137,7 @@ void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
     }
     // Debug: GT_FAKE_DRIVE=F:GAS:BRAKE:STEER,... switches the analogue gas / brake
     // (0-255) and a racing wheel's steering (-100..100 %, + = right) at each frame F.
-    if (const char* e = getenv("GT_FAKE_DRIVE")) {
+    if (const char* e = dev_env("GT_FAKE_DRIVE")) {
         extern float g_trig_gas, g_trig_brake;
         extern bool g_wheel_active;
         extern float g_wheel_steer;

@@ -92,7 +92,7 @@ extern "C" void hook_sky(CPU* c, RecompFunc orig) {
     record(s, view, ot, c);
 
     static int logged = 0;
-    if (getenv("GT_SKYLOG") && logged < 1) {
+    if (dev_env("GT_SKYLOG") && logged < 1) {
         logged++;
         uint32_t model = mem_r32(SKY_MODEL_PTR);
         rt_log(0, "sky: course=%s (%s) ot=%08x model=%08x H=%.0f", gt_course_name().c_str(), sky_name, ot, model, s.view.h);

@@ -38,7 +38,7 @@ bool arcade_course_without_map();   // arcade_courses.cpp
 bool g_gt_hud_on = false;
 // Frame capture for the course previews (GT_CAPTURE, render_d3d11.cpp): races and
 // replays without any HUD (every element's packets are unlinked again).
-bool g_capture_clean = getenv("GT_CAPTURE") != nullptr;
+bool g_capture_clean = dev_env("GT_CAPTURE") != nullptr;
 bool g_gt_hud_edges = false;
 
 extern std::string g_race_course_name;   // arcade_courses.cpp: the course raced
@@ -249,7 +249,7 @@ void element(CPU* c, RecompFunc orig, Role r) {
     // Results boxes (0x8006F4D0: 24-byte flat quads): drawn in HD with the
     // text, so in the interior view they sit in front of the cockpit too.
     std::vector<uint32_t> boxes;
-    static const bool blog = getenv("GT_TEXTLOG") != nullptr;
+    static const bool blog = dev_env("GT_TEXTLOG") != nullptr;
     if (r == R_RESBOX && pkt1 > pkt0 && pkt1 - pkt0 <= 0x4000) {
         for (uint32_t p = pkt0, len; p < pkt1; p += len) {
             uint32_t words = mem_r32(p) >> 24;
@@ -414,7 +414,7 @@ void licence_targets(uint32_t out[3]) {
     out[0] = gold;
     out[1] = silver;
     out[2] = bronze;
-    static const bool log = getenv("GT_TEXTLOG") != nullptr;
+    static const bool log = dev_env("GT_TEXTLOG") != nullptr;
     static uint32_t logged = ~0u;
     if (log && logged != (cls << 8 | test)) {
         logged = cls << 8 | test;
@@ -460,7 +460,7 @@ extern "C" void hook_font_size(CPU* c, RecompFunc orig) {
 extern "C" void hook_text_cursor(CPU* c, RecompFunc orig) { orig(c); }
 
 extern "C" void hook_text_putc(CPU* c, RecompFunc orig) {
-    static const bool tlog = getenv("GT_TEXTLOG") != nullptr;
+    static const bool tlog = dev_env("GT_TEXTLOG") != nullptr;
     if (tlog) rt_log(0, "putc: ra=%08x role=%d ch=%02x '%c'", c->r[31], role, c->r[4] & 0xFF, (char)(c->r[4] & 0x7F));
     if (!role) { orig(c); return; }
     uint32_t p0 = mem_r32(PKT_PTR);
@@ -470,7 +470,7 @@ extern "C" void hook_text_putc(CPU* c, RecompFunc orig) {
 }
 
 extern "C" void hook_text_string(CPU* c, RecompFunc orig) {
-    static const bool tlog = getenv("GT_TEXTLOG") != nullptr;
+    static const bool tlog = dev_env("GT_TEXTLOG") != nullptr;
     if (tlog && !role) {
         static std::string last;
         std::string t = read_str(mem_r32(c->r[29] + 16));
@@ -556,7 +556,7 @@ void laptime_and_record(CPU* c) {
 // against the targets; it only reads them)
 extern "C" void hook_lic_award(CPU* c, RecompFunc orig) {
     licence_slack(+1);
-    static const bool log = getenv("GT_TEXTLOG") != nullptr;
+    static const bool log = dev_env("GT_TEXTLOG") != nullptr;
     uint32_t b, s, g;
     if (log && licence_slots(b, s, g))
         rt_log(0, "licence award check: time %u bronze %u silver %u gold %u", mem_r32(0x800BF55Cu), mem_r32(b),
@@ -591,7 +591,7 @@ extern "C" void hook_draw_tach(CPU* c, RecompFunc orig) {
     element(c, orig, R_TACH);
     // debug: the endurance races' tyre graphic in any race, where the game puts it
     // (GT_TYREHUD=2: and a sweep of wear values, as the wear byte stays 0 outside them)
-    static const char* force = getenv("GT_TYREHUD");
+    static const char* force = dev_env("GT_TYREHUD");
     if (force && ram_ptr(ot)) {
         if (force[0] == '2') {
             static int k = 0;
@@ -733,7 +733,7 @@ extern "C" void hook_hud_tyres(CPU* c, RecompFunc orig) {
     orig(c);
     uint32_t pkt1 = mem_r32(PKT_PTR);
     building.elem_pkts.push_back({pkt0 & 0xFFFFFF, pkt1 & 0xFFFFFF});
-    static const bool log = getenv("GT_TYRELOG") != nullptr;
+    static const bool log = dev_env("GT_TYRELOG") != nullptr;
     static int n = 0;
     if (log && ram_ptr(car) && n++ % 15 == 0)
         rt_log(0, "tyres: %d %d %d %d at %.0f,%.0f", (int8_t)mem_r8(car + 215), (int8_t)mem_r8(car + 283),
@@ -1394,7 +1394,7 @@ void fe_note_string(const char* s, int x0, int y0, int x1, int y1, int cap, uint
 extern "C" void hook_front_text(CPU* c, RecompFunc orig) {
     std::string s = read_str(mem_r32(c->r[29] + 16), 64);
     {   // debug: GT_FONTDUMP=1 logs each font's glyph table once (font +0: 8 bytes per char, +24 clut)
-        static const bool fd = getenv("GT_FONTDUMP") != nullptr;
+        static const bool fd = dev_env("GT_FONTDUMP") != nullptr;
         static std::vector<uint32_t> seen;
         uint32_t f = c->r[4];
         if (fd && std::find(seen.begin(), seen.end(), f) == seen.end() && f >= 0x80010000u && f < 0x80200000u) {

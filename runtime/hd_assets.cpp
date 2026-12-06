@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <unordered_map>
 #include "hd_assets.h"
+#include "zip_read.h"
 #include "ui.h"
 #include "rt.h"
 
@@ -24,17 +26,50 @@ IWICImagingFactory* wic() {
     return f;
 }
 
-// RGBA8 (straight alpha) from a PNG.
+// A texture pack's PNG inside a zip (mods/*.rtz, *.zip) is named
+// "zip:<local offset>:<packed size>:<size>:<method>:<zip path>" in Image::path.
+bool zip_source(const std::string& src, std::string& zip, ZipEntry& e) {
+    if (src.compare(0, 4, "zip:") != 0) return false;
+    unsigned long long off = 0, cs = 0, us = 0;
+    unsigned m = 0;
+    int used = 0;
+    if (sscanf(src.c_str() + 4, "%llu:%llu:%llu:%u:%n", &off, &cs, &us, &m, &used) != 4 || used <= 0) return false;
+    zip = src.substr(4 + (size_t)used);
+    e.local_offset = (uint32_t)off;
+    e.csize = (uint32_t)cs;
+    e.usize = (uint32_t)us;
+    e.method = (uint16_t)m;
+    return true;
+}
+
+std::string zip_source_name(const std::string& zip, const ZipEntry& e) {
+    char head[96];
+    snprintf(head, sizeof head, "zip:%u:%u:%u:%u:", e.local_offset, e.csize, e.usize, (unsigned)e.method);
+    return head + zip;
+}
+
+// RGBA8 (straight alpha) from a PNG file, or from a PNG in a texture pack (zip_source).
 bool read_png(const std::string& path, std::vector<uint8_t>& px, int& w, int& h, IWICImagingFactory* f = nullptr) {
     if (!f) f = wic();
     if (!f) return false;
-    std::wstring wp = std::filesystem::path(path).wstring();
     IWICBitmapDecoder* dec = nullptr;
     IWICBitmapFrameDecode* fr = nullptr;
     IWICFormatConverter* cv = nullptr;
+    IWICStream* st = nullptr;
+    std::vector<uint8_t> bytes;
+    std::string zip;
+    ZipEntry ze;
+    bool opened;
+    if (zip_source(path, zip, ze)) {
+        opened = zip_read(zip, ze, bytes) && !bytes.empty() && SUCCEEDED(f->CreateStream(&st)) &&
+                 SUCCEEDED(st->InitializeFromMemory(bytes.data(), (DWORD)bytes.size())) &&
+                 SUCCEEDED(f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec));
+    } else {
+        std::wstring wp = std::filesystem::path(path).wstring();
+        opened = SUCCEEDED(f->CreateDecoderFromFilename(wp.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec));
+    }
     bool ok = false;
-    if (SUCCEEDED(f->CreateDecoderFromFilename(wp.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
-        SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(f->CreateFormatConverter(&cv)) &&
+    if (opened && SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(f->CreateFormatConverter(&cv)) &&
         SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0,
                                  WICBitmapPaletteTypeCustom))) {
         UINT uw, uh;
@@ -46,7 +81,71 @@ bool read_png(const std::string& path, std::vector<uint8_t>& px, int& w, int& h,
     if (cv) cv->Release();
     if (fr) fr->Release();
     if (dec) dec->Release();
+    if (st) st->Release();
     return ok;
+}
+
+// Every PNG the asset folder and the texture packs offer, by lower-case stem; a
+// pack's image replaces the asset folder's (or an earlier pack's) of the same name.
+//   <dir>/*.png                    the HD artwork that ships with the game
+//   mods/<pack>/**/*.png           a texture pack unpacked into a folder
+//   mods/*.rtz, mods/*.zip         a texture pack left as a zip (any folders inside)
+// mods/ is looked for beside the exe (where RecompLauncher installs mods, with
+// portable.txt there) and in the data folder (--data); packs load in name order,
+// and one whose name starts with '-' or '.' is skipped (switched off).
+std::vector<std::pair<std::string, std::string>> asset_files(const std::string& dir, bool with_mods, int& from_mods) {
+    namespace fs = std::filesystem;
+    std::vector<std::pair<std::string, std::string>> out;   // stem, source
+    std::unordered_map<std::string, size_t> index;          // stem -> position in out
+    auto lower = [](std::string v) {
+        for (char& ch : v) ch = (char)tolower((unsigned char)ch);
+        return v;
+    };
+    auto add = [&](const std::string& stem, const std::string& src, bool mod) {
+        auto [it, fresh] = index.emplace(stem, out.size());
+        if (fresh) out.push_back({stem, src});
+        else out[it->second].second = src;
+        from_mods += mod;
+    };
+    auto is_png = [&](const fs::path& p) { return lower(p.extension().string()) == ".png"; };
+    std::error_code ec;
+    for (fs::directory_iterator it(fs::path(dir), ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_regular_file(ec) && is_png(it->path())) add(lower(it->path().stem().string()), it->path().string(), false);
+    if (!with_mods) return out;
+    std::vector<fs::path> roots{fs::path(dir).parent_path() / "mods"};
+    fs::path here = fs::current_path(ec) / "mods";
+    if (!ec && !fs::equivalent(here, roots[0], ec)) roots.push_back(here);
+    for (const fs::path& root : roots) {
+        std::vector<fs::path> packs;
+        for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            std::string name = it->path().filename().string();
+            if (name.empty() || name[0] == '-' || name[0] == '.') continue;
+            std::string ext = lower(it->path().extension().string());
+            if (it->is_directory(ec) || ext == ".rtz" || ext == ".zip") packs.push_back(it->path());
+        }
+        std::sort(packs.begin(), packs.end(), [&](const fs::path& a, const fs::path& b) {
+            return lower(a.filename().string()) < lower(b.filename().string());
+        });
+        for (const fs::path& pack : packs) {
+            int before = from_mods;
+            if (fs::is_directory(pack, ec)) {
+                for (fs::recursive_directory_iterator it(pack, ec), end; !ec && it != end; it.increment(ec))
+                    if (it->is_regular_file(ec) && is_png(it->path())) add(lower(it->path().stem().string()), it->path().string(), true);
+            } else {
+                std::vector<ZipEntry> entries;
+                if (!zip_list(pack.string(), entries)) {
+                    rt_log(LOG_GPU, "HD assets: %s is not a zip this game can read", pack.string().c_str());
+                    continue;
+                }
+                for (const ZipEntry& e : entries) {
+                    fs::path p(e.name);
+                    if (is_png(p)) add(lower(p.stem().string()), zip_source_name(pack.string(), e), true);
+                }
+            }
+            rt_log(0, "texture pack %s: %d images", pack.string().c_str(), from_mods - before);
+        }
+    }
+    return out;
 }
 
 bool write_png(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h) {
@@ -167,44 +266,40 @@ bool HdAssets::init(ID3D11Device* d, ID3D11DeviceContext* c, const std::string& 
     dev = d;
     ctx = c;
     dir = folder;
-    const char* e = getenv("GT_HDDUMP");
+    const char* e = dev_env("GT_HDDUMP");
     dump = e && *e && *e != '0';
-    e = getenv("GT_HDLOG");
+    e = dev_env("GT_HDLOG");
     log = e && *e && *e != '0';
     namespace fs = std::filesystem;
     std::error_code ec;
     std::vector<std::pair<std::string, int>> sides;   // "<hash16>_l" / "_r" -> image
-    for (fs::directory_iterator it(fs::path(dir), ec), end; !ec && it != end; it.increment(ec)) {
-        fs::path p = it->path();
-        std::string ext = p.extension().string();
-        for (char& ch : ext) ch = (char)tolower((unsigned char)ch);
-        if (ext != ".png") continue;
-        std::string stem = p.stem().string();
-        for (char& ch : stem) ch = (char)tolower((unsigned char)ch);
+    int from_mods = 0;
+    // (Original Game: no texture packs either)
+    for (auto& [stem, src] : asset_files(dir, !g_cfg.original_game, from_mods)) {
         // Original Game: none of the replacement art, only the runtime's own
         // screen pictures (the Options screen's backdrop)
         if (g_cfg.original_game && stem.rfind("ui_", 0) != 0) continue;
         if (stem.size() == 18 && stem[16] == '_' && (stem[17] == 'l' || stem[17] == 'r')) {
-            images.push_back({p.string()});
+            images.push_back({src});
             sides.push_back({stem, (int)images.size() - 1});
             continue;
         }
         // <stem>@xbox.png: the Xbox-prompt version of a controller-button glyph
         size_t at = stem.find("@xbox");
         if (at != std::string::npos && at + 5 == stem.size()) {
-            images.push_back({p.string()});
+            images.push_back({src});
             xbox_alts.push_back({stem.substr(0, at), (int)images.size() - 1});
             continue;
         }
         // race_<name>.png / ui_<name>.png: artwork the renderer asks for by name (not an upload)
         if (stem.rfind("race_", 0) == 0 || stem.rfind("ui_", 0) == 0 || stem.rfind("sky_", 0) == 0 ||
             stem.rfind("hill_", 0) == 0 || stem.rfind("noring_", 0) == 0) {
-            images.push_back({p.string()});
+            images.push_back({src});
             named_imgs.push_back({stem, (int)images.size() - 1});
             continue;
         }
         if (stem.size() != 16 && !(stem.size() == 25 && stem[16] == '_')) continue;
-        images.push_back({p.string()});
+        images.push_back({src});
         by_name.push_back({stem, (int)images.size() - 1});
     }
     std::sort(by_name.begin(), by_name.end());
@@ -244,7 +339,7 @@ bool HdAssets::init(ID3D11Device* d, ID3D11DeviceContext* c, const std::string& 
         fs::create_directories("hd_dump", ec);
         rt_log(LOG_GPU, "HD assets: dumping uploaded images to hd_dump/");
     }
-    rt_log(LOG_GPU, "HD assets: %zu images in %s", images.size(), dir.c_str());
+    rt_log(LOG_GPU, "HD assets: %zu images in %s (%d from texture packs)", images.size(), dir.c_str(), from_mods);
     enabled = !images.empty() || dump || log;
     return enabled;
 }

@@ -423,13 +423,13 @@ int button_link(const View& v, const std::string& to) {
 
 bool current(View& v) {
     bool ok = classify(v) && match_buttons(v);
-    static const bool log = getenv("GT_DEALERLOG") != nullptr;   // debug: the page as it changes
+    static const bool log = dev_env("GT_DEALERLOG") != nullptr;   // debug: the page as it changes
     static std::string last;
     if (log && v.page.name + (ok ? "+" : "-") != last) {
         last = v.page.name + (ok ? "+" : "-");
         rt_log(0, "dealer page '%s' kind %d links %d buttons %d %s", v.page.name.c_str(), (int)v.kind, (int)v.page.links.size(),
                (int)mem_r32(LOC_COUNT), ok ? "redrawn" : "not redrawn");
-        if (getenv("GT_DEALERLOG")[0] == '2')
+        if (dev_env("GT_DEALERLOG")[0] == '2')
             for (const Link& l : v.page.links)
                 rt_log(0, "  link %s %.0f %.0f %.0f %.0f -> %s", l.circle ? "circle" : "rect", l.x0, l.y0, l.x1, l.y1, l.to.c_str());
     }

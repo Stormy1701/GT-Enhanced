@@ -5,7 +5,7 @@
 // game's status and version, the disc card, the update card (or a pointer to
 // the Options screen), a status line and the Play button. Mouse, keyboard
 // (arrows, Tab, Enter, Esc) and controller (D-pad / stick, A, B, Start) all
-// work; a .cue file dropped on the window is taken as the disc image.
+// work; a .cue or .chd file dropped on the window is taken as the disc image.
 // Ported from the Destruction Derby 2 Enhanced launcher.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -234,13 +234,13 @@ void redraw() { InvalidateRect(wnd, nullptr, FALSE); }
 
 bool exists(const std::string& p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-// The .cue must exist and every file it lists must be beside it.
+// The .cue must exist and every file it lists must be beside it (a .chd is one file).
 void check_disc() {
     disc_detail = widen(disc);
     if (disc.empty()) {
         disc_state = DISC_NONE;
         disc_msg = L"Choose your disc image to begin.";
-        disc_detail = L"The .cue file of Gran Turismo (USA, Rev 1), or drop it on this window.";
+        disc_detail = L"The .cue or .chd file of Gran Turismo (USA, Rev 1), or drop it on this window.";
         return;
     }
     if (disc == config_str("launcher.disc_rejected", "")) {
@@ -252,6 +252,12 @@ void check_disc() {
     if (!f) {
         disc_state = DISC_BAD;
         disc_msg = L"The disc image is not where it was.";
+        return;
+    }
+    if (disc_is_chd(disc)) {
+        fclose(f);
+        disc_state = DISC_OK;
+        disc_msg = L"Your disc image is ready. No disc is needed in the drive.";
         return;
     }
     std::string dir = disc.substr(0, disc.find_last_of("\\/") + 1), missing;
@@ -280,7 +286,7 @@ void check_disc() {
     fclose(f);
     if (!files) {
         disc_state = DISC_BAD;
-        disc_msg = L"This file is not a disc image's .cue sheet.";
+        disc_msg = L"This file is not a disc image's .cue sheet or a .chd.";
     } else if (!missing.empty()) {
         disc_state = DISC_BAD;
         disc_msg = L"Part of the disc image is missing: " + widen(missing);
@@ -303,7 +309,7 @@ void browse() {
     OPENFILENAMEA o{};
     o.lStructSize = sizeof o;
     o.hwndOwner = wnd;
-    o.lpstrFilter = "Disc image (*.cue)\0*.cue\0All files\0*.*\0";
+    o.lpstrFilter = "Disc image (*.cue, *.chd)\0*.cue;*.chd\0All files\0*.*\0";
     o.lpstrFile = path;
     o.nMaxFile = MAX_PATH;
     o.lpstrTitle = "Choose your Gran Turismo (USA) disc image";
@@ -529,7 +535,7 @@ void about() {
         L"A fan project. It is not made, endorsed or supported by Sony Interactive Entertainment or "
         L"Polyphony Digital and has no connection with them. Gran Turismo is a trademark of its owners.\n\n"
         L"Bring your own disc: this program contains no game data. It reads the data from your own copy of the "
-        L"North American disc (SCUS-94194, Rev 1), as a .cue/.bin image.";
+        L"North American disc (SCUS-94194, Rev 1), as a .cue/.bin or .chd image.";
     MessageBoxW(wnd, s.c_str(), L"About", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -710,8 +716,9 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         char p[MAX_PATH];
         if (DragQueryFileA((HDROP)wp, 0, p, MAX_PATH)) {
             std::string s = p;
-            if (s.size() > 4 && _stricmp(s.c_str() + s.size() - 4, ".cue") == 0) set_disc(s), flash.clear();
-            else flash = L"That is not a .cue file. Drop the .cue of your disc image.", flash_tone = C::BAD_WASH;
+            const char* ext = s.size() > 4 ? s.c_str() + s.size() - 4 : "";
+            if (_stricmp(ext, ".cue") == 0 || _stricmp(ext, ".chd") == 0) set_disc(s), flash.clear();
+            else flash = L"That is not a .cue or .chd file. Drop the .cue or .chd of your disc image.", flash_tone = C::BAD_WASH;
         }
         DragFinish((HDROP)wp);
         redraw();
@@ -762,7 +769,7 @@ void shot(const char* path_utf8) {
 }  // namespace
 
 // Can the game start without the window: a disc image that looks usable (a
-// .cue whose files are all there, not one the game turned down)?
+// .cue whose files are all there or a .chd, not one the game turned down)?
 bool launcher_disc_ready() {
     disc = config_str("game.disc", "");
     if (disc.size() >= 2 && disc.front() == '"' && disc.back() == '"') disc = disc.substr(1, disc.size() - 2);
@@ -842,7 +849,7 @@ bool run_launcher(const std::string& ini_path, const UpdateInfo* update) {
 
     build();
     // Debug: GT_LAUNCHER_SHOT=<file.png> draws the window into it and quits.
-    if (const char* s = getenv("GT_LAUNCHER_SHOT")) {
+    if (const char* s = dev_env("GT_LAUNCHER_SHOT")) {
         shot(s);
         DestroyWindow(wnd);
         wnd = nullptr;

@@ -44,7 +44,7 @@ uint32_t current_entry() {
 }  // namespace
 
 bool gt_screen_redrawn(uint32_t id) {
-    static const bool all = getenv("GT_GTSCR_ALL") != nullptr;   // debug: every GTMENU screen, to see what it draws
+    static const bool all = dev_env("GT_GTSCR_ALL") != nullptr;   // debug: every GTMENU screen, to see what it draws
     if (all) return (id & 0xFFFF) != 1 && (id & 0xFFFF) < 0x400;
     if (gt_dealer_page() || gt_race_page()) return true;
     switch (id) {
@@ -63,7 +63,7 @@ void gt_licence_taken(int cls, int test);
 namespace {
 // GT_DIRTY_CAR (car wash testing): every car in the garage is made dirty each time the wash screen opens.
 void wash_debug_dirt() {
-    static const bool dirty = getenv("GT_DIRTY_CAR") != nullptr;
+    static const bool dirty = dev_env("GT_DIRTY_CAR") != nullptr;
     static bool done = false;
     if ((mem_r32(SCR_ID) & 0xFFFF) != S_WASH) { done = false; return; }
     if (!dirty || done) return;
@@ -176,7 +176,7 @@ bool gt_wash_take_skip() {
 }
 
 extern "C" void hook_gt_page(CPU* c, RecompFunc orig) {
-    static const bool log = getenv("GT_MENULOG") != nullptr;
+    static const bool log = dev_env("GT_MENULOG") != nullptr;
     orig(c);   // it runs every frame; a new page is a new screen id, or the first frame back from GTMAIN
     gt_dealer_frame();
     gt_race_frame();
@@ -245,7 +245,7 @@ uint64_t frame_no() { return g_cpu.cycles / CYCLES_PER_FRAME; }
 
 void gt_brief_text(uint32_t ra, int x, int y, const std::string& s) {
     uint64_t now = frame_no();
-    static const bool log = getenv("GT_BRIEFLOG") != nullptr;   // debug: the strings each frame
+    static const bool log = dev_env("GT_BRIEFLOG") != nullptr;   // debug: the strings each frame
     if (log && now != g_brief_frame)
         rt_log(0, "brief frame %llu: code '%s' title '%s' words %d", (unsigned long long)g_brief_frame,
                g_brief_pending.code.c_str(), g_brief_pending.title.c_str(), (int)g_brief_pending.words.size());
@@ -260,7 +260,7 @@ void gt_brief_text(uint32_t ra, int x, int y, const std::string& s) {
         g_result_seen = now;
         g_result_time.clear();
         // debug: GT_FORCE_AWARD=1..3 makes the test a pass with that award (bronze / silver / gold)
-        static const char* fa = getenv("GT_FORCE_AWARD");
+        static const char* fa = dev_env("GT_FORCE_AWARD");
         if (fa && atoi(fa) >= 1 && atoi(fa) <= 3) {
             mem_w8(0x8008F8D7, 1);
             mem_w8(0x8008F8D8, (uint8_t)atoi(fa));
@@ -290,7 +290,7 @@ constexpr uint32_t POST_MENU = 0x800920C0u;
 extern "C" void hook_brief_input(CPU* c, RecompFunc orig) {
     uint16_t edge = (uint16_t)mem_r16(0x800BC1F8);
     orig(c);
-    static const bool log = getenv("GT_BRIEFLOG") != nullptr;
+    static const bool log = dev_env("GT_BRIEFLOG") != nullptr;
     if (log && edge) rt_log(0, "brief input %04x -> %d, state %d", edge, (int)c->r[2], (int16_t)mem_r16(0x800B6406));
     if (c->r[2] == 0 && (edge & 0x1000)) {
         mem_w8(0x800B63F0, 4);
@@ -395,7 +395,7 @@ bool gt_post_active() {
 
 extern "C" void hook_gen_menu(CPU* c, RecompFunc orig) {
     {   // debug: GT_MENULOG=1 logs every list menu as it changes (caller, cursor, items)
-        static const bool mlog = getenv("GT_MENULOG") != nullptr;
+        static const bool mlog = dev_env("GT_MENULOG") != nullptr;
         static std::string last;
         if (mlog) {
             uint32_t m = c->r[5], it = mem_r32(m + 4);
@@ -445,7 +445,7 @@ extern "C" void hook_gen_menu(CPU* c, RecompFunc orig) {
 
 extern "C" void hook_post_test(CPU* c, RecompFunc orig) {
     // debug: GT_POST_AWARDS=1,2,3,0,... sets the class's awards (to see what the game draws for each)
-    static const char* pa = getenv("GT_POST_AWARDS");
+    static const char* pa = dev_env("GT_POST_AWARDS");
     if (pa) {
         int cl = mem_r8(LIC_CLASS), i = 0;
         for (const char* q = pa; *q && i < 8 && cl <= 2; i++) {
@@ -546,7 +546,7 @@ void files_frame() {
     uint64_t now = frame_no();
     if (now == g_files_frame) return;
     if (g_files_frame != ~0ull) g_files_shown = std::move(g_files_pending);
-    static const bool flog = getenv("GT_MENULOG") != nullptr;
+    static const bool flog = dev_env("GT_MENULOG") != nullptr;
     if (flog && now % 60 == 0 && g_files_shown.nrows) {
         const Files& f = g_files_shown;
         rt_log(0, "files cur=%d count=%d rows=%d", f.cur, f.count, f.nrows);
@@ -617,7 +617,7 @@ extern "C" void hook_card_keyboard(CPU* c, RecompFunc orig) {
 bool g_in_card = false;   // inside the dialog's draw: every string it prints is the dialog's
 extern "C" void hook_big_text(CPU* c, RecompFunc orig) {
     {   // debug: GT_MENULOG=1 logs the big strings (caller, x, y) as they change
-        static const bool mlog = getenv("GT_MENULOG") != nullptr;
+        static const bool mlog = dev_env("GT_MENULOG") != nullptr;
         static std::string last;
         if (mlog) {
             uint32_t caller = c->r[31] == RA_BIG_TEXT_WRAP ? mem_r32(c->r[29] + 24) : c->r[31];
@@ -708,7 +708,7 @@ extern "C" void hook_prize(CPU* c, RecompFunc orig) {
     if (g_prize_text.find("GOLD") != std::string::npos) a = 3;
     else if (g_prize_text.find("SILVER") != std::string::npos) a = 2;
     else if (g_prize_text.find("BRONZE") != std::string::npos) a = 1;
-    static const bool log = getenv("GT_BRIEFLOG") != nullptr;
+    static const bool log = dev_env("GT_BRIEFLOG") != nullptr;
     if (log && g_prize_seen == ~0ull)
         rt_log(0, "prize '%s' award byte %d -> %d", g_prize_text.c_str(), mem_r8(PRIZE + 4), a);
     g_prize_award = a;
@@ -743,7 +743,7 @@ static void race_prize_read() {
     p.left = (int32_t)mem_r32(RPRIZE + 4);
     p.total = (int32_t)mem_r32(RPRIZE + 8);
     p.timer = (int16_t)mem_r16(RPRIZE + 0x46);
-    static const bool log = getenv("GT_BRIEFLOG") != nullptr;
+    static const bool log = dev_env("GT_BRIEFLOG") != nullptr;
     static int last_timer = -1000;
     static bool dumped = false;
     if (log && !dumped) {
@@ -770,7 +770,7 @@ extern "C" void hook_race_prize(CPU* c, RecompFunc orig) {
 // pays only a win (the call comes with prize 0 and shows nothing), so a test race
 // can show the screen.
 extern "C" void hook_race_prize_run(CPU* c, RecompFunc orig) {
-    static const char* f = getenv("GT_FORCE_RACEPRIZE");
+    static const char* f = dev_env("GT_FORCE_RACEPRIZE");
     if (f && *f) {
         int money = 0, place = 0, flags = 0, kind = (int)c->r[4];
         sscanf(f, "%d,%d,%d,%d", &money, &place, &flags, &kind);
@@ -819,7 +819,7 @@ extern "C" void hook_champion(CPU* c, RecompFunc orig) {
 }
 
 extern "C" void hook_new_car(CPU* c, RecompFunc orig) {
-    static const char* force = getenv("GT_FORCE_PRIZECAR");
+    static const char* force = dev_env("GT_FORCE_PRIZECAR");
     if (force && *force) g_prize_car = force;
     uint32_t st = mem_r32(0x800B533Cu);
     if (st >= 0x80010000u && st < 0x80200000u) {

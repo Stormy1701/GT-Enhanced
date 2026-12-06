@@ -62,7 +62,7 @@ bool starts(const std::string& s, const char* p) { return s.compare(0, strlen(p)
 
 // The redrawn screens are up (headless: GT_GARAGE_TEST=1 drives the same logic).
 bool redraw_on() {
-    static const bool test = getenv("GT_GARAGE_TEST") != nullptr;
+    static const bool test = dev_env("GT_GARAGE_TEST") != nullptr;
     return fe_screen() == FE_GTSCR || (g_cfg.headless && test);
 }
 int garage_count() {
@@ -308,7 +308,7 @@ uint32_t guest(CPU* c, uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a
 }
 
 bool td_log() {
-    static const bool on = getenv("GT_TDLOG") != nullptr;
+    static const bool on = dev_env("GT_TDLOG") != nullptr;
     return on;
 }
 
@@ -508,7 +508,7 @@ void gt_garage_cpu(CPU* c) {
     g_td.snap.resize(BLOCK_SIZE);
     for (uint32_t i = 0; i < BLOCK_SIZE; i++) g_td.snap[i] = mem_r8(BLOCK + i);
     g_td.back_to = 4;   // the town map: GTMENU cannot open a dealer page afresh (codes 3..18 only)
-    if (const char* e = getenv("GT_TD_BACK")) g_td.back_to = (uint32_t)strtoul(e, nullptr, 16);   // debug
+    if (const char* e = dev_env("GT_TD_BACK")) g_td.back_to = (uint32_t)strtoul(e, nullptr, 16);   // debug
     g_td.path = g_path;
     // the car into the garage, as the car in use
     uint32_t e = entry_at(n);

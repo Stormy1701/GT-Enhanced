@@ -25,6 +25,11 @@
 //                           ui_pad_dualsense: the Controller screen's pad)
 //   sky_<track>.png         equirectangular race sky (tools/hd_sky.py), drawn
 //                           in place of the game's sky dome
+// Texture packs replace any of these by name: a folder of PNGs (any
+// subfolders) or a zip of them (.rtz or .zip) in mods/, beside the exe or in
+// the data folder. Packs load in name order, a later one winning; one whose
+// name starts with '-' is switched off. See asset_files in hd_assets.cpp.
+//
 // The image covers the whole uploaded rectangle in texels (w*4, w*2 or w
 // texels wide for 4/8/15-bit), at any scale (8x matches 1440p).
 //

@@ -1,6 +1,17 @@
 // Internal runtime interfaces shared by the hardware/BIOS modules.
 #pragma once
 #include "recomp.h"
+#include <cstdlib>
+
+// Test and diagnostic switches read from GT_* environment variables (logs,
+// forced results, autopilot, scripted runs). Only developer builds
+// (cmake -DGT_DEV_TOOLS=ON, the default for local builds) read them; a
+// release build (tools/release.ps1) sees none of them.
+#ifdef GT_DEV_TOOLS
+#define dev_env(name) getenv(name)
+#else
+#define dev_env(name) ((char*)nullptr)
+#endif
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -123,18 +134,32 @@ void bios_exec_child(CPU* c, uint32_t header, uint32_t argc, uint32_t argv);
 
 // ---- disc ----
 struct Disc {
-    bool open(const std::string& cue_path);
+    bool open(const std::string& path);                 // a .cue sheet or a .chd (by its magic)
     bool read_sector(uint32_t lba, uint8_t* out2352);   // lba = absolute (MSF - 150)
     int track_count() const { return (int)tracks.size(); }
     uint32_t track_start(int t) const;                  // absolute LBA of INDEX 01
     uint32_t lead_out() const { return total_sectors; }
     bool is_audio_at(uint32_t lba) const;
 
+    // A CHD track's sectors from data_lba on are frames chd_frame + (lba - data_lba);
+    // an unstored pregap before data_lba reads as silence.
     struct Track { std::string file; FILE* fp = nullptr; bool audio = false;
-                   uint32_t file_lba = 0, sectors = 0, index1 = 0; };
+                   uint32_t file_lba = 0, sectors = 0, index1 = 0, data_lba = 0, chd_frame = 0; };
     std::vector<Track> tracks;
     uint32_t total_sectors = 0;
+    bool is_chd() const { return chd != nullptr; }
+
+private:
+    bool open_cue(const std::string& cue_path);
+    bool open_chd(const std::string& chd_path);
+    bool read_chd_frame(uint32_t frame, bool audio, uint8_t* out2352);
+    void close();
+    struct _chd_file* chd = nullptr;
+    std::vector<uint8_t> hunk;          // the last hunk decoded
+    uint32_t hunk_num = ~0u, frames_per_hunk = 0, chd_frames = 0;
 };
+// A CHD by its magic ("MComprHD"), whatever the file is called (disc.cpp).
+bool disc_is_chd(const std::string& path);
 extern Disc g_disc;
 
 // ---- host / frontend ----
@@ -143,7 +168,6 @@ void host_frame(bool present);           // pump events, present, pace
 bool host_quit_requested();
 void host_pad_read(int port, uint8_t* out, int maxlen, int* len);
 void host_audio_push(const int16_t* stereo, int frames);
-void host_audio_chime();   // trophy sound, mixed over the game audio
 void host_error_box(const char* msg);    // visible error for windowed builds (no console)
 struct HostConfig {
     int render_width = 2560, render_height = 1440;
@@ -189,6 +213,10 @@ extern ExecRequest g_exec;          // next executable to start (set before long
 extern jmp_buf g_exec_jmp;          // top-level loop in main.cpp
 extern bool g_exec_armed;
 uint32_t pslz_unpack(uint32_t stub_pc, uint32_t* out_size);
+// SCUS_941.94 from the disc into RAM and unpacked (main.cpp): null when it is the
+// executable this build was recompiled from, else why it isn't.
+const char* load_boot_exe(uint32_t& entry, uint32_t& gp, uint32_t& size, const char*& module);
+void rt_log_to(const char* path);   // cpu.cpp
 bool is_exec_trampoline(uint32_t target);
 [[noreturn]] void exec_trampoline(CPU* c);
 

@@ -64,7 +64,7 @@ void rewrite(uint32_t g) {
     // a little softer than the spikes' core
     uint32_t r = ccol & 0xFF, gg = (ccol >> 8) & 0xFF, b = (ccol >> 16) & 0xFF;
     ccol = (r * 3 / 4) | ((gg * 3 / 4) << 8) | ((b * 3 / 4) << 16);
-    static const bool red = [] { const char* e = getenv("GT_LAMPS"); return e && atoi(e) == 2; }();   // debug: red glows
+    static const bool red = [] { const char* e = dev_env("GT_LAMPS"); return e && atoi(e) == 2; }();   // debug: red glows
     if (red) ccol = 0x0000F0;
     float ws = (float)pgxp_ws_scale();
     float rx = ry * ws;   // the 3D picture is squeezed for 16:9 (the GTE): keep the glow round on screen
@@ -103,8 +103,8 @@ void rewrite(uint32_t g) {
 
 // 0x800267B4 (view, objects, count): a section's lamp flares.
 extern "C" void hook_lamp_flares(CPU* c, RecompFunc orig) {
-    static const int mode = [] { const char* e = getenv("GT_LAMPS"); return e ? atoi(e) : 1; }();   // 0: the game's flares
-    static const bool log = getenv("GT_LAMPLOG") != nullptr;
+    static const int mode = [] { const char* e = dev_env("GT_LAMPS"); return e ? atoi(e) : 1; }();   // 0: the game's flares
+    static const bool log = dev_env("GT_LAMPLOG") != nullptr;
     uint32_t view = c->r[4];
     uint32_t from = mem_r32(view + 952);
     orig(c);

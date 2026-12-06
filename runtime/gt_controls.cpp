@@ -129,7 +129,7 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
             mem_w16(pad + 80, mem_r16(pad + 80) & ~0x000Fu);
         }
         // Debug: GT_FAKE_STEER=F,S holds analogue steering S (-128..127, + = right) from vblank F on.
-        static const char* fs = getenv("GT_FAKE_STEER");
+        static const char* fs = dev_env("GT_FAKE_STEER");
         unsigned long long f0;
         int st;
         if (fs && sscanf(fs, "%llu,%d", &f0, &st) == 2 && ctrl_vblank >= f0) {
@@ -179,7 +179,7 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
     orig(c);
     if (pad == PAD_PORT1 && src == 1) track_chassis(ctrl_vblank);
     // Debug: GT_FFBLOG=1 logs the chassis telemetry every physics tick.
-    static const bool flog = getenv("GT_FFBLOG") != nullptr;
+    static const bool flog = dev_env("GT_FFBLOG") != nullptr;
     if (flog && pad == PAD_PORT1 && src == 1) {
         const CarTelemetry& t = dyn.t;
         rt_log(0, "ffb vb=%llu vl=%.2f vt=%.2f r=%.3f al=%.2f at=%.2f av=%.1f st=%.3f imp=%u/%.1f/%.2f",
@@ -187,7 +187,7 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
                t.steer_cmd, t.impact_seq, t.impact, t.impact_side);
     }
     // Debug: GT_TELEMETRY=1 logs the player's car and controls twice a second.
-    static const bool tlog = getenv("GT_TELEMETRY") != nullptr;
+    static const bool tlog = dev_env("GT_TELEMETRY") != nullptr;
     static unsigned tn;
     if (tlog && pad == PAD_PORT1 && src == 1 && tn++ % 15 == 0) {
         rt_log(0, "telemetry vblank=%llu speed=%d rpm=%d gear=%d redline=%d full=%d | pad flags=%02x btn=%04x st=%d gas=%d brake=%d",
@@ -236,7 +236,7 @@ bool look_back = false;   // view +255: the camera turned round (look back)
 extern "C" void hook_race_camera(CPU* c, RecompFunc orig) {
     uint32_t view = c->r[4];
     // debug: GT_LOOKBACK=F looks back from vblank F on
-    static const long long lb = [] { const char* e = getenv("GT_LOOKBACK"); return e ? atoll(e) : -1LL; }();
+    static const long long lb = [] { const char* e = dev_env("GT_LOOKBACK"); return e ? atoll(e) : -1LL; }();
     if (lb >= 0 && (long long)(c->cycles / CYCLES_PER_FRAME) >= lb && mem_r32(view + 180) == PLAYER_CAR) mem_w8(view + 255, 1);
     // frame capture for the course previews (GT_CAPTURE, gt_hud.cpp): no rear-view mirror
     // (option byte 0x800B63F8, read only by the mirror test 0x8002B9E4), the game's own in-car camera

@@ -18,17 +18,29 @@ if(NOT GT_GEN_SOURCES)
 endif()
 
 option(GT_HEADLESS_ONLY "Build without a window/renderer (boot tests)" OFF)
+# Test switches: --headless, --press, --frames and the other scripted-run flags, and the
+# GT_* environment variables (logs, forced results, autopilot). On for local builds;
+# tools/release.ps1 turns it off, so a release has none of them.
+option(GT_DEV_TOOLS "Build with the test command-line flags and GT_* debug variables" ON)
 
 set(RUNTIME_SOURCES
   runtime/main.cpp runtime/cpu.cpp runtime/hw.cpp runtime/bios.cpp runtime/disc.cpp
   runtime/iso.cpp runtime/cdrom.cpp runtime/gte.cpp runtime/pgxp.cpp runtime/otsort.cpp runtime/gpu.cpp
   runtime/soft_render.cpp runtime/spu.cpp runtime/mdec.cpp runtime/host_headless.cpp runtime/hooks.cpp runtime/gt_hud.cpp runtime/sio_pad.cpp
-  runtime/audio_out.cpp runtime/memcard.cpp runtime/arcade_courses.cpp runtime/gt_sky.cpp runtime/gt_controls.cpp runtime/gt_restart.cpp runtime/trophies.cpp runtime/autosave.cpp runtime/gt_ai.cpp runtime/custom_race.cpp runtime/front_end.cpp runtime/gt_screens.cpp runtime/gt_dealer.cpp runtime/gt_race.cpp runtime/gt_garage.cpp runtime/gt_prerace.cpp runtime/gt_lamps.cpp runtime/gt_pits.cpp runtime/gt_photo.cpp runtime/options_pages.cpp runtime/debug_menu.cpp)
+  runtime/audio_out.cpp runtime/memcard.cpp runtime/arcade_courses.cpp runtime/gt_sky.cpp runtime/gt_controls.cpp runtime/gt_restart.cpp runtime/autosave.cpp runtime/gt_ai.cpp runtime/custom_race.cpp runtime/front_end.cpp runtime/gt_screens.cpp runtime/gt_dealer.cpp runtime/gt_race.cpp runtime/gt_garage.cpp runtime/gt_prerace.cpp runtime/gt_lamps.cpp runtime/gt_pits.cpp runtime/gt_photo.cpp runtime/options_pages.cpp runtime/prepare.cpp)
 
 if(NOT GT_HEADLESS_ONLY)
   list(APPEND RUNTIME_SOURCES runtime/host_win32.cpp runtime/render_d3d11.cpp runtime/input.cpp runtime/pad_hid.cpp
-    runtime/hud_hd.cpp runtime/course_maps.cpp runtime/hd_assets.cpp runtime/preview_video.cpp runtime/ingame_menu.cpp runtime/launcher.cpp runtime/updater.cpp runtime/gt_stubs.cpp runtime/wheel.cpp)
+    runtime/hud_hd.cpp runtime/course_maps.cpp runtime/hd_assets.cpp runtime/zip_read.cpp runtime/preview_video.cpp runtime/ingame_menu.cpp runtime/launcher.cpp runtime/updater.cpp runtime/gt_stubs.cpp runtime/wheel.cpp)
 endif()
+
+# CHD disc images (MAME's compressed format) via a vendored libchdr, built static.
+set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
+set(INSTALL_STATIC_LIBS OFF CACHE BOOL "" FORCE)
+set(_gt_shared ${BUILD_SHARED_LIBS})
+set(BUILD_SHARED_LIBS OFF)
+add_subdirectory(third_party/libchdr EXCLUDE_FROM_ALL)
+set(BUILD_SHARED_LIBS ${_gt_shared})
 
 add_library(gtgen STATIC ${GT_GEN_SOURCES})
 target_include_directories(gtgen PRIVATE runtime ${GT_GEN_DIR})
@@ -38,12 +50,15 @@ target_compile_options(gtgen PRIVATE -O1 -fno-strict-aliasing -Wno-unused-label
 
 add_executable(gtrecomp ${RUNTIME_SOURCES})
 target_include_directories(gtrecomp PRIVATE runtime)
-target_link_libraries(gtrecomp PRIVATE gtgen)
+target_link_libraries(gtrecomp PRIVATE gtgen chdr-static)
 set(GT_VERSION_FULL "${PROJECT_VERSION}${GT_VERSION_SUFFIX}")
 configure_file(runtime/gtversion.h.in "${CMAKE_BINARY_DIR}/include/gtversion.h" @ONLY)
 target_include_directories(gtrecomp PRIVATE "${CMAKE_BINARY_DIR}/include")
 if(GT_HEADLESS_ONLY)
   target_compile_definitions(gtrecomp PRIVATE GT_HEADLESS_ONLY=1)
+endif()
+if(GT_DEV_TOOLS OR GT_HEADLESS_ONLY)
+  target_compile_definitions(gtrecomp PRIVATE GT_DEV_TOOLS=1)
 endif()
 
 if(WIN32)

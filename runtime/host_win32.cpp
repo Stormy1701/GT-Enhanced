@@ -25,9 +25,6 @@ void input_poll();
 void input_set_focus(bool f);
 void input_pad_report(int port, uint8_t* out, int maxlen, int* len);
 void input_menu_state(MenuInput& m);
-void debug_menu_toggle();                       // debug_menu.cpp
-bool debug_menu_frame(const MenuInput& in);
-void debug_menu_build();
 void input_keyboard_toggle();
 void input_suppress_until_release();
 void input_set_rumble(float strong, float weak, const TriggerFx& l2, const TriggerFx& r2, uint32_t rgb);
@@ -97,7 +94,6 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_TAB) { fast_forward = true; return 0; }
-        if (wp == VK_F8 && !(lp & (1 << 30))) { debug_menu_toggle(); return 0; }
         if ((wp == VK_ESCAPE || wp == VK_F1) && !(lp & (1 << 30))) { input_keyboard_toggle(); return 0; }
         break;
     case WM_KEYUP:
@@ -144,7 +140,10 @@ void host_init(int) {
     RECT cr;
     GetClientRect(hwnd, &cr);
     g_renderer = make_d3d11_renderer(hwnd, cr.right - cr.left, cr.bottom - cr.top);
-    if (config_int("video.fullscreen", 0)) set_fullscreen(hwnd, true, false);
+    // RecompLauncher's Big Picture mode (a controller on the couch): start full screen
+    const char* mode = getenv("RECOMPLAUNCHER_MODE");
+    bool big_picture = mode && strcmp(mode, "bigpicture") == 0;
+    if (config_int("video.fullscreen", 0) || big_picture) set_fullscreen(hwnd, true, false);
     wheel_init(hwnd);
 }
 
@@ -240,7 +239,7 @@ void custom_race_frame(const MenuInput& mi) {
     if (!open) return;
     // Debug: GT_CUSTOM_SHOT=1 captures each screen (custom_diff / cars / setup /
     // course .bmp), then starts the race with the saved settings.
-    if (getenv("GT_CUSTOM_SHOT")) {
+    if (dev_env("GT_CUSTOM_SHOT")) {
         uint64_t t = frames - opened;
         MenuInput a{}; a.accept = true;
         MenuInput d{}; d.down = true;
@@ -277,14 +276,13 @@ void host_frame(bool) {
     {
         MenuInput mi{};
         input_menu_state(mi);
-        if (!debug_menu_frame(mi)) custom_race_frame(mi);
+        custom_race_frame(mi);
         options_pages_frame();
     }
     controller_feedback();
     ui_toast_tick();
     ui_overlay_build();
     custom_race_panel_build();
-    debug_menu_build();
     if (g_screenshot_frame && frames + 1 == (uint64_t)g_screenshot_frame) {
         g_capture_path = g_screenshot_path;
         g_capture_next = true;
@@ -298,7 +296,7 @@ void host_frame(bool) {
         }
     // Debug: GT_HOSTLOG=1 logs host work per vblank (emulation + rendering
     // since the last pacing wait): spikes over 12 ms, and a summary each 300.
-    static const bool hostlog = getenv("GT_HOSTLOG") != nullptr;
+    static const bool hostlog = dev_env("GT_HOSTLOG") != nullptr;
     static LARGE_INTEGER work_start;
     if (hostlog && work_start.QuadPart) {
         LARGE_INTEGER t0;

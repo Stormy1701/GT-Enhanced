@@ -17,7 +17,6 @@ bool custom_race_pad(uint16_t& pressed);              // custom_race.cpp
 bool fe_circle_is_back();                             // front_end.cpp
 bool gt_collection_pad(uint8_t& lo, uint8_t& hi);     // gt_race.cpp
 bool options_pages_pad(uint8_t& lo, uint8_t& hi);     // options_pages.cpp
-bool debug_menu_pad(uint8_t& lo, uint8_t& hi);        // debug_menu.cpp
 bool fe_title_pad(uint8_t& lo, uint8_t& hi);          // front_end.cpp: the title's Quit Game
 bool gt_garage_pad(uint8_t& lo, uint8_t& hi);         // gt_garage.cpp   // host rumble (input.cpp / host_headless.cpp)
 
@@ -63,8 +62,6 @@ void pad_begin_command() {
         lo = (uint8_t)~pr;
         hi = (uint8_t)(~pr >> 8);
         n = 4;
-    } else if (n >= 4 && debug_menu_pad(lo, hi)) {
-        // the debug menu is up (debug_menu.cpp): the game sees an idle pad
     } else if (n >= 4 && fe_title_pad(lo, hi)) {
         // Quit Game is chosen on the title, or was just picked (front_end.cpp)
     } else if (n >= 4 && options_pages_pad(lo, hi)) {

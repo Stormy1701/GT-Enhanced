@@ -440,7 +440,7 @@ std::string main_course_name(uint32_t index) {
 // The course a Custom Race (custom_race.cpp) or GT_ARCADE_COURSE names, or null.
 const char* course_override_name() {
     if (const char* c = custom_race_course()) return c;
-    return getenv("GT_ARCADE_COURSE");
+    return dev_env("GT_ARCADE_COURSE");
 }
 
 // Debug: GT_ARCADE_COURSE=<COURSE.DAT name> races that course in place of the

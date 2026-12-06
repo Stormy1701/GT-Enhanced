@@ -614,9 +614,9 @@ struct CarShots { bool tried = false, on = false; std::string dir; std::vector<C
 bool shots_on() {
     if (!g_shots.tried) {
         g_shots.tried = true;
-        if (const char* e = getenv("GT_CARSHOTS")) {
+        if (const char* e = dev_env("GT_CARSHOTS")) {
             g_shots.dir = e;
-            if (const char* a = getenv("GT_CARSHOT_ANGLE")) g_shots.angle = atoi(a);
+            if (const char* a = dev_env("GT_CARSHOT_ANGLE")) g_shots.angle = atoi(a);
             if (FILE* f = fopen((g_shots.dir + "/cars.txt").c_str(), "r")) {
                 char line[128], code[32];
                 int id, angle;
@@ -793,7 +793,7 @@ static void open_panel() {
     g_panel_fresh = true;
     set_nav(NAV_ENTER);
     // Debug / headless: GT_CUSTOM=car,course,laps,wear,difficulty,transmission starts at once.
-    if (const char* e = getenv("GT_CUSTOM")) {
+    if (const char* e = dev_env("GT_CUSTOM")) {
         Settings s = g_set;
         sscanf(e, "%d,%d,%d,%d,%d,%d,%d", &s.car, &s.course, &s.laps, &s.wear, &s.diff, &s.trans, &s.fuel);
         s.course = std::clamp(s.course, 0, N_COURSES - 1);
@@ -802,7 +802,7 @@ static void open_panel() {
         start_race();
         return;
     }
-    if (g_cfg.headless && !getenv("GT_CUSTOM_PANEL")) { g_nav = NAV_NONE; return; }
+    if (g_cfg.headless && !dev_env("GT_CUSTOM_PANEL")) { g_nav = NAV_NONE; return; }
     g_phase = PANEL;
 }
 
@@ -850,7 +850,7 @@ extern "C" void hook_menu_input(CPU* c, RecompFunc orig) {
 // Debug (headless too): GT_CUSTOM_PANEL=ID@V,...,back@V,start@V opens the
 // screen; V counts vblanks from the car screen: choose car ID, Back, Start.
 static void debug_panel_script() {
-    static const char* e = getenv("GT_CUSTOM_PANEL");
+    static const char* e = dev_env("GT_CUSTOM_PANEL");
     static uint64_t at_car = 0;
     static size_t done = 0;
     if (!e) return;
@@ -1021,12 +1021,12 @@ extern "C" void hook_pick_opponents(CPU* c, RecompFunc orig) {
 void custom_race_vblank() {
     if (g_phase == RACING && strcmp(module(), "gtmain") == 0) mem_w16(LAPS, (uint16_t)g_set.laps);
     // debug: GT_PITFLAG=1 opens the pits (0x800B6340), GT_PITLOG=1 logs each car's pit state
-    static const bool flag = getenv("GT_PITFLAG") != nullptr, plog = getenv("GT_PITLOG") != nullptr;
+    static const bool flag = dev_env("GT_PITFLAG") != nullptr, plog = dev_env("GT_PITLOG") != nullptr;
     if (strcmp(module(), "gtmain") == 0) {
         if (flag) mem_w8(0x800B6340, 1);
         // debug: GT_PITVIEW=x,z parks the player's car there (1/4096 m), still
-        static const char* pv = getenv("GT_PITVIEW");
-        if (pv && mem_r32(RACE_CLOCK) > 0 && (!getenv("GT_PITVIEW_ONCE") || mem_r32(RACE_CLOCK) < 3000)) {
+        static const char* pv = dev_env("GT_PITVIEW");
+        if (pv && mem_r32(RACE_CLOCK) > 0 && (!dev_env("GT_PITVIEW_ONCE") || mem_r32(RACE_CLOCK) < 3000)) {
             int x = 0, z = 0;
             sscanf(pv, "%d,%d", &x, &z);
             uint32_t car = CAR_LIST + 40;
@@ -1082,7 +1082,7 @@ void custom_race_vblank() {
                 }
             }
         }
-        if (plog && vblank() % (getenv("GT_PITLOG_FAST") ? 4 : 30) == 0) {
+        if (plog && vblank() % (dev_env("GT_PITLOG_FAST") ? 4 : 30) == 0) {
             std::string l;
             int n = std::clamp((int)(int16_t)mem_r16(0x800BC1D6), 0, MAX_CARS);
             for (int i = 0; i < n; i++) {
@@ -1165,7 +1165,7 @@ static void pit_service(CPU* c, uint32_t list) {
             race_d = std::hypot((double)(int32_t)mem_r32(car + 60) - rx, (double)(int32_t)mem_r32(car + 64) - rz) / 4096.0;
         in_lane = lane_d + 1.0 < race_d;
     }
-    static const bool plog = getenv("GT_PITLOG") != nullptr;
+    static const bool plog = dev_env("GT_PITLOG") != nullptr;
     if (plog && (mem_r32(RACE_CLOCK) / 100) % 15 == 0)
         rt_log(0, "pit service: lane %.1f m, race line %.1f m, box %.1f m, span %d, gas %d, v %.2f, wear %.2f, fuel %.2f, still %d, service %d/%d, at %.1f,%.1f",
                lane_d, race_d, dist, span, (int)mem_r16(car + 16), v, g_tyres[0].wear, g_tyres[0].fuel, g_pit.still, g_pit.service, g_pit.total,
@@ -1225,8 +1225,8 @@ void custom_race_tyres(CPU* c, uint32_t list, int n) {
     }
     g_tyre_clock = clk;
     if (clk == 0) return;   // on the grid
-    static const char* fs = getenv("GT_FUEL_START");   // debug: start with this much in the tank
-    static const char* ws = getenv("GT_WEAR_START");   // debug: and tyres this worn
+    static const char* fs = dev_env("GT_FUEL_START");   // debug: start with this much in the tank
+    static const char* ws = dev_env("GT_WEAR_START");   // debug: and tyres this worn
     if (clk <= 200) {
         for (Tyres& t : g_tyres) {
             if (fs) t.fuel = atof(fs);

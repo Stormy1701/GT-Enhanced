@@ -70,7 +70,7 @@ const Range kVolatile[] = {
 int g_gtmenu_form = 0;
 
 int savelog() {
-    static int v = getenv("GT_SAVELOG") ? atoi(getenv("GT_SAVELOG")) : 0;
+    static int v = dev_env("GT_SAVELOG") ? atoi(dev_env("GT_SAVELOG")) : 0;
     return v;
 }
 

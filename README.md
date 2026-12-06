@@ -24,7 +24,6 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | HD distant hills | `hd_hills=1`: every 64x32 panel of a course's ring of distant mountains is drawn from an 8x remake (`tools/hd_hills.py`: smoothed colour, a fractal ridge line instead of 8-pixel steps, gullies / scree / snow streaks and forest speckle, seamless between panels). City skylines and cloud strips stay original |
 | Stable braking | Working (`stable_braking=1`, Options > Game Settings > Braking; `--original-handling` turns it off): braking or lifting off with the wheel turned no longer snaps your car round towards the turn. The game's tyres have no load sensitivity and it brakes at ~1.9 g, so braking moved about a third of the rear's grip to the front; that forward shift is now halved for human-driven cars (the static balance, cornering roll transfer, acceleration squat and braking power stay the game's). Headless, full brake from 100 mph with 10% lock: yaw rate 0.04 -> 1.5 rad/s (spin) before, held near the coasting 0.2 after; straight-line braking within 2%. Replays stay exact while the setting is unchanged |
 | Restart | "Restart" in the in-race pause menu for races, time trials and licence tests (`restart_option=1`), through the game's own rebuild-from-the-grid path (`runtime/gt_restart.cpp`) |
-| Trophies | 12 built-in trophies (speed, Restart, Simulation mode, Arcade clears); toast and a two-note chime (mixed into the game audio) on unlock, list in the in-game menu, kept in `saves/trophies.ini` |
 | Autosave | `autosave=1` under `[game]` (default): the save on memory card slot 1 is written as soon as the progress it holds changes (a race or licence result, buying or selling a car, buying or fitting parts, a game setting), in GT mode and Arcade mode alike, with a "Progress saved" card in the lower right (`runtime/autosave.cpp`). The game's save block is compared with the card once it has settled outside a race; it never writes before the save on the card has been loaded that session, so a new game cannot replace one. Debug: `GT_SAVELOG=1` logs what changed, `GT_SAVELOG=2` is a dry run |
 | GT mode garage, entry checks, test drives | The garage list (`runtime/gt_garage.cpp`) sorts by recently used (the default; the car driven last is kept in `saves/garage_recent.txt`), last acquired, manufacturer, country, power, powertrain or weight (L1 / R1); picking a row hands GTMENU the car under the new cursor (hook on its list pick, 0x80011CF8), so the save keeps the game's own order. Race pages show whether the car in use can enter: a tick or a cross on every special event tile, and a card on the event page with the reason (the game's own tests from GTMENU 0x80021188 / 0x800214BC: drivetrain, country, the lightweight list, stock / racing-modified). Square (or Cross on ENTRY with a car that cannot enter) opens the garage with only the cars that can, sortable the same way; picking one makes it the car in use and returns to the event. At a dealer, Square on a car's page offers a test drive on Grand Valley East or the Test Course: a time trial in that car through the game's own start, after which the whole save block (garage, records, day) is put back, autosave having waited, and the game's pages are pressed through again from the town map back to the car. Debug: `GT_TDLOG=1`, `GT_GARAGE_TEST=1` (headless) |
 | Custom Race | "Custom Race" third in the Arcade menu, under Time Trial (`runtime/custom_race.cpp`): any of the game's road cars and race cars (a race car only meets race cars, picked by power to weight from the player's car set, and gets a racing wheel in the interior view) on any of 22 circuits (every venue forwards and reversed, the Test Course and Sunset Coast Road), 1-50 laps, tyre wear (off / normal / fast: grip falls with distance, wheelspin and cornering load, down to 50% on a worn-out set, for every car; opponents corner and brake for the grip they have left), fuel (off / normal / fast: burned by distance and throttle, an empty tank coasts), automatic or manual, and opponents picked by power to weight (Easy slower, Matched equal, Hard quicker). The screens follow the Arcade's own order: difficulty (the rivals), car (by maker), the car's set-up (transmission, tyre wear, fuel), course (and laps), race; Back steps one screen back, and the cursor / select / back moves make the game's own menu sounds. The tyres are shown under the lap times and the fuel as a gauge beside the rev counter. Power and weight are read from the game's own car data the first time any race loads (`saves/car_table.txt`); the last settings are kept in `saves/custom_race.ini`. The runtime then starts a Single Race through the game's own screens and swaps in the car, course, laps and opponents; records are not kept. Headless: `GT_CUSTOM=car,course,laps,wear,difficulty,transmission` starts one when the item is picked |
@@ -43,6 +42,48 @@ recompiling the game's MIPS code to C, with the same family of enhancements as t
 | Smarter opponents | Working (`smart_ai=1`, Options > Game Settings > Opponents; `--original-ai` turns it off): opponents spread over the road instead of queuing on one line, brake earlier when off their line or in traffic, and race you - they pass on the side with room or ease off, leave room side by side and cover a faster car behind. Replays stay exact. Headless on four Arcade courses: car contacts 17 -> 2, pace within 1% |
 | HD skies | Working (`hd_sky=1`, windowed build): each course's low-poly sky dome is replaced by an 8192x2304 panorama from `tools/hd_sky.py` (gradients measured from the original domes, plus new clouds, sun and halo, stars and city glow at night); the game's own ring of distant mountains / skyline still draws on top |
 
+## Installing
+
+Releases are one portable zip, `gtrecomp-<version>-Windows-x64.zip`, on the GitHub releases page; there is
+no installer. You need your own disc image of Gran Turismo (USA) (Rev 1), SCUS-94194, as a .cue with its .bin, or as a .chd (`chdman createcd`).
+
+**With RecompLauncher** (recommended): install the game from its page, pick your .cue (or .chd) when it asks and press
+Play. Everything comes from `recomplauncher.json` in the zip:
+
+- **Easy Setup**: the disc image is the one input (`--disc {input:game}`); the game starts straight into
+  the title, with settings, saves, screenshots and the log in the game's `recompdata` folder (`--data`).
+- **Checks your copy**: the launcher reads the disc's serial (`check.ids`) and compares the image with the
+  Redump dump (`dumps`: CRC32 2b3845aa, 693668304 bytes) for the verified badge.
+- **Setup step**: `gtrecomp.exe --prepare` (`runtime/prepare.cpp`) runs once after the pick and after every
+  update, with no window. It checks the .cue and every track file (or the .chd), that the boot executable is the one this
+  build was recompiled from (Rev 1), reads the whole image once to catch a damaged dump, and sets up the data
+  folder; a wrong pick goes back to the launcher's disc row with the reason (`wrong-input`). It leaves
+  `recompdata/cache/prepared.txt` and skips the work when nothing changed.
+- **Settings in the launcher**: resolution, display mode, widescreen, HUD, draw distance, geometry
+  correction, textures, HD presentation, controller, button prompts, vibration, triggers, wheel force feedback
+  and the gameplay options, written to `gtrecomp.ini`.
+- **Save backups**: `saves/` (the memory card, Custom Race and extra-course files) and `gtrecomp.ini`.
+- **Mods**: texture packs in the `mods` folder beside the exe, opened from the game's page with *Open Mods
+  Folder*. The manifest declares the loader (`"loader": "nrm"`, which installs `.rtz` packs) and the zip ships
+  `portable.txt`, so the launcher puts mods in that folder; its Mods tab lists packs once the game has a
+  GameBanana page whose id goes in `mods.gamebanana`. See below.
+
+Started from RecompLauncher the game never checks for updates itself, starts full screen in Big Picture
+mode (`RECOMPLAUNCHER_MODE`) and shows the button prompts of the pad the launcher saw (`RECOMPLAUNCHER_PAD`)
+until another one is used.
+
+**Without it**: unzip anywhere and run `gtrecomp.exe`; the startup window asks for the .cue or .chd once.
+
+### Texture packs
+
+A texture pack replaces any of the game's HD artwork by file name: a `.rtz` or `.zip` of PNGs, or a folder of
+them, in `mods/` beside `gtrecomp.exe` (or in the data folder). The names are those in the `hd` folder
+(`<hash>.png` for a picture the game uploads, `ui_*.png`, `race_*.png`, `sky_*.png`, `hill_*.png`, side
+strips `<hash>_l.png` / `_r.png`); folders inside a pack don't matter. Packs load in name order and a later one
+wins; a pack whose name starts with `-` is switched off. Original Game mode loads none.
+Each pack is listed in `gtrecomp.log` with its image count (`runtime/hd_assets.cpp`, zips read by
+`runtime/zip_read.cpp`).
+
 ## Building
 
 Requirements: Python 3.12 (Pillow only for the debug tools), CMake, Ninja and clang (MinGW target).
@@ -59,8 +100,8 @@ the game turned it down) to pick the disc image, and when GitHub has a newer rel
 at most 2.5 s at startup; *Skip this version* writes `skip=`; copies RecompLauncher manages are not
 checked). `--launcher` shows it any time, `--no-launcher` never. Every setting is on the game's own
 **Options** screen (`runtime/options_pages.cpp`): after the game's Configuration 1 and 2 (Configuration 3
-and Analog Setting 1P / 2P are left out) come Game Settings, Display, Picture Quality, Button Mapping,
-Racing Wheel and Trophies, in the game's own layout, page slide and sounds - Left / Right past
+and Analog Setting 1P / 2P are left out) come Game Settings, Display, Picture Quality, Button Mapping and
+Racing Wheel, in the game's own layout, page slide and sounds - Left / Right past
 Configuration 2 or Configuration 1 brings them up, Cross edits a page, Up / Down rows, Left / Right
 values, Triangle / Circle back. Game Settings also has vibration, button prompts and **Exit Game** (Cross
 twice quits to the desktop); Display Mode switches between a window and borderless full screen (F11 too). Changes take effect at once (the resolution at the
@@ -71,7 +112,7 @@ the `[input]` bindings (`wheel.b<n>`, `wheel.hat_up`, `wheel.<axis>+/-` are whee
 `[wheel]` axes. **Racing Wheel** shows the wheel, sets the steering lock, pedal direction, force direction
 and each force feedback strength (16-step bars like the game's volume), and has test pushes to check the
 force direction. **Game Settings > Cars & Courses: All Open**
-(`unlock_all=1` under `[game]`, the default; `--unlock-tracks` too) makes every Arcade course and all ten
+(`unlock_all=1` under `[game]`, the default) makes every Arcade course and all ten
 makers' cars selectable without touching the save: it only changes the answer of the game's course-unlock
 check (`GTOS 0x80023C0C`) and the maker count; the Arcade menu then leaves out Bonus Items.
 
@@ -124,6 +165,13 @@ gas / brake from frame F, `GT_FAKE_DRIVE=F:GAS:BRAKE:STEER,...` (headless) switc
 `GT_AUTOPILOT=1` (headless) drives the player's car round the racing line so races finish into their replay.
 
 Headless runs for testing: `gtrecomp.exe --headless --frames N --dump-every K --press start@5000+4,cross@5500+4`.
+
+The test switches (`--headless`, `--press`, `--frames`, `--dump-every`, `--log`, `--unlock-tracks`,
+`--shots`, `--test-func`, ...) and every `GT_*` debug variable above exist only in developer builds
+(`-DGT_DEV_TOOLS=ON`, the default for a local build). **Releases** come from `tools/release.ps1`, which builds
+with `-DGT_DEV_TOOLS=OFF`, refuses an exe that still contains them, and packs
+`build/dist/gtrecomp-<version>-Windows-x64.zip` (the exe, `hd/`, `recomplauncher.json`, `portable.txt`, an empty
+`mods/`); `-Publish` creates the GitHub release (`-Prerelease` for a RecompLauncher beta).
 
 ## How it works
 

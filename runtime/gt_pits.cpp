@@ -109,7 +109,7 @@ void find_lane_level(uint32_t tab, int ns) {
     }
     if (ys.empty()) return;
     std::sort(ys.begin(), ys.end());
-    if (getenv("GT_PITLOG")) {
+    if (dev_env("GT_PITLOG")) {
         std::string l;
         for (double y : ys) { char t[16]; snprintf(t, sizeof t, " %.1f", y / 65536.0); l += t; }
         rt_log(0, "pits: floors under the boxes:%s", l.c_str());
@@ -159,7 +159,7 @@ void build_vwalls(CPU* c, const std::vector<std::pair<P, P>>& walls) {
     int n = r32(l4);
     if (n < 4 || n > 128) return;
     auto node = [&](int k) { uint32_t a = l4 + 4 + 40 * (uint32_t)k; return P{(double)r32(a + 4), (double)r32(a + 8)}; };
-    static const bool log = getenv("GT_PITLOG") != nullptr;
+    static const bool log = dev_env("GT_PITLOG") != nullptr;
     int garage_added = 0, track_added = 0;
     for (int k = 1; k + 2 < n; k++) {   // the box legs (not the entry and exit legs)
         P a = node(k), b = node(k + 1);
@@ -245,9 +245,9 @@ void gt_pits_frame(CPU* c) {
     std::vector<P> path = pit_path(c);
     if (path.size() < 3) return;   // lines not built yet (or no pit lane)
     g_opened_for = key;
-    static const bool log = getenv("GT_PITLOG") != nullptr;
+    static const bool log = dev_env("GT_PITLOG") != nullptr;
     // debug: GT_PITDUMP=<file>: every wall (W x0 z0 x1 z1 opened section) and the pit path (P x z), 1/4096 m
-    static FILE* dump = [] { const char* e = getenv("GT_PITDUMP"); return e ? fopen(e, "w") : nullptr; }();
+    static FILE* dump = [] { const char* e = dev_env("GT_PITDUMP"); return e ? fopen(e, "w") : nullptr; }();
     if (dump) {
         for (const P& p : path) fprintf(dump, "P %.0f %.0f\n", p.x, p.z);
         for (int line = 3; line <= 4; line++) {   // raw nodes: N<line> x z progress w0 w3 w4 w6..w9
@@ -396,7 +396,7 @@ void gt_pits_exec() { g_opened_for = 0; g_vwalls.clear(); }
 // little speed lost to the scrape.
 void gt_pits_after_tick(uint32_t list, int n) {
     {   // debug: GT_CARPOS=1 logs every car's position and speed every 2 s of race
-        static const bool cp = getenv("GT_CARPOS") != nullptr;
+        static const bool cp = dev_env("GT_CARPOS") != nullptr;
         uint32_t clk = mem_r32(0x80093DBC);
         if (cp && clk % 6000 < 100 && strcmp(module(), "gtmain") == 0) {
             char b[512];
@@ -509,7 +509,7 @@ extern "C" void hook_car_pit(CPU* c, RecompFunc orig) {
     bool ours = g_cfg.open_pits && custom_race_active() && i > 0 && i < MAX_PIT_CARS &&
                 (car - CAR_LIST - 40) % CAR_STRIDE == 0 && (int8_t)mem_r8(car + 1689) == 2;
     if (!ours) { orig(c); return; }
-    static const bool log = getenv("GT_PITLOG") != nullptr;
+    static const bool log = dev_env("GT_PITLOG") != nullptr;
     int state = mem_r8(car + 1696);
     double wear = custom_race_tyre_wear(i);
     if (state == 0) g_serviced[i] = false;
@@ -523,7 +523,7 @@ extern "C" void hook_car_pit(CPU* c, RecompFunc orig) {
         int laps_done = (int16_t)mem_r16(car + 56), laps = custom_race_laps(), to_go = laps - laps_done;
         bool tyres = wear > limit && to_go >= 2;
         // debug: GT_PITFORCE=<lap> sends every opponent in on that lap (testing the stops at full grip)
-        static const int force = getenv("GT_PITFORCE") ? atoi(getenv("GT_PITFORCE")) : 0;
+        static const int force = dev_env("GT_PITFORCE") ? atoi(dev_env("GT_PITFORCE")) : 0;
         static bool forced[MAX_PIT_CARS];
         if (force && laps_done + 1 == force && !forced[i]) tyres = forced[i] = true;
         bool dry = fuel >= 0 && per_lap > 0.001 && fuel < per_lap * (to_go - 0.2) && fuel < per_lap * 1.5;
@@ -688,7 +688,7 @@ bool gt_pits_box_aim(CPU* c, uint32_t car, int32_t& x, int32_t& z) {
         }
         x = ax + (int32_t)std::lround(ox * mid * 4096 * ramp);
         z = az + (int32_t)std::lround(oz * mid * 4096 * ramp);
-        static const bool log = getenv("GT_PITLOG") != nullptr;
+        static const bool log = dev_env("GT_PITLOG") != nullptr;
         if (log && mem_r32(0x80093DBC) % 900 < 10)
             rt_log(0, "pits: car %d lane aim %.1f,%.1f (line 4 %.1f,%.1f) from %.1f,%.1f", i, x / 4096.0, z / 4096.0, ax / 4096.0, az / 4096.0,
                    r32(car + 60) / 4096.0, r32(car + 64) / 4096.0);
@@ -707,7 +707,7 @@ void gt_pits_before_tick(CPU*, uint32_t list, int n) {
     uint32_t clk = mem_r32(0x80093DBC);
     if (clk == 0) { for (int& h : g_hold) h = 0; return; }
     n = std::clamp(n, 0, MAX_PIT_CARS);
-    static const bool log = getenv("GT_PITLOG") != nullptr;
+    static const bool log = dev_env("GT_PITLOG") != nullptr;
     for (int i = 1; i < n; i++) {
         uint32_t car = list + CAR_STRIDE * (uint32_t)i + 40;
         if ((int8_t)mem_r8(car + 1689) != 2) continue;
@@ -746,7 +746,7 @@ void gt_pits_before_tick(CPU*, uint32_t list, int n) {
             cap = 0;
             if (v < 1.0) g_hold[i]--;
         }
-        static const int trace = getenv("GT_PITTRACE") ? atoi(getenv("GT_PITTRACE")) : -1;   // debug: one car per tick
+        static const int trace = dev_env("GT_PITTRACE") ? atoi(dev_env("GT_PITTRACE")) : -1;   // debug: one car per tick
         if (i == trace && lane)
             rt_log(0, "pits: trace car %d st %d box %.1f v %.1f cap %.1f at %.1f,%.1f fwd %d,%d steer %d gas %d brake %d", i, st, dist, v,
                    cap, r32(car + 60) / 4096.0, r32(car + 64) / 4096.0, (int16_t)mem_r16(car + 72), (int16_t)mem_r16(car + 74),
@@ -855,7 +855,7 @@ void gt_pits_before_tick(CPU*, uint32_t list, int n) {
 // only Custom Race's worn tyres send a car in (hook_car_pit).
 extern "C" void hook_pit_request(CPU* c, RecompFunc orig) {
     if (!g_our_request && g_cfg.open_pits) {
-        static const bool log = getenv("GT_PITLOG") != nullptr;
+        static const bool log = dev_env("GT_PITLOG") != nullptr;
         if (log) rt_log(0, "pits: game's own pit request for car %08x dropped", c->r[4]);
         return;
     }

@@ -6,14 +6,21 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your disc image of the North American release, Gran Turismo (USA, Rev 1), serial SCUS-94194: pick the .cue file, with its .bin tracks beside it.",
-      "formats": [{ "type": "file", "extensions": ["cue"] }],
-      "check": { "iso9660": "SCUS_941.94" }
+      "label": "Your disc image of the North American release, Gran Turismo (USA, Rev 1), serial SCUS-94194: pick the .cue file (with its .bin tracks beside it) or a .chd made with chdman.",
+      "formats": [{ "type": "file", "extensions": ["cue", "chd"] }],
+      "check": { "iso9660": "SCUS_941.94", "ids": ["SCUS-94194"] },
+      "dumps": [{ "name": "USA (Rev 1)", "size": 693668304, "crc32": "2b3845aa" }]
     }
   ],
   "start": {
     "program": ["gtrecomp.exe"],
     "args": ["--data", "{data}", "--disc", "{input:game}"]
+  },
+  "prepare": {
+    "program": ["gtrecomp.exe"],
+    "args": ["--prepare", "--data", "{data}", "--disc", "{input:game}"],
+    "label": "Checking your disc image and setting up the game",
+    "done": ["{data}/cache/prepared.txt"]
   },
   "system": {
     "windows": { "version": "10", "graphics": { "d3d11": "11_0" } }
@@ -30,15 +37,18 @@
   "folders": {
     "saves": [{ "path": "{data}/saves" }],
     "screenshots": [{ "path": "{data}/screenshots" }],
-    "logs": [{ "path": "{data}" }]
+    "logs": [{ "path": "{data}" }],
+    "mods": [{ "path": "{install}/mods" }]
   },
+  "mods": { "loader": "nrm", "data": "GTEnhanced" },
   "actions": [
-    { "id": "saves", "label": "Memory card", "help": "Your memory card, saves/card1.mcd, plus Custom Race and trophy files.", "open": "saves" },
-    { "id": "screenshots", "label": "Screenshots", "help": "Pictures taken with F12.", "open": "screenshots" }
+    { "id": "saves", "label": "Memory card", "help": "Your memory card, saves/card1.mcd, plus the Custom Race and extra-course files.", "open": "saves" },
+    { "id": "screenshots", "label": "Screenshots", "help": "Pictures taken with F12.", "open": "screenshots" },
+    { "id": "mods", "label": "Open Mods Folder", "help": "Texture packs: .rtz or .zip files, or folders of PNGs, that replace the game's HD artwork by name.", "open": "mods" }
   ],
   "exit_codes": {
-    "2": "It couldn't find your disc image. Pick your .cue file again on the game's page.",
-    "3": "That disc image isn't Gran Turismo (USA), SCUS-94194, the only release this recompilation runs. Pick that disc's .cue file on the game's page."
+    "2": "It couldn't find your disc image. Pick your .cue or .chd file again on the game's page.",
+    "3": "That disc image isn't Gran Turismo (USA), SCUS-94194, the only release this recompilation runs. Pick that disc's .cue or .chd file on the game's page."
   },
   "settings": [
     {
@@ -165,6 +175,16 @@
         { "label": "Digital pad", "set": { "input/controller": "digital" } }
       ],
       "defaults": { "input/controller": "dualshock" }
+    },
+    {
+      "id": "prompts", "label": "Button prompts", "group": "Controls",
+      "help": "Auto follows the pad you used last.",
+      "choices": [
+        { "label": "Auto", "set": { "input/prompts": "auto" } },
+        { "label": "Xbox", "set": { "input/prompts": "xbox" } },
+        { "label": "PlayStation", "set": { "input/prompts": "playstation" } }
+      ],
+      "defaults": { "input/prompts": "auto" }
     },
     {
       "id": "vibration", "label": "Vibration", "group": "Controls",

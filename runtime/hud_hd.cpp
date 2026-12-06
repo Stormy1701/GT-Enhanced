@@ -133,7 +133,7 @@ bool hud_word_size(int w, int h) {
     for (const Sig& g : kSigs)
         if (g.kind == HUD_WORD && g.w == w && g.h == h) return true;
     // GT_HUDLOG=2: let every small sprite through, to log new words
-    static const bool all = getenv("GT_HUDLOG") && getenv("GT_HUDLOG")[0] == '2';
+    static const bool all = dev_env("GT_HUDLOG") && dev_env("GT_HUDLOG")[0] == '2';
     return all && w <= 128 && h <= 24;
 }
 
@@ -142,7 +142,7 @@ namespace {
 bool g_log_init, g_log;
 std::set<uint64_t> g_logged;
 bool hud_log() {
-    if (!g_log_init) { g_log_init = true; g_log = getenv("GT_HUDLOG") != nullptr; }
+    if (!g_log_init) { g_log_init = true; g_log = dev_env("GT_HUDLOG") != nullptr; }
     return g_log;
 }
 
@@ -156,7 +156,7 @@ bool hud_classify(const RState& s, const uint16_t* vram, float x0, float y0, flo
         if (g.w == w && g.h == h) { first = &g; break; }
     if (!first) {
         // GT_HUDLOG=2: every other 2D sprite of a race frame, to find new ones
-        if (hud_log() && getenv("GT_HUDLOG")[0] == '2' && w > 0 && h > 0 && w <= 128 && h <= 64) {
+        if (hud_log() && dev_env("GT_HUDLOG")[0] == '2' && w > 0 && h > 0 && w <= 128 && h <= 64) {
             uint32_t hh = index_hash(s, vram, u0, v0, u0 + w, v0 + h);
             if (g_logged.insert((uint64_t)hh << 16 | (uint64_t)w << 8 | (uint64_t)h).second) {
                 rt_log(0, "hud: %dx%d other sprite hash %08x at (%.0f,%.0f)", w, h, hh, x0 - s.clip_x0, y0 - s.clip_y0);
@@ -178,7 +178,7 @@ bool hud_classify(const RState& s, const uint16_t* vram, float x0, float y0, flo
     if (hud_log() && g_logged.insert((uint64_t)hash << 16 | (uint64_t)w << 8 | (uint64_t)h).second) {
         rt_log(0, "hud: %dx%d sprite hash %08x at (%.0f,%.0f) %s", w, h, hash, x0 - s.clip_x0, y0 - s.clip_y0,
                hit ? "known" : "unknown");
-        if (!hit && h <= 16 && getenv("GT_HUDLOG")[0] == '2')
+        if (!hit && h <= 16 && dev_env("GT_HUDLOG")[0] == '2')
             for (int y = 0; y < h; y++) {
                 char row[130];
                 for (int x = 0; x < w && x < 128; x++) row[x] = tex_index(s, vram, u0 + x, v0 + y) ? '#' : '.';

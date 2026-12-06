@@ -1,8 +1,11 @@
 <#
 .SYNOPSIS
-  Builds a release: a clean Release build, the staged program folder and a
-  portable Windows-x64 zip with recomplauncher.json at the top (what
-  RecompLauncher installs), and (with -Publish) a GitHub release.
+  Builds a release: a clean Release build without the developer test switches
+  (GT_DEV_TOOLS=OFF: no --headless / --press, no GT_* debug variables), the
+  staged program folder and a portable Windows-x64 zip with recomplauncher.json,
+  portable.txt and a mods folder at the top (what RecompLauncher installs), and
+  (with -Publish) a GitHub release. The zip is the only release file: there is
+  no installer.
 
 .DESCRIPTION
   The version is the one in CMakeLists.txt (project(gtrecomp VERSION x.y.z));
@@ -41,12 +44,17 @@ Write-Host "Gran Turismo Enhanced $ver  ($Repo)"
 # ---- build
 $bld = "$root\build\release"
 Step "Configuring $bld"
-cmake -G Ninja -S $root -B $bld -DCMAKE_BUILD_TYPE=Release "-DGT_VERSION_SUFFIX=" | Out-Null
+cmake -G Ninja -S $root -B $bld -DCMAKE_BUILD_TYPE=Release "-DGT_VERSION_SUFFIX=" -DGT_DEV_TOOLS=OFF -DGT_HEADLESS_ONLY=OFF | Out-Null
 if ($LASTEXITCODE) { throw "cmake failed" }
 Step "Building"
 ninja -C $bld gtrecomp
 if ($LASTEXITCODE) { throw "build failed" }
 $exe = "$bld\gtrecomp.exe"
+# The release must not carry the test switches: refuse a build that still reads them.
+$text = [IO.File]::ReadAllText($exe, [Text.Encoding]::GetEncoding(28591))
+foreach ($s in @("GT_PITLOG", "GT_FORCE_AWARD", "GT_AUTOPILOT", "GT_DEBUG", "--headless", "--press")) {
+    if ($text.Contains($s)) { throw "The release build still contains the developer switch '$s' (GT_DEV_TOOLS should be OFF)" }
+}
 
 # ---- stage
 $stage = "$root\build\stage"
@@ -55,6 +63,16 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory $stage | Out-Null
 Copy-Item $exe $stage
 Copy-Item "$root\recomplauncher.json" $stage   # RecompLauncher reads it from beside the exe
+# portable.txt: RecompLauncher installs mods into the game's own mods folder (not AppData)
+"Gran Turismo Enhanced keeps its mods in the mods folder beside gtrecomp.exe." | Set-Content -Encoding ascii "$stage\portable.txt"
+New-Item -ItemType Directory "$stage\mods" | Out-Null
+@"
+Texture packs for Gran Turismo Enhanced go here: a .rtz or .zip of PNGs, or a
+folder of them. A PNG replaces the HD artwork image of the same name (the
+names in the hd folder: <hash>.png, ui_*.png, race_*.png, sky_*.png ...).
+Packs load in name order and a later one wins; rename one to start with '-'
+to switch it off.
+"@ | Set-Content -Encoding ascii "$stage\mods\README.txt"
 if (-not $NoHd) {
     if (-not $HdDir) { $HdDir = "$root\build\bin\hd" }
     if (-not (Test-Path "$HdDir\*.png")) { throw "No hd artwork in $HdDir (pass -HdDir, or -NoHd)" }

@@ -241,7 +241,7 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
     extern bool g_gte_far;
     uint64_t c0 = c->cycles;
     events_freeze(c);
-    static const bool stats = getenv("GT_SECSTATS") != nullptr;   // debug: the game's own count print (class lists)
+    static const bool stats = dev_env("GT_SECSTATS") != nullptr;   // debug: the game's own count print (class lists)
     if (stats) mem_w8(0x8008FC28, 1);
     g_gte_far = true;
     orig(c);
@@ -275,7 +275,7 @@ constexpr uint32_t PKT_PTR = 0x800BFE7C, PKT_END = 0x800BFE80;
 // Debug: GT_FRAMELOG logs, every 300 game frames, how many took 1/2/3/4+
 // vblanks (the race runs at a steady 2; more means the race slows down).
 static void frame_log(CPU* c) {
-    static const bool on = getenv("GT_FRAMELOG") != nullptr;
+    static const bool on = dev_env("GT_FRAMELOG") != nullptr;
     if (!on) return;
     static uint64_t last;
     static unsigned hist[5], n;

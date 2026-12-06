@@ -856,7 +856,7 @@ public:
     // (characters from the string printer hook, gt_hud.cpp)
     std::vector<MenuGlyph> mglyph_pending, mglyph_shown;
     bool gtos_glyph(const HwVtx* v, int n, const RState& s, const RState& clip) {
-        static const bool glog = getenv("GT_GLYPHLOG") != nullptr;
+        static const bool glog = dev_env("GT_GLYPHLOG") != nullptr;
         if (glog && s.textured) {
             static int k;
             if (s.tpx == 320 && k++ < 400)
@@ -2222,7 +2222,7 @@ public:
         if (g_settings_changed) { g_settings_changed = false; reload_settings(); }
         soft->present(d);
         presents++;
-        if (const char* e = getenv("GT_VRAMDUMP"))
+        if (const char* e = dev_env("GT_VRAMDUMP"))
             if (g_cpu.cycles / CYCLES_PER_FRAME == strtoull(e, nullptr, 10)) soft_dump_bmp("vram_win.bmp", true);
         { static int fc; if ((++fc % 300) == 0) { LOG(LOG_GPU, "frame %d: gte prims %d", fc, gte_prims); if (g_log_mask & LOG_GPU) gte_stats_dump(); } }
         // Games below 60 fps present unchanged frames; only frames that drew
@@ -2910,7 +2910,7 @@ public:
         struct Cfg { std::string dir; uint64_t from = 0, to = 0; int w = 1280, h = 960; bool on = false; };
         static Cfg cfg = [] {
             Cfg c;
-            const char* e = getenv("GT_CAPTURE");
+            const char* e = dev_env("GT_CAPTURE");
             if (!e) return c;
             std::string s = e;
             std::vector<std::string> f;
@@ -2972,7 +2972,7 @@ public:
         struct Cfg { std::string dir; uint64_t from = 0, to = 0; int w = 1920, h = 1080; bool on = false; };
         static Cfg cfg = [] {
             Cfg c;
-            const char* e = getenv("GT_RECORD");
+            const char* e = dev_env("GT_RECORD");
             if (!e) return c;
             char dir[512] = {};
             unsigned long long a = 0, b = 0;

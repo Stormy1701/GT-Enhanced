@@ -236,7 +236,7 @@ int detect_base() {
         if (map) return FE_GT_HOME;
         uint32_t id = mem_r32(GT_SCR_ID);
         {   // debug: GT_SCRLOG=1 logs the GTMENU screen as it changes
-            static const bool slog = getenv("GT_SCRLOG") != nullptr;
+            static const bool slog = dev_env("GT_SCRLOG") != nullptr;
             static uint32_t last = ~0u;
             if (slog && id != last) {
                 rt_log(0, "gtmenu screen %x (from %x) buttons %d at %llu", id, mem_r32(GT_SCR_PREV), (int)mem_r32(GT_LOC_COUNT),
@@ -270,7 +270,7 @@ int detect_base() {
     if (depth < 1 || depth > 15) return FE_NONE;
     uint32_t top = mem_r32(ctx + 192 + 4 * (uint32_t)depth);
     {   // debug: GT_SCRLOG=1 logs the GTOS screen stack's top as it changes
-        static const bool slog = getenv("GT_SCRLOG") != nullptr;
+        static const bool slog = dev_env("GT_SCRLOG") != nullptr;
         static uint32_t last_top = 0;
         if (slog && top != last_top) {
             rt_log(0, "gtos screen %08x depth %d (mode %d) at %llu", top, depth, mem_r8(ARC_MODE), (unsigned long long)vblank());
@@ -319,7 +319,7 @@ int detect() {
     int s = detect_base();
     uint64_t now = vblank();
     {
-        static const bool hlog = getenv("GT_HOLDLOG") != nullptr;
+        static const bool hlog = dev_env("GT_HOLDLOG") != nullptr;
         static int last = -1;
         if (hlog && s != last) rt_log(0, "fe base %d -> %d at %llu mod '%s'", last, s, (unsigned long long)now, module());
         last = s;
@@ -366,7 +366,7 @@ int detect() {
         if (!strcmp(m, "gtos")) keep = keep && in_mod < 300;
         else keep = keep && !strcmp(m, "gtmenu");
     }
-    static const bool hlog = getenv("GT_HOLDLOG") != nullptr;
+    static const bool hlog = dev_env("GT_HOLDLOG") != nullptr;
     if (hlog) rt_log(0, "hold %d mod '%s' d24 %d en %d since %llu exec %llu keep %d", g_hold, m, g_last_display.depth24,
                      g_last_display.enabled, (unsigned long long)(now - g_hold_from), (unsigned long long)in_mod, keep);
     if (!keep) { g_hold = 0; return FE_NONE; }
@@ -375,8 +375,8 @@ int detect() {
 
 // All ten Arcade makers (the bonus ones too) with everything unlocked
 // (game.unlock_all; debug: GT_FE_ALLMAKERS=1).
-void debug_makers() {
-    const bool all = g_cfg.unlock_all_tracks || getenv("GT_FE_ALLMAKERS") != nullptr;
+void arcade_all_makers() {
+    const bool all = g_cfg.unlock_all_tracks || dev_env("GT_FE_ALLMAKERS") != nullptr;
     if (all && strcmp(module(), "gtos") == 0 && mem_r8(MENU_MAKER) >= 6 && mem_r8(MENU_MAKER) < 10) mem_w8(MENU_MAKER, 10);
 }
 
@@ -388,7 +388,7 @@ int fe_screen() {
         g_cached_at = now;
         int was = g_cached_screen;
         g_cached_screen = detect();
-        static const bool slog = getenv("GT_SCRLOG") != nullptr;   // debug: the redrawn screen as it changes
+        static const bool slog = dev_env("GT_SCRLOG") != nullptr;   // debug: the redrawn screen as it changes
         if (slog && was != g_cached_screen) rt_log(0, "fe screen %d -> %d at %llu (%s)", was, g_cached_screen, (unsigned long long)now, module());
     }
     return g_cached_screen;
@@ -460,10 +460,8 @@ bool fe_showroom_screen() {
 }
 
 void fe_vblank() {
-    debug_makers();
+    arcade_all_makers();
     if (strcmp(module(), "gtmenu") == 0 && !g_cfg.original_game) gt_screens_vblank();
-    // TEMP (testing): unlimited credits in GT mode. Remove before release.
-    if (strcmp(module(), "gtmenu") == 0 && !g_cfg.original_game && mem_r32(GT_CREDITS) < 50000000u) mem_w32(GT_CREDITS, 99999999u);
     static std::string last;
     if (last != module()) {
         last = module();
@@ -488,7 +486,7 @@ extern "C" void hook_gt_map_input(CPU* c, RecompFunc orig) {
     g_gt_map_vblank = vblank();
     gt_garage_cpu(c);   // a test drive to start (gt_garage.cpp)
     uint32_t pad = c->r[4];
-    static const bool plog = getenv("GT_PADLOG") != nullptr;   // debug: the pad object's words as they change
+    static const bool plog = dev_env("GT_PADLOG") != nullptr;   // debug: the pad object's words as they change
     if (plog && ram_ptr(pad)) {
         static uint64_t last = 0;
         uint64_t w = (uint64_t)mem_r16(pad + 2) | (uint64_t)mem_r16(pad + 4) << 16 | (uint64_t)mem_r16(pad + 6) << 32 | (uint64_t)mem_r16(pad + 8) << 48;
@@ -624,7 +622,7 @@ static void glyph_strings(const std::vector<PSpr>& spr, std::vector<PStr>& out) 
 
 void fe_frame_done() {
     {   // debug: GT_SPRLOG=1 logs each new sprite key on the redrawn text screens
-        static const bool sl = getenv("GT_SPRLOG") != nullptr;
+        static const bool sl = dev_env("GT_SPRLOG") != nullptr;
         static std::vector<std::string> seen;
         if (sl && (fe_screen() == FE_TEXTSCR || fe_screen() == FE_GTSCR))
             for (const PSpr& p : g_spr_pending) {
@@ -638,7 +636,7 @@ void fe_frame_done() {
                 rt_log(0, "fe sprite %s at %.0f,%.0f-%.0f,%.0f v%llu", p.key.c_str(), p.x0, p.y0, p.x1, p.y1, (unsigned long long)vblank());
             }
     }
-    static const bool log = getenv("GT_FELOG") != nullptr;
+    static const bool log = dev_env("GT_FELOG") != nullptr;
     if (log && vblank() % 120 < 2)
         for (const Str& s : g_str_pending) rt_log(0, "fe text f%d (%d,%d) '%s'", s.font, s.x, s.y, s.s.c_str());
     if (!g_str_pending.empty() || fe_screen() == FE_NONE) g_str_shown.swap(g_str_pending);
@@ -648,7 +646,7 @@ void fe_frame_done() {
         g_box_shown.swap(g_box_pending);
         g_spr_shown.swap(g_spr_pending);
         if (fe_screen() == FE_TEXTSCR || fe_screen() == FE_GTSCR) glyph_strings(g_spr_shown, g_pstr_shown);
-        static const bool gl = getenv("GT_GLYPHLOG") != nullptr;   // debug: the strings of the redrawn text screens
+        static const bool gl = dev_env("GT_GLYPHLOG") != nullptr;   // debug: the strings of the redrawn text screens
         if (gl && (fe_screen() == FE_TEXTSCR || fe_screen() == FE_GTSCR) && vblank() % 120 < 2)
         {
             for (const PStr& p : g_pstr_shown) rt_log(0, "fe str '%s' %d,%d-%d,%d cap %d col %06x", p.s.c_str(), p.x0, p.y0, p.x1, p.y1, p.cap, p.bgr);

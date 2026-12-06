@@ -76,7 +76,7 @@ float TRIM_PER_M = 0.012f;             // corner target speed - this per metre o
 // Debug: GT_AI_TUNE=traffic,per_m,trim_per_m overrides the three above.
 struct TuneInit {
     TuneInit() {
-        if (const char* e = getenv("GT_AI_TUNE")) sscanf(e, "%f,%f,%f", &BRAKE_TRAFFIC, &BRAKE_PER_M, &TRIM_PER_M);
+        if (const char* e = dev_env("GT_AI_TUNE")) sscanf(e, "%f,%f,%f", &BRAKE_TRAFFIC, &BRAKE_PER_M, &TRIM_PER_M);
     }
 } tune_init;
 
@@ -111,7 +111,7 @@ inline int16_t r16(uint32_t a) { return (int16_t)mem_r16(a); }
 inline int ncars() { return std::clamp((int)r16(NCARS), 0, MAXCARS); }
 
 bool log_on() {
-    if (!g_log_init) { g_log_init = true; g_log = getenv("GT_AILOG") != nullptr; }
+    if (!g_log_init) { g_log_init = true; g_log = dev_env("GT_AILOG") != nullptr; }
     return g_log;
 }
 
@@ -281,7 +281,7 @@ void plan(CPU* c, int i, uint32_t car) {
             V2 vo = car_vel(o);
             float so = std::sqrt(dot(vo, vo));
             float w = (so < 8.0f || dot(vo, v) < 0.85f * so * speed) ? WIDE_W : CAR_W;
-            static const bool trace = getenv("GT_AILOG") && getenv("GT_AILOG")[0] == '2';
+            static const bool trace = dev_env("GT_AILOG") && dev_env("GT_AILOG")[0] == '2';
             if (trace && along > -6 && along < 40)
                 rt_log(0, "ai: trace clock=%u car %d line=%d sees %d along=%.1f lj=%.2f mylat=%.2f want=%.2f cur=%.2f w=%.1f "
                           "closing=%.1f env=[%.2f,%.2f] state=%d latv=%.1f follow=%.1f",
@@ -533,7 +533,7 @@ extern "C" void hook_ai_corner_speed(CPU* c, RecompFunc orig) {
 // follows line 6 a little slower than the AI. Its inputs go into the pad
 // object (analogue steer / gas / brake), so the replay records them as usual.
 bool gt_ai_autopilot(CPU* c, int& steer, int& gas, int& brake) {
-    static const bool on = getenv("GT_AUTOPILOT") != nullptr;
+    static const bool on = dev_env("GT_AUTOPILOT") != nullptr;
     if (!on || mem_r32(RACE_CLOCK) == 0) return false;
     uint32_t car = car_addr(0);
     V2 p = car_pos(car), v = car_vel(car);
@@ -541,7 +541,7 @@ bool gt_ai_autopilot(CPU* c, int& steer, int& gas, int& brake) {
     int32_t prog = r32(car + 1804);
     // debug: GT_AUTOPILOT_LINE=3 races one lap, then takes line 3 into the pit
     // lane and line 4 along it, then races on (GT_AUTOPILOT_LINE=n: line n throughout)
-    static const int want = [] { const char* e = getenv("GT_AUTOPILOT_LINE"); return e ? atoi(e) : 6; }();
+    static const int want = [] { const char* e = dev_env("GT_AUTOPILOT_LINE"); return e ? atoi(e) : 6; }();
     int line = want == 3 ? 0 : want;
     if (want == 3) {
         static int phase = 0;   // 0 racing, 1 line 3, 2 line 4, 3 done

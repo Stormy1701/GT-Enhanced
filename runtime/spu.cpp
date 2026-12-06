@@ -269,7 +269,7 @@ void spu_tick_frame() {
     out.assign((size_t)n * 2, 0);
     cd.assign((size_t)n * 2, 0);
     cdrom_audio_mix(cd.data(), n);
-    static const char* solo = getenv("GT_AUDIO_SOLO");   // debug: "spu" or "cd"
+    static const char* solo = dev_env("GT_AUDIO_SOLO");   // debug: "spu" or "cd"
     bool enabled = (spucnt & 0x8000) && !(solo && solo[0] == 'c'), unmuted = spucnt & 0x4000;
     int32_t mvl = volume(regs[0x180 >> 1]), mvr = volume(regs[0x182 >> 1]);
     int32_t cvl = (int16_t)regs[0x1B0 >> 1], cvr = (int16_t)regs[0x1B2 >> 1];

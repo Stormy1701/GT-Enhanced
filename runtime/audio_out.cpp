@@ -55,52 +55,11 @@ void wo_open() {
     for (auto& h : hdr) h.dwFlags = WHDR_DONE;
 }
 #endif
-// Trophy chime: two bell notes (E6 then B6) with a soft octave partial,
-// synthesised once at 44.1 kHz and mixed over the game's output.
-std::vector<int16_t> chime;
-std::atomic<int> chime_pos{-1};
-
-void chime_build() {
-    if (!chime.empty()) return;
-    const double rate = 44100.0, two_pi = 6.283185307179586;
-    const int n = (int)(rate * 1.1);
-    chime.assign((size_t)n, 0);
-    struct Note { double t0, f; };
-    const Note notes[] = {{0.0, 1318.5}, {0.11, 1975.5}};
-    for (int i = 0; i < n; i++) {
-        double t = i / rate, v = 0;
-        for (const Note& nt : notes) {
-            double u = t - nt.t0;
-            if (u < 0) continue;
-            double env = std::min(1.0, u / 0.004) * std::exp(-u * 4.5);
-            v += env * (std::sin(two_pi * nt.f * u) + 0.35 * std::sin(two_pi * nt.f * 2.0 * u) * std::exp(-u * 6.0));
-        }
-        chime[(size_t)i] = (int16_t)std::lround(std::clamp(v * 0.22, -1.0, 1.0) * 32767.0);
-    }
-}
-
-void chime_mix(int16_t* stereo, int frames) {
-    int p = chime_pos.load();
-    if (p < 0) return;
-    int n = (int)chime.size();
-    for (int i = 0; i < frames && p < n; i++, p++)
-        for (int c = 0; c < 2; c++)
-            stereo[i * 2 + c] = (int16_t)std::clamp(stereo[i * 2 + c] + chime[(size_t)p], -32768, 32767);
-    chime_pos.store(p >= n ? -1 : p);
-}
 }  // namespace
-
-void host_audio_chime() {
-    chime_build();
-    chime_pos.store(0);
-}
 
 void host_audio_push(const int16_t* in, int frames) {
     if (frames <= 0) return;
-    static std::vector<int16_t> mixed;
-    mixed.assign(in, in + frames * 2);
-    chime_mix(mixed.data(), frames);
-    const int16_t* stereo = mixed.data();
+    const int16_t* stereo = in;
     if (!g_record_wav.empty()) {
         if (!wav) {
             wav = fopen(g_record_wav.c_str(), "wb");

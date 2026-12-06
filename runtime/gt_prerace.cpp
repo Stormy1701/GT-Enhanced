@@ -324,7 +324,7 @@ extern "C" void hook_parts_table(CPU* c, RecompFunc orig) {
             uint32_t ti = mem_r32(tabs + 4u * (uint32_t)i);
             t.cats.push_back((ti >> 24) == 0x80 ? ram_str(mem_r32(ti + 8)) : std::string());
         }
-        static const bool mlog = getenv("GT_MENULOG") != nullptr;
+        static const bool mlog = dev_env("GT_MENULOG") != nullptr;
         if (mlog) {
             static std::string last;
             std::string l = "table " + t.title + " / " + t.header + " cur=" + std::to_string(t.cur) + (t.row_mode ? " rows" : " cats") +
@@ -356,7 +356,7 @@ extern "C" void hook_parts_slider(CPU* c, RecompFunc orig) {
         sl.unit = mem_r8(it + 11) >> 4;
         sl.off = (int16_t)mem_r16(it + 12);
         sl.sel = mem_r32(c->r[29] + 20) != 0;
-        static const bool mlog = getenv("GT_MENULOG") != nullptr;
+        static const bool mlog = dev_env("GT_MENULOG") != nullptr;
         if (mlog) {
             static std::string last;
             char b[200];

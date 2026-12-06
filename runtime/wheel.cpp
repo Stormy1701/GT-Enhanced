@@ -483,7 +483,7 @@ void wheel_ffb(const WheelFfb& f) {
     set_condition(fx_damper, damper * gain, ffb.last_damper);
     set_condition(fx_friction, friction * gain, ffb.last_friction);
     set_periodic(shake * gain, period);
-    static const bool log = getenv("GT_FFBLOG") != nullptr;
+    static const bool log = dev_env("GT_FFBLOG") != nullptr;
     static unsigned n;
     if (log && f.driving && n++ % 6 == 0)
         rt_log(0, "wheel ffb: force=%.3f align=%.3f jolt=%.2f spring=%.2f damper=%.2f friction=%.2f shake=%.2f", force,

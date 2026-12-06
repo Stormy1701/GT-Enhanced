@@ -25,7 +25,7 @@
 // Settings take effect at once (resolution at the next start) and are written
 // to gtrecomp.ini as they change. Game Settings also has Original Game (every
 // enhancement off, from the next start: Restart Now relaunches) and Quit
-// Game; the last page lists the trophies.
+// Game.
 #include "rt.h"
 #include "front_end.h"
 #include <algorithm>
@@ -67,7 +67,6 @@ void host_request_quit();
 bool host_restart_game();
 void fe_play_se(int id);   // custom_race.cpp: one of the game's menu sounds (0x8001409c)
 extern bool g_pause_restart;
-#include "trophies.h"
 
 namespace {
 
@@ -524,7 +523,6 @@ void build_pages() {
                                 {"As Earned", "All Open"}, [] { return g_cfg.unlock_all_tracks ? 1 : 0; }, [](int v) {
                                     g_cfg.unlock_all_tracks = v != 0;
                                     put("game", "unlock_all", b01(v));
-                                    if (config_int("dev.unlock_all_tracks", 0)) put("dev", "unlock_all_tracks", "0");
                                 })));
         p.rows.push_back(enh(flag("Extra Courses", "Special Stage Route 11, Autumn Ring Mini and Sunset Coast Road in Arcade Mode.",
                               "Off", "On", &g_cfg.arcade_extra, "game", "arcade_extra_courses")));
@@ -697,20 +695,6 @@ void build_pages() {
             int def = s.def, mx = s.max;
             r.get = [key, def, mx] { return std::clamp(config_int(key, def), 0, mx); };
             r.set = [key](int v) { put("wheel", key + 6, std::to_string(v)); };
-            p.rows.push_back(r);
-        }
-        g_pages.push_back(std::move(p));
-    }
-    {   // ---- trophies (what the old pop-up menu showed)
-        Page p{"Trophies", ""};
-        p.blurb_fn = [] {
-            return std::to_string(trophy_count()) + " of " + std::to_string(trophy_list().size()) + " trophies unlocked.";
-        };
-        for (const Trophy& t : trophy_list()) {
-            Row r{ACTION, t.name, t.desc};
-            const char* id = t.id;
-            r.value = [id] { return std::string(trophy_unlocked(id) ? "Unlocked" : "Locked"); };
-            r.value_x = 250;
             p.rows.push_back(r);
         }
         g_pages.push_back(std::move(p));

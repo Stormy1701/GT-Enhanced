@@ -593,7 +593,7 @@ void gte_stats_dump() {
 #ifdef RT_WATCH
 #include <map>
 static void gte_profile(CPU* c, uint32_t op) {
-    static const char* e = getenv("GT_GTEPROF");
+    static const char* e = dev_env("GT_GTEPROF");
     if (!e) return;
     static uint64_t f0 = strtoull(e, nullptr, 10);
     static std::map<uint64_t, uint32_t> h;
