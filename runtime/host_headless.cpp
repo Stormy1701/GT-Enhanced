@@ -67,6 +67,8 @@ void headless_frame() {
     frame_no++;
     void trophies_tick();
     trophies_tick();
+    void debug_menu_tick();
+    debug_menu_tick();   // GT_DEBUG_PROGRESS (before autosave looks at the block)
     void autosave_tick();
     autosave_tick();
     // Debug: GT_RAMDUMP=F1,F2,... writes main RAM to ram_<F>.bin at those frames.
