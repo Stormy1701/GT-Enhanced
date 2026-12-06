@@ -676,6 +676,10 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     extern float g_wheel_steer;
     g_wheel_active = pedals;
     g_wheel_steer = pedals ? wheel.steer : 0.0f;
+    extern bool g_pad_steer_active;   // gt_controls.cpp: an analogue stick steers the car directly
+    extern float g_pad_steer;
+    g_pad_steer_active = false;
+    g_pad_steer = 0.0f;
     if (!analog) {
         // digital: the left stick works as the d-pad
         float x = binding("steer"), y = binding("steer_y");
@@ -694,6 +698,10 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     };
     auto stick = [](float v) { return (uint8_t)std::clamp((int)std::lround(128.0f + v * 127.5f), 0, 255); };
     float lx = shape(binding("steer")), ly = shape(binding("steer_y"));
+    // The stick steers the car directly too (gt_controls.cpp): the game's own
+    // decoder would add a 29% dead zone of its own on top of this one.
+    g_pad_steer_active = true;
+    g_pad_steer = lx;
     // a wheel steers directly: no dead zone or curve
     if (wheel.connected && std::fabs(wheel.steer) > std::fabs(lx)) lx = wheel.steer;
     // With analog_triggers the right stick goes to the game as it is (for a

@@ -32,6 +32,8 @@ bool gt_ai_autopilot(CPU* c, int& steer, int& gas, int& brake);   // gt_ai.cpp (
 float g_trig_gas = 0, g_trig_brake = 0;   // host gas / brake travel 0..1 (input.cpp)
 bool g_wheel_active = false;              // a racing wheel is connected (input.cpp)
 float g_wheel_steer = 0;                  // its steering -1..1, + = right
+bool g_pad_steer_active = false;          // an analogue pad is steering (input.cpp)
+float g_pad_steer = 0;                    // its stick, dead zone + curve applied, -1..1, + = right
 
 namespace {
 constexpr uint32_t PAD_PORT1 = 0x800BC1F0u;
@@ -117,9 +119,11 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
     if (pad == PAD_PORT1 && src == 1) {
         ctrl_vblank = c->cycles / CYCLES_PER_FRAME;
         int ap_steer, ap_gas, ap_brake;
+        bool forced = false;   // a debug driver set the steering itself
         if (gt_ai_autopilot(c, ap_steer, ap_gas, ap_brake)) {   // debug: GT_AUTOPILOT (gt_ai.cpp)
             mem_w8(pad + 82, (uint8_t)(mem_r8(pad + 82) | 0x07));
             mem_w8(pad + 83, (uint8_t)(int8_t)ap_steer);
+            forced = true;
             mem_w8(pad + 84, (uint8_t)ap_gas);
             mem_w8(pad + 85, (uint8_t)ap_brake);
             mem_w16(pad + 80, mem_r16(pad + 80) & ~0x000Fu);
@@ -131,6 +135,7 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
         if (fs && sscanf(fs, "%llu,%d", &f0, &st) == 2 && ctrl_vblank >= f0) {
             mem_w8(pad + 82, (uint8_t)(mem_r8(pad + 82) | 0x01));
             mem_w8(pad + 83, (uint8_t)(int8_t)std::clamp(st, -128, 127));
+            forced = true;
             mem_w16(pad + 80, mem_r16(pad + 80) & ~0x0003u);
         }
         // A racing wheel steers whatever the game's controller option says. The
@@ -143,11 +148,16 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
         // control flag 0x08 clear), so a quarter turn of the rim gave 6% lock
         // and the centre felt dead. The wheel is sent as the square root, so
         // the rim's angle comes out as the same fraction of the car's lock.
-        if (g_wheel_active) {
+        // An analogue pad's stick goes the same way: the decoder's own table
+        // (0x8008F8C8: centre 128, dead 37, range 120) ignored the first 29% of
+        // the stick, so the cockpit wheel turned while the car did not.
+        if (g_wheel_active || g_pad_steer_active) {
             uint8_t flags = mem_r8(pad + 82);
             uint16_t btn = mem_r16(pad + 80);
-            int cur = (flags & 0x01) ? (int8_t)mem_r8(pad + 83) : (btn & 0x01) ? -64 : (btn & 0x02) ? 64 : 0;
-            float ws = std::copysign(std::sqrt(std::min(1.0f, std::fabs(g_wheel_steer))), g_wheel_steer);
+            // the d-pad still steers; the decoder's dead-zoned stick value is replaced
+            int cur = forced ? (int8_t)mem_r8(pad + 83) : (btn & 0x01) ? -64 : (btn & 0x02) ? 64 : 0;
+            float s = std::fabs(g_wheel_steer) > std::fabs(g_pad_steer) ? g_wheel_steer : g_pad_steer;
+            float ws = std::copysign(std::sqrt(std::min(1.0f, std::fabs(s))), s);
             int w = std::clamp((int)std::lround(ws * 64.0f), -64, 64);
             mem_w8(pad + 83, (uint8_t)(int8_t)(std::abs(w) >= std::abs(cur) ? w : cur));
             mem_w8(pad + 82, (uint8_t)(flags | 0x01));
@@ -202,7 +212,9 @@ CarTelemetry gt_car_telemetry() {
     uint16_t btn = mem_r16(PAD_PORT1 + 80);
     t.gas = (flags & 0x02) ? (mem_r8(PAD_PORT1 + 84) & 15) / 15.0f : (btn & 0x04) ? 1.0f : 0.0f;
     t.brake = (flags & 0x04) ? (mem_r8(PAD_PORT1 + 85) & 15) / 15.0f : (btn & 0x08) ? 1.0f : 0.0f;
-    t.steer = (flags & 0x01) ? (int8_t)mem_r8(PAD_PORT1 + 83) / 64.0f : (btn & 0x01) ? -1.0f : (btn & 0x02) ? 1.0f : 0.0f;
+    // the car squares an analogue steer (0x80065488): show the lock it applies
+    float sv = std::clamp((int8_t)mem_r8(PAD_PORT1 + 83) / 64.0f, -1.0f, 1.0f);
+    t.steer = (flags & 0x01) ? sv * std::fabs(sv) : (btn & 0x01) ? -1.0f : (btn & 0x02) ? 1.0f : 0.0f;
     return t;
 }
 
