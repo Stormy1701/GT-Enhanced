@@ -14,3 +14,4 @@ saves/
 screenshots/
 __pycache__/
 *.pyc
+!docs/screenshots/
