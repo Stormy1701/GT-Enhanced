@@ -1,8 +1,8 @@
-# Gran Turismo Enhanced (static recompilation)
+# GT Enhanced (static recompilation)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Gran Turismo Enhanced** is a native Windows version of *Gran Turismo* (PlayStation, 1997/1998),
+**GT Enhanced** is a native Windows version of *Gran Turismo* (PlayStation, 1997/1998),
 made by statically recompiling the game's original MIPS code to C. The game runs at 1440p and up,
 in true widescreen, with corrected geometry, the whole course drawn to the horizon, a redrawn HD
 HUD, HD skies, redrawn Arcade and Simulation mode screens, an in-car cockpit view, modern
@@ -13,7 +13,7 @@ of it is set from the game's own Options screen.
 on the PlayStation. It is one setting away, and one button press brings you back
 ([see below](#preservation-mode)).
 
-![High Speed Ring in Gran Turismo Enhanced: 16:9, HD HUD, HD sky, whole course drawn](docs/screenshots/race.jpg)
+![High Speed Ring in GT Enhanced: 16:9, HD HUD, HD sky, whole course drawn](docs/screenshots/race.jpg)
 
 > **Bring your own disc.** This project contains no game data and downloads none. It runs from
 > your own copy of the North American disc (**SCUS-94194**, *Gran Turismo (USA) (Rev 1)*) as a
@@ -100,7 +100,7 @@ The program is not code-signed. If Windows SmartScreen says *"Windows protected 
 
 ## Enhanced and original, side by side
 
-*Left: Gran Turismo Enhanced with its defaults (1440p, 16:9, every enhancement on). Right: the
+*Left: GT Enhanced with its defaults (1440p, 16:9, every enhancement on). Right: the
 same moment in [Preservation Mode](#preservation-mode), the game as it was on PS1: 4:3, the
 original HUD and screens, the game's own draw distance and handling. Every enhancement can also
 be turned on or off on its own.*
