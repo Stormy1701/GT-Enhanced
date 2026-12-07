@@ -74,9 +74,31 @@ void orig_panel_build(float u, int W, int H) {
         }
         text(kOrigItems[i], px + 60 * u, y, 26 * u, rgba(255, 255, 255, sel ? 255 : 190), rgba(230, 234, 242, sel ? 255 : 170), -1);
     }
-    const std::string& help = orig.note.empty() ? std::string(kOrigHelp[orig.cur]) : orig.note;
-    text(help, px + 48 * u, py + ph - 78 * u, 18 * u, orig.note.empty() ? rgba(190, 196, 210) : rgba(255, 120, 110),
-         orig.note.empty() ? rgba(170, 176, 190) : rgba(255, 120, 110), -1);
+    // help line, word-wrapped to the panel's width (the last line sits above the prompts)
+    const std::string help = orig.note.empty() ? std::string(kOrigHelp[orig.cur]) : orig.note;
+    const float help_cap = 18 * u, help_w = pw - 96 * u, help_lh = 26 * u;
+    std::vector<std::string> lines;
+    std::string line;
+    size_t pos = 0;
+    while (pos < help.size()) {
+        size_t sp = help.find(' ', pos);
+        std::string word = help.substr(pos, sp == std::string::npos ? std::string::npos : sp - pos);
+        pos = sp == std::string::npos ? help.size() : sp + 1;
+        std::string trial = line.empty() ? word : line + " " + word;
+        if (!line.empty() && ui_text_width(trial, help_cap) > help_w) {
+            lines.push_back(line);
+            line = word;
+        } else {
+            line = trial;
+        }
+    }
+    if (!line.empty()) lines.push_back(line);
+    float hy = py + ph - 78 * u - (float)(lines.empty() ? 0 : lines.size() - 1) * help_lh;
+    for (const std::string& l : lines) {
+        text(l, px + 48 * u, hy, help_cap, orig.note.empty() ? rgba(190, 196, 210) : rgba(255, 120, 110),
+             orig.note.empty() ? rgba(170, 176, 190) : rgba(255, 120, 110), -1);
+        hy += help_lh;
+    }
     // button prompts, lower right
     float gx = px + pw - 48 * u, gy = py + ph - 34 * u, r = 14 * u;
     auto prompt = [&](int which, const char* label) {
