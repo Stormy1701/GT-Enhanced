@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(gtrecomp VERSION 0.1.0 LANGUAGES C CXX)
+project(gtrecomp VERSION 0.9.0 LANGUAGES C CXX)
 
 set(GT_VERSION_SUFFIX "-dev" CACHE STRING "Appended to the version, e.g. -dev for local builds")
 
