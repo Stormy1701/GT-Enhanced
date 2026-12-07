@@ -38,7 +38,7 @@ interior_x=-0.36         ; its eye point in metres from the car's centre (x righ
 interior_y=1.05
 interior_z=-0.35
 restart_option=1         ; "Restart" in the in-race pause menu (races, time trials, licence tests)
-original_game=0          ; 1 = Original Game: every enhancement off (the game as it was), from the next start
+original_game=0          ; 1 = Preservation Mode: every enhancement off (the game as it was on PS1), from the next start
 
 [update]
 check=1                  ; look for a newer release at startup (the startup window offers it)

@@ -42,7 +42,7 @@ static void usage() {
             "  --prepare             check the disc image and set up the data folder, then exit (RecompLauncher)\n"
             "  --launcher / --no-launcher   show / skip the startup window (disc image, updates)\n"
             "  --data DIR            keep settings, saves, screenshots and the log in DIR\n"
-            "  --original-game       Original Game: every enhancement off\n"
+            "  --preservation        Preservation Mode: every enhancement off (also --original-game)\n"
             "  --original-ai / --original-handling   the game's own opponents / player-car handling\n"
             "  --no-widescreen --no-pgxp --no-filter\n");
 }
@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
         else if (a == "--data") next();  // used above
         else if (a == "--no-full-track") g_cfg.full_track = false;
         else if (a == "--no-full-detail-cars") g_cfg.full_detail_cars = false;
-        else if (a == "--original-game") {   // every enhancement off (Original Game)
+        else if (a == "--preservation" || a == "--original-game") {   // every enhancement off (Preservation Mode)
 #ifndef GT_HEADLESS_ONLY
             void config_original_game(bool);
             config_original_game(true);

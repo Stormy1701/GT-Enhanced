@@ -61,7 +61,7 @@ void orig_panel_build(float u, int W, int H) {
     float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
     add(UiItem::RRECT, px, py, px + pw, py + ph, 18 * u, rgba(30, 33, 44, 250), rgba(14, 16, 22, 250));
     add(UiItem::RECT, px + 18 * u, py + 6 * u, px + pw - 18 * u, py + 10 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
-    text("Original Game", px + 48 * u, py + 56 * u, 34 * u, rgba(255, 255, 255), rgba(255, 214, 170), -1);
+    text("Preservation Mode", px + 48 * u, py + 56 * u, 34 * u, rgba(255, 255, 255), rgba(255, 214, 170), -1);
     text("Every enhancement is off. The game is paused.", px + 48 * u, py + 98 * u, 19 * u, rgba(170, 176, 190),
          rgba(150, 156, 170), -1);
     for (int i = 0; i < 3; i++) {

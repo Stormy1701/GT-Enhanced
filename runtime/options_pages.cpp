@@ -502,16 +502,16 @@ void build_pages() {
         Page p{"Game Settings", "Arcade Mode, the opponents and your car."};
         p.blurb_fn = [] {
             if (original_saved() != g_cfg.original_game)
-                return std::string("Original Game changes when the game restarts: choose Restart Now.");
-            return std::string(g_cfg.original_game ? "Original Game: the game as it was, every enhancement off."
+                return std::string("Preservation Mode changes when the game restarts: choose Restart Now.");
+            return std::string(g_cfg.original_game ? "Preservation Mode: the game as it was on PS1, every enhancement off."
                                                    : "Arcade Mode, the opponents and your car.");
         };
         p.rows.push_back(head("Game Mode", C_HEAD_Y));
-        p.rows.push_back(choice("Original Game",
-                                "On: every enhancement off, the game as it was, its own Options too. Esc / F1 or holding Select brings you back.",
+        p.rows.push_back(choice("Preservation Mode",
+                                "On: every enhancement off, the game as it was on PS1, its own Options too. Esc / F1 or holding Select brings you back.",
                                 {"Off", "On"}, [] { return original_saved() ? 1 : 0; },
                                 [](int v) { put("game", "original_game", b01(v)); }));
-        Row rs{ACTION, "Restart Now", "Start the game again, so the Original Game change takes effect. Progress since the last save is lost."};
+        Row rs{ACTION, "Restart Now", "Start the game again, so the Preservation Mode change takes effect. Progress since the last save is lost."};
         rs.value = [] { return original_saved() != g_cfg.original_game ? std::string("To apply") : std::string(); };
         rs.act = [](int d) {
             if (d == 0 && !host_restart_game()) { g_note = "The game could not be started again."; g_note_until = vblank() + 240; }
