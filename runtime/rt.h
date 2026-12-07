@@ -187,7 +187,6 @@ struct HostConfig {
     // gameplay / controller features (in-game settings menu, [game] and [input])
     int ai_difficulty = 1;        // 0 easy, 1 medium (the game's own), 2 hard
     bool smart_ai = true;         // opponents: varied lines, safer braking, race the player (gt_ai.cpp)
-    bool open_pits = true;        // pit entries open (gt_pits.cpp)
     bool stable_braking = true;   // player's car: braking / lift-off weight shift softened for grip (gt_controls.cpp)
     bool auto_repair = false;     // pit stop repairs every zone at once
     bool autosave = true;         // progress written to the memory card as it changes (autosave.cpp)

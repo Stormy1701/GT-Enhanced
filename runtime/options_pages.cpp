@@ -531,8 +531,6 @@ void build_pages() {
                               "Original", "Smarter", &g_cfg.smart_ai, "game", "smart_ai")));
         p.rows.push_back(enh(flag("Braking", "Stable: no snap when braking or lifting off with the wheel turned.",
                               "Original", "Stable", &g_cfg.stable_braking, "game", "stable_braking")));
-        p.rows.push_back(enh(flag("Pit Lanes", "Open: drive into the pits. Custom Race stops for tyres and fuel.",
-                              "Closed", "Open", &g_cfg.open_pits, "game", "open_pits")));
         p.rows.push_back(enh(choice("Restart", "Restart in the pause menu of races, time trials and licence tests.",
                                 {"Off", "On"}, [] { return g_pause_restart ? 1 : 0; }, [](int v) {
                                     g_pause_restart = v != 0;

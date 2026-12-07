@@ -244,15 +244,6 @@
       "defaults": { "game/stable_braking": "1" }
     },
     {
-      "id": "open_pits", "label": "Open pit lanes", "group": "Game",
-      "help": "Drive into the pits; Custom Race stops for tyres and fuel.",
-      "choices": [
-        { "label": "On", "set": { "game/open_pits": "1" } },
-        { "label": "Off", "set": { "game/open_pits": "0" } }
-      ],
-      "defaults": { "game/open_pits": "1" }
-    },
-    {
       "id": "intro", "label": "Intro movie", "group": "Game",
       "choices": [
         { "label": "Play it", "set": { "game/skip_intro": "0" } },

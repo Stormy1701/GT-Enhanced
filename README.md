@@ -40,9 +40,8 @@ start to finish.
   gauges and a steering wheel.
 - **Controllers:** Xbox, DualSense and DualShock 4 pads with analogue gas and brake on the
   triggers, DualSense adaptive triggers, and DirectInput racing wheels with force feedback.
-- **Gameplay:** Custom Race, four extra Arcade courses, smarter opponents, stable braking, open
-  pit lanes with pit stops, Restart in the pause menu, autosave, garage sorting and dealer test
-  drives.
+- **Gameplay:** Custom Race, four extra Arcade courses, smarter opponents, stable braking,
+  Restart in the pause menu, autosave, garage sorting and dealer test drives.
 - **Preservation Mode:** the original PS1 game, with every enhancement off.
 - **RecompLauncher:** install, check your disc and update from
   [RecompLauncher](https://recomplauncher.com). Texture packs are supported.
@@ -131,12 +130,11 @@ be turned on or off on its own.*
 | | Gas and brake each on its own analogue trigger | `analog_triggers` |
 | | DualSense adaptive triggers | `trigger_effects` |
 | | Racing wheels with force feedback | Options > Racing Wheel |
-| Gameplay | Custom Race: any car, any course, laps, tyre wear and fuel | Arcade menu |
+| Gameplay | Custom Race: any car, any course, any number of laps | Arcade menu |
 | | Four extra Arcade courses | `arcade_extra_courses` |
 | | Every Arcade course and maker open, without changing your save | `unlock_all` |
 | | Smarter opponents | `smart_ai` |
 | | Stable braking | `stable_braking` |
-| | Open pit lanes and pit stops | `open_pits` |
 | | Restart in the pause menu | `restart_option` |
 | | Autosave | `autosave` |
 | The original game | Preservation Mode: every enhancement off | `original_game` |
@@ -151,7 +149,7 @@ Preservation Mode is the game as it was on the PlayStation. Every enhancement is
   wobbling polygons and affine textures;
 - the original HUD, title, menus, Simulation mode screens and Options screen, with none of the
   HD artwork and no texture packs;
-- the original opponents, handling, pit entries, course list and unlock rules, and the game's
+- the original opponents, handling, course list and unlock rules, and the game's
   own memory card saves, with no autosave;
 - the game's own speed units (mph) and controls, with no analogue trigger split or adaptive
   trigger effects.
@@ -292,10 +290,9 @@ All of these are on the Options screen's **Game Settings** page (and in `gtrecom
 one is off in Preservation Mode.
 
 - **Custom Race** (third in the Arcade menu): any road car or race car on any of 22 circuits
-  (every venue forwards and reversed, the Test Course and Sunset Coast Road), 1-50 laps, tyre
-  wear and fuel (off / normal / fast), automatic or manual, and opponents picked by power to
-  weight (Easy slower, Matched equal, Hard quicker). Tyres are shown under the lap times and fuel
-  as a gauge by the rev counter.
+  (every venue forwards and reversed, the Test Course and Sunset Coast Road), 1-50 laps, any
+  colour the car comes in, automatic or manual, and opponents picked by power to weight (Easy
+  slower, Matched equal, Hard quicker).
 - **Extra Arcade courses** (`arcade_extra_courses=1`): four courses the disc carries but the
   Arcade never offers: Special Stage Route 11, Autumn Ring Mini, Sunset Coast Road (a seaside
   loop at sunset that no menu names) and the Test Course. Their records are kept in their own
@@ -309,9 +306,6 @@ one is off in Preservation Mode.
 - **Stable braking** (`stable_braking=1`): braking or lifting off with the wheel turned no longer
   snaps your car round. The game moved about a third of the rear's grip to the front under
   braking; that shift is halved for your car. Straight-line braking is unchanged.
-- **Open pit lanes** (`open_pits=1`): the pit lanes the courses already have are opened. In
-  Custom Race with tyre wear or fuel, you and the opponents pit for fresh tyres and fuel: a pit
-  limiter, a stop at your box, and the crew's time shown under the gauges.
 - **Restart** (`restart_option=1`): "Restart" in the in-race pause menu for races, time trials
   and licence tests.
 - **Autosave** (`autosave=1`): the save on memory card slot 1 is written as soon as your progress
@@ -393,7 +387,7 @@ listed in `gtrecomp.log` with its image count.
 | `--data <folder>` | Keep the settings, saves, screenshots and log in this folder |
 | `--preservation` | Preservation Mode for this run (`--original-game` also works) |
 | `--launcher` / `--no-launcher` | Show / skip the startup window |
-| `--original-ai`, `--original-handling`, `--closed-pits`, `--no-extra-courses` | The game's own opponents, handling, pit entries or course list for this run |
+| `--original-ai`, `--original-handling`, `--no-extra-courses` | The game's own opponents, handling or course list for this run |
 | `--no-widescreen`, `--no-pgxp`, `--no-filter`, `--no-full-track` | Turn an enhancement off for this run |
 | `--skip-fmv` / `--play-fmv` | Skip or play the intro movie |
 

@@ -856,47 +856,6 @@ void tach(std::vector<UiItem>& out, const Tach& t, float ox, float oy, float s) 
     out.push_back(std::move(nd));
 }
 
-// Fuel gauge left of the tachometer (native coords about the dial's box at
-// t.x, t.y; the dial reaches 3 px left of t.x): ten segments in a black
-// box, F at the top and E at the bottom, red once below 15%.
-void fuel_gauge(std::vector<UiItem>& out, const Tach& t, float ox, float oy, float s, int pct) {
-    float feather = std::max(1.0f, 0.35f * s);
-    float x0 = ox + (t.x - 13.0f) * s, x1 = ox + (t.x - 7.0f) * s;
-    float y0 = oy + (t.y + 14.0f) * s, y1 = oy + (t.y + 64.0f) * s;
-    auto rect = [&](float a, float b, float c, float d, uint32_t c0, uint32_t c1) {
-        UiItem it;
-        it.kind = UiItem::RECT;
-        it.x0 = a; it.y0 = b; it.x1 = c; it.y1 = d; it.c0 = c0; it.c1 = c1;
-        out.push_back(it);
-    };
-    auto label = [&](const char* txt, float x, float y, float cap, uint32_t c0, uint32_t c1) {
-        UiItem it;
-        it.kind = UiItem::TEXT;
-        it.x0 = x; it.y0 = y; it.r = cap * s; it.align = 0;
-        it.c0 = c0; it.c1 = c1; it.outline = 0.85f * s; it.oc = BLACK;
-        it.text = txt;
-        out.push_back(it);
-    };
-    rect(x0 - 1.2f * s, y0 - 1.2f * s, x1 + 1.2f * s, y1 + 1.2f * s, rgba(0, 0, 0, 235), rgba(0, 0, 0, 235));
-    const int N = 10;
-    float gap = 0.8f * s, h = (y1 - y0 - gap * (N - 1)) / N;
-    bool low = pct < 15;
-    float v = std::clamp(pct / 100.0f, 0.0f, 1.0f) * N;
-    for (int i = 0; i < N; i++) {   // from the bottom up
-        float b = y1 - i * (h + gap), a = b - h;
-        rect(x0, a, x1, b, rgba(48, 48, 48, 255), rgba(36, 36, 36, 255));
-        float fill = std::clamp(v - i, 0.0f, 1.0f);
-        if (fill <= 0) continue;
-        uint32_t c0 = low ? rgba(255, 70, 50) : ORANGE_T, c1 = low ? rgba(200, 40, 30) : ORANGE_B;
-        rect(x0, b - h * fill, x1, b, c0, c1);
-    }
-    (void)feather;
-    float cx = (x0 + x1) * 0.5f;
-    label("F", cx, y0 - 5.5f * s, 5.0f, WHITE, WHITE_B);
-    label("E", cx, y1 + 5.5f * s, 5.0f, low ? rgba(255, 70, 50) : WHITE, low ? rgba(200, 40, 30) : WHITE_B);
-    label("FUEL", cx, y1 + 12.5f * s, 4.2f, ORANGE_T, ORANGE_B);
-}
-
 // The tyre graphic's colour for a wear byte, as 0x8002C8AC makes it (v x 4):
 // black below -64, blue -> green (cold, new) up to 0, green -> yellow up
 // to 64, yellow -> red at 127 (worn out).
@@ -1172,51 +1131,6 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
     }
     if (f.tach.on) tach(out, f.tach, origin(f.tach.x), vy, s);
     if (f.tyres.on) tyre_graphic(out, f.tyres, origin(f.tyres.x), vy, s);
-    // Custom Race with fuel: a fuel gauge standing at the rev counter's left
-    if (f.tach.on) {
-        int custom_race_fuel_percent();
-        int fuel = custom_race_fuel_percent();
-        if (fuel >= 0) fuel_gauge(out, f.tach, origin(f.tach.x), vy, s, fuel);
-    }
-    // Custom Race with tyre wear: the player's tyres, under the lap times
-    int custom_race_tyre_percent();
-    int custom_race_fuel_percent();
-    int pct = custom_race_tyre_percent(), fuel = custom_race_fuel_percent();
-    if ((pct >= 0 || fuel >= 0) && f.tach.on) {
-        float nx = 16.0f + (float)edge_shift(16);
-        auto label = [&](const std::string& t, float x, uint32_t c0, uint32_t c1) {
-            UiItem it;
-            it.kind = UiItem::TEXT;
-            it.x0 = origin(nx) + x * s;
-            it.y0 = vy + 128.0f * s;
-            it.r = 6.8f * s;
-            it.align = -1;
-            it.c0 = c0;
-            it.c1 = c1;
-            it.outline = 0.85f * s;
-            it.oc = BLACK;
-            it.text = t;
-            out.push_back(it);
-        };
-        float x = nx;
-        auto gauge = [&](const char* name, int v, int low, float w) {
-            bool lo = v < low;
-            label(name, x, ORANGE_T, ORANGE_B);
-            label(std::to_string(v) + "%", x + w, lo ? rgba(255, 70, 50) : WHITE, lo ? rgba(200, 40, 30) : WHITE_B);
-            x += w + 28.0f;
-        };
-        if (pct >= 0) gauge("Tyres", pct, 40, 34.0f);
-        // a pit stop: the crew's work counting down, then a moment of "pit stop done"
-        double custom_race_pit_status();
-        double ps = custom_race_pit_status();
-        if (ps > 0) {
-            char b[32];
-            snprintf(b, sizeof b, "Pit stop  %.1f", ps);
-            label(b, x, ORANGE_T, ORANGE_B);
-        } else if (ps == 0) {
-            label(pct >= 0 ? "New tyres" : "Tank full", x, WHITE, WHITE_B);
-        }
-    }
     // Licence test: the gold / silver / bronze target times in the bottom
     // left, each behind the licence screens' trophy in its metal, in the HUD's orange.
     if (lic_targets[2] && f.tach.on) {

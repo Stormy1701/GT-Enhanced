@@ -34,7 +34,7 @@ DUMP = 9000
 
 
 def run(course, idx, work):
-    env = dict(os.environ, GT_CUSTOM="213,%d,1,0,1,0,0" % idx, GT_RAMDUMP=str(DUMP))
+    env = dict(os.environ, GT_CUSTOM="213,%d,1,1,0" % idx, GT_RAMDUMP=str(DUMP))
     subprocess.run([HEADLESS, "--headless", "--frames", str(DUMP + 2), "--press", PRESS], cwd=work, env=env,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     path = os.path.join(work, "ram_%05d.bin" % DUMP)

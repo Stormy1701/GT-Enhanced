@@ -1469,7 +1469,6 @@ void fe_loading_screen(FeCanvas& c, const std::string& kicker, const std::string
         "Wide in, tight at the apex, wide out: the fastest line is the longest straight.",
         "Easy on the throttle out of slow corners, or the rear steps out.",
         "A late apex sets up the next straight; an early one runs you wide.",
-        "Worn tyres slide sooner: with tyre wear on, ease off in the corners late in a long race.",
         "Race cars only meet race cars in Custom Race. Their wheels are made for racing too.",
         "Slipstream a faster car down the straight, then pull out before the braking zone.",
         "Look where you want to go, not at the wall.",

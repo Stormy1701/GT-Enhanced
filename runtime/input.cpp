@@ -31,7 +31,6 @@ arcade_extra_courses=1   ; Arcade courses 9-11: Special Stage Route 11, Autumn R
 autosave=1               ; write the memory card save as progress is made, with a "Progress saved" card
 smart_ai=1               ; opponents spread over the road, brake safer and race you (pass, leave room, defend); 0 = the game's own
 unlock_all=1             ; Arcade: every course and every maker's cars open (the memory card save is not changed)
-open_pits=1              ; pit lanes open in every race, pit stops for fresh tyres in Custom Race; 0 = the game's closed pit entries
 stable_braking=1         ; your car no longer snaps round when you brake or lift off with the wheel turned; 0 = the game's own
 interior_view=1          ; the in-car camera (R1 by default) sits in the driver's seat, with a cockpit
 interior_x=-0.36         ; its eye point in metres from the car's centre (x right, y up, z forward): the driver's seat
@@ -335,7 +334,6 @@ void config_load(const std::string& path) {
     g_cfg.auto_repair = getf("game.auto_repair", 0) != 0;
     g_cfg.smart_ai = getf("game.smart_ai", 1) != 0;
     g_cfg.stable_braking = getf("game.stable_braking", 1) != 0;
-    g_cfg.open_pits = getf("game.open_pits", 1) != 0;
     g_cfg.autosave = getf("game.autosave", 1) != 0;
     g_cfg.speed_kph = get("game.speed_units", "kph") != "mph";
     g_cfg.full_detail_cars = getf("video.full_detail_cars", 1) != 0;
@@ -368,7 +366,7 @@ void config_original_game(bool on) {
     g_cfg.widescreen = g_cfg.pgxp = g_cfg.texture_filter = g_cfg.full_track = false;
     g_cfg.draw_distance = 1.0f;
     g_cfg.unlock_all_tracks = g_cfg.arcade_extra = false;
-    g_cfg.smart_ai = g_cfg.stable_braking = g_cfg.open_pits = g_cfg.auto_repair = false;
+    g_cfg.smart_ai = g_cfg.stable_braking = g_cfg.auto_repair = false;
     g_cfg.autosave = false;
     g_cfg.speed_kph = false;   // the game's own mph
     g_cfg.full_detail_cars = g_cfg.full_mirror = g_cfg.hd_sky = g_cfg.hd_hills = false;
