@@ -508,7 +508,7 @@ void build_pages() {
         };
         p.rows.push_back(head("Game Mode", C_HEAD_Y));
         p.rows.push_back(choice("Original Game",
-                                "On: every enhancement off, the game as it was. Controls, resolution and window stay. From the next start.",
+                                "On: every enhancement off, the game as it was, its own Options too. Esc / F1 or holding Select brings you back.",
                                 {"Off", "On"}, [] { return original_saved() ? 1 : 0; },
                                 [](int v) { put("game", "original_game", b01(v)); }));
         Row rs{ACTION, "Restart Now", "Start the game again, so the Original Game change takes effect. Progress since the last save is lost."};
@@ -907,7 +907,7 @@ void hide_game_pages() {
 bool options_pages_active() { return g_page >= 0 && on_options(); }
 
 bool options_pages_pad(uint8_t& lo, uint8_t& hi) {
-    if (g_cfg.headless) return false;
+    if (g_cfg.headless || g_cfg.original_game) return false;   // Original Game: the game's own Options
     if (!on_options()) {
         if (g_page >= 0 || g_inj.btn || g_leave.page >= 0) reset_state();
         g_prev = 0;

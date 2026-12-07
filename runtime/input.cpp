@@ -620,6 +620,8 @@ void input_menu_state(MenuInput& m) {
     m.accept = edge(XINPUT_GAMEPAD_A) | key(4, VK_RETURN) | key(5, VK_SPACE);
     m.back = edge(XINPUT_GAMEPAD_B) | key(6, VK_BACK);
     m.toggle = edge(XINPUT_GAMEPAD_BACK) || kb_toggle;
+    m.key_toggle = kb_toggle;
+    m.select_held = (g.wButtons & XINPUT_GAMEPAD_BACK) != 0;
     kb_toggle = false;
     last = g;
 }

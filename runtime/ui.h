@@ -13,7 +13,13 @@ void ui_output_size(int& w, int& h);
 // Edge-triggered menu navigation (runtime screens such as Custom Race).
 struct MenuInput {
     bool up, down, left, right, accept, back, toggle;   // toggle: the pad's View / Esc / F1
+    bool key_toggle;    // Esc / F1 alone
+    bool select_held;   // the pad's View / Select (or a wheel button mapped to it) is down
 };
+// Original Game's panel (Esc / F1, or Select held): back to the enhanced game,
+// Quit Game. The game is paused while it is up (host_win32.cpp).
+bool original_panel_update(const MenuInput& in);   // true while it is open
+bool original_panel_open();
 void ui_overlay_build();                   // fills g_ui: toasts, the autosave card (ingame_menu.cpp)
 // ---- Custom Race screen (custom_race.cpp) ----
 bool custom_race_panel_open();

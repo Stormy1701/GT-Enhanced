@@ -192,16 +192,9 @@ int detect_base() {
     static const bool on = config_int("video.front_end", 1) != 0 && config_int("video.menu_art", 1) != 0;
 #endif
     if (g_cfg.headless) return FE_NONE;
-    if (g_cfg.original_game) {
-        // Original Game: the game's own screens, but for Options, whose extra
-        // pages (where Original Game is switched off) are drawn by the redraw.
-        if (!on || strcmp(module(), "gtos") != 0) return FE_NONE;
-        uint32_t ctx = mem_r32(OS_CTX_PTR);
-        if (!ram_ptr(ctx)) return FE_NONE;
-        int depth = (int8_t)mem_r8(ctx + 256);
-        if (depth < 1 || depth > 15) return FE_NONE;
-        return mem_r32(ctx + 192 + 4 * (uint32_t)depth) == SCR_OPTIONS ? FE_TEXTSCR : FE_NONE;
-    }
+    // Original Game: every screen is the game's own, Options included (the way
+    // back is the runtime's panel, ingame_menu.cpp)
+    if (g_cfg.original_game) return FE_NONE;
     if (custom_race_panel_open() || custom_race_starting()) return FE_CUSTOM;   // always in the new style
     if (loading_now() && (on || custom_race_active())) return FE_LOADING;
     if (!on) return FE_NONE;

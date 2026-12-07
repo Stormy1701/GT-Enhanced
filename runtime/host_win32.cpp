@@ -161,6 +161,13 @@ bool host_restart_game() {
     wchar_t exe[MAX_PATH];
     if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
     std::wstring cmd = GetCommandLineW();
+    // the ini's game.original_game picks the mode of the new copy
+    static const std::wstring kOrig = L" --original-game";
+    for (size_t p; (p = cmd.find(kOrig)) != std::wstring::npos;) {
+        size_t e = p + kOrig.size();
+        if (e < cmd.size() && cmd[e] != L' ' && cmd[e] != L'\t') break;
+        cmd.erase(p, kOrig.size());
+    }
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
@@ -225,6 +232,39 @@ void controller_feedback() {
     wheel_ffb(f);
 }
 
+// Original Game's panel (ingame_menu.cpp): the game is paused under it, the
+// last frame shown again with the panel on top.
+void run_original_panel() {
+    TriggerFx off;
+    input_set_rumble(0, 0, off, off, 0x0060FF);
+    wheel_ffb(WheelFfb{});
+    input_suppress_until_release();   // the press that opened it
+    bool first = true;
+    while (original_panel_open() && !quit) {
+        MSG msg;
+        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+        input_poll();
+        MenuInput mi{};
+        input_menu_state(mi);
+        if (first) mi = MenuInput{};   // its own press is not a choice
+        // Debug: GT_ORIG_PANEL=F opens the panel at frame F, saves orig_panel.bmp and closes it.
+        static const bool shot = dev_env("GT_ORIG_PANEL") != nullptr;
+        if (shot && first) { g_capture_path = "orig_panel.bmp"; g_capture_next = true; }
+        else if (shot) mi = MenuInput{}, mi.back = true;
+        first = false;
+        original_panel_update(mi);
+        ui_overlay_build();
+        ui_redraw();
+        Sleep(15);
+    }
+    input_suppress_until_release();   // the buttons that closed it
+    ui_overlay_build();
+    QueryPerformanceCounter(&next_frame);
+}
+
 // The Custom Race screen: the game runs on under it (its music too), so the
 // screen takes the menu input once a frame instead of the game.
 void custom_race_frame(const MenuInput& mi) {
@@ -278,6 +318,8 @@ void host_frame(bool) {
         input_menu_state(mi);
         custom_race_frame(mi);
         options_pages_frame();
+        if (const char* f = dev_env("GT_ORIG_PANEL"); f && frames == (uint64_t)atoi(f)) mi.key_toggle = true;
+        if (original_panel_update(mi)) run_original_panel();
     }
     controller_feedback();
     ui_toast_tick();

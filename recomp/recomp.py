@@ -149,12 +149,10 @@ HOOKS = {
 }
 
 # Hooks that still run in Original Game mode (every other hook then calls the
-# game's own function): the Options screen keeps the runtime's pages, which is
-# where Original Game is switched off again.
-KEEP_IN_ORIGINAL = {
-    "hook_front_text",     # the Options screen's strings, for its redraw
-    "hook_options_input",  # the runtime pages' sounds
-}
+# game's own function). None: even the Options screen is the game's own; the
+# way back to the enhanced game is the runtime's own panel (Esc / F1, or the
+# pad's Select held; ingame_menu.cpp).
+KEEP_IN_ORIGINAL = set()
 
 
 def load_psx_exe(path):

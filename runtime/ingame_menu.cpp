@@ -9,6 +9,8 @@
 #include "rt.h"
 #include "ui.h"
 
+float ui_button_glyph(int which, float cx, float cy, float r);
+
 namespace {
 
 struct Toast { std::string text; int frames; };
@@ -35,7 +37,102 @@ void text(const std::string& s, float x, float y, float cap, uint32_t c0, uint32
     g_ui.push_back(it);
 }
 
+// ---- Original Game's panel: the way back to the enhanced game (its Options
+// screen is the game's own then, so it has no settings of ours).
+struct OrigPanel {
+    bool open = false;
+    int cur = 0;            // 0 Enhanced Mode, 1 Quit Game, 2 Continue
+    int select_frames = 0;  // how long the pad's Select has been held
+    std::string note;       // an error after an action
+};
+OrigPanel orig;
+constexpr int kSelectHoldFrames = 60;   // Select held a second opens it (a tap is the game's)
+const char* const kOrigItems[3] = {"Enhanced Mode", "Quit Game", "Continue"};
+const char* const kOrigHelp[3] = {
+    "Restart with every enhancement on. Progress since your last memory card save is lost.",
+    "Close the game. Progress since your last memory card save is lost.",
+    "Back to the game.",
+};
+
+void orig_panel_build(float u, int W, int H) {
+    if (!orig.open) return;
+    add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 150), rgba(0, 0, 0, 150));
+    float pw = 820 * u, ph = 430 * u;
+    float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
+    add(UiItem::RRECT, px, py, px + pw, py + ph, 18 * u, rgba(30, 33, 44, 250), rgba(14, 16, 22, 250));
+    add(UiItem::RECT, px + 18 * u, py + 6 * u, px + pw - 18 * u, py + 10 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
+    text("Original Game", px + 48 * u, py + 56 * u, 34 * u, rgba(255, 255, 255), rgba(255, 214, 170), -1);
+    text("Every enhancement is off. The game is paused.", px + 48 * u, py + 98 * u, 19 * u, rgba(170, 176, 190),
+         rgba(150, 156, 170), -1);
+    for (int i = 0; i < 3; i++) {
+        float y = py + 160 * u + i * 58 * u;
+        bool sel = i == orig.cur;
+        if (sel) {
+            add(UiItem::RRECT, px + 32 * u, y - 24 * u, px + pw - 32 * u, y + 24 * u, 10 * u, rgba(255, 122, 24, 70),
+                rgba(214, 64, 10, 50));
+            add(UiItem::RECT, px + 32 * u, y - 24 * u, px + 38 * u, y + 24 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
+        }
+        text(kOrigItems[i], px + 60 * u, y, 26 * u, rgba(255, 255, 255, sel ? 255 : 190), rgba(230, 234, 242, sel ? 255 : 170), -1);
+    }
+    const std::string& help = orig.note.empty() ? std::string(kOrigHelp[orig.cur]) : orig.note;
+    text(help, px + 48 * u, py + ph - 78 * u, 18 * u, orig.note.empty() ? rgba(190, 196, 210) : rgba(255, 120, 110),
+         orig.note.empty() ? rgba(170, 176, 190) : rgba(255, 120, 110), -1);
+    // button prompts, lower right
+    float gx = px + pw - 48 * u, gy = py + ph - 34 * u, r = 14 * u;
+    auto prompt = [&](int which, const char* label) {
+        float tw = ui_text_width(label, 18 * u);
+        gx -= tw;
+        text(label, gx, gy, 18 * u, rgba(220, 224, 234), rgba(200, 204, 214), -1);
+        gx -= 10 * u + r;
+        ui_button_glyph(which, gx, gy, r);
+        gx -= r + 28 * u;
+    };
+    prompt(1, "Back");
+    prompt(0, "Select");
+}
+
 }  // namespace
+
+bool host_restart_game();
+bool config_set(const std::string& path, const std::string& section, const std::string& key, const std::string& value);
+
+bool original_panel_open() { return orig.open; }
+
+bool original_panel_update(const MenuInput& in) {
+    if (!g_cfg.original_game) return false;
+    if (!orig.open) {
+        orig.select_frames = in.select_held ? orig.select_frames + 1 : 0;
+        if (in.key_toggle || orig.select_frames == kSelectHoldFrames) {
+            orig.open = true;
+            orig.cur = 0;
+            orig.note.clear();
+        }
+        return orig.open;
+    }
+    orig.select_frames = 0;
+    if (in.up || in.down) {
+        orig.cur = (orig.cur + (in.down ? 1 : 2)) % 3;
+        orig.note.clear();
+    }
+    if (in.back || in.toggle) orig.open = false;
+    else if (in.accept) {
+        if (orig.cur == 0) {
+            // the ini decides the mode after the restart (host_restart_game drops --original-game)
+            if (!config_set("gtrecomp.ini", "game", "original_game", "0"))
+                orig.note = "The settings file could not be written.";
+            else if (!host_restart_game())
+                orig.note = "The game could not be started again.";
+            else
+                orig.open = false;
+        } else if (orig.cur == 1) {
+            host_request_quit();
+            orig.open = false;
+        } else {
+            orig.open = false;
+        }
+    }
+    return orig.open;
+}
 
 // A controller face button glyph: which = 0 accept (A / Cross), 1 back (B / Circle).
 float ui_button_glyph(int which, float cx, float cy, float r) {
@@ -121,6 +218,7 @@ void ui_overlay_build() {
         text(save_popup.title, px + 88 * u, py + 32 * u, 26 * u, rgba(255, 255, 255, al(255)), rgba(255, 214, 170, al(255)), -1);
         text(save_popup.detail, px + 88 * u, py + 63 * u, 18 * u, rgba(170, 176, 190, al(255)), rgba(150, 156, 170, al(255)), -1);
     }
+    orig_panel_build(u, W, H);
 }
 
 void ui_save_popup(const std::string& title, const std::string& detail) {
