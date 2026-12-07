@@ -39,7 +39,7 @@ $ver = $m.Groups[1].Value
 $manifest = Get-Content "$root\recomplauncher.json" -Raw | ConvertFrom-Json
 if (-not $Repo) { $Repo = $manifest.repo }
 if ($Repo -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$') { throw "Repository '$Repo' is not owner/name" }
-Write-Host "Gran Turismo Enhanced $ver  ($Repo)"
+Write-Host "GT Enhanced $ver  ($Repo)"
 
 # ---- build
 $bld = "$root\build\release"
@@ -64,10 +64,10 @@ New-Item -ItemType Directory $stage | Out-Null
 Copy-Item $exe $stage
 Copy-Item "$root\recomplauncher.json" $stage   # RecompLauncher reads it from beside the exe
 # portable.txt: RecompLauncher installs mods into the game's own mods folder (not AppData)
-"Gran Turismo Enhanced keeps its mods in the mods folder beside gtrecomp.exe." | Set-Content -Encoding ascii "$stage\portable.txt"
+"GT Enhanced keeps its mods in the mods folder beside gtrecomp.exe." | Set-Content -Encoding ascii "$stage\portable.txt"
 New-Item -ItemType Directory "$stage\mods" | Out-Null
 @"
-Texture packs for Gran Turismo Enhanced go here: a .rtz or .zip of PNGs, or a
+Texture packs for GT Enhanced go here: a .rtz or .zip of PNGs, or a
 folder of them. A PNG replaces the HD artwork image of the same name (the
 names in the hd folder: <hash>.png, ui_*.png, race_*.png, sky_*.png ...).
 Packs load in name order and a later one wins; rename one to start with '-'
@@ -105,7 +105,7 @@ Write-Host "SHA-256:   $hash"
 
 # ---- publish
 $tag = "v$ver"
-$ghargs = @("release", "create", $tag, $zip, "$zip.sha256", "--repo", $Repo, "--title", "Gran Turismo Enhanced $ver")
+$ghargs = @("release", "create", $tag, $zip, "$zip.sha256", "--repo", $Repo, "--title", "GT Enhanced $ver")
 if ($Notes) { $ghargs += @("--notes-file", $Notes) } else { $ghargs += "--generate-notes" }
 if ($Draft) { $ghargs += "--draft" }
 if ($Prerelease) { $ghargs += "--prerelease" }
