@@ -118,6 +118,7 @@ void host_init(int) {
     WNDCLASSA wc{};
     wc.lpfnWndProc = wndproc;
     wc.hInstance = inst;
+    wc.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1));
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = "GTRecomp";

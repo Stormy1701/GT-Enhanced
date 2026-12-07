@@ -32,6 +32,9 @@ set(RUNTIME_SOURCES
 if(NOT GT_HEADLESS_ONLY)
   list(APPEND RUNTIME_SOURCES runtime/host_win32.cpp runtime/render_d3d11.cpp runtime/input.cpp runtime/pad_hid.cpp
     runtime/hud_hd.cpp runtime/course_maps.cpp runtime/hd_assets.cpp runtime/zip_read.cpp runtime/preview_video.cpp runtime/ingame_menu.cpp runtime/launcher.cpp runtime/updater.cpp runtime/gt_stubs.cpp runtime/wheel.cpp)
+  if(WIN32)
+    list(APPEND RUNTIME_SOURCES runtime/gtrecomp.rc)
+  endif()
 endif()
 
 # CHD disc images (MAME's compressed format) via a vendored libchdr, built static.
@@ -54,6 +57,9 @@ target_link_libraries(gtrecomp PRIVATE gtgen chdr-static)
 set(GT_VERSION_FULL "${PROJECT_VERSION}${GT_VERSION_SUFFIX}")
 configure_file(runtime/gtversion.h.in "${CMAKE_BINARY_DIR}/include/gtversion.h" @ONLY)
 target_include_directories(gtrecomp PRIVATE "${CMAKE_BINARY_DIR}/include")
+if(WIN32 AND NOT GT_HEADLESS_ONLY)
+  set_source_files_properties(runtime/gtrecomp.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/include/gtversion.h;${CMAKE_SOURCE_DIR}/runtime/gtrecomp.ico")
+endif()
 if(GT_HEADLESS_ONLY)
   target_compile_definitions(gtrecomp PRIVATE GT_HEADLESS_ONLY=1)
 endif()
