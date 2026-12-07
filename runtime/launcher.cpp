@@ -234,6 +234,14 @@ void redraw() { InvalidateRect(wnd, nullptr, FALSE); }
 
 bool exists(const std::string& p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
+// A complete image: is it Gran Turismo at all? (Another game's .cue / .chd.)
+void check_contents() {
+    if (disc_state == DISC_OK && !disc_is_gran_turismo(disc)) {
+        disc_state = DISC_BAD;
+        disc_msg = L"This is not Gran Turismo (USA, SCUS-94194).";
+    }
+}
+
 // The .cue must exist and every file it lists must be beside it (a .chd is one file).
 void check_disc() {
     disc_detail = widen(disc);
@@ -258,6 +266,7 @@ void check_disc() {
         fclose(f);
         disc_state = DISC_OK;
         disc_msg = L"Your disc image is ready. No disc is needed in the drive.";
+        check_contents();
         return;
     }
     std::string dir = disc.substr(0, disc.find_last_of("\\/") + 1), missing;
@@ -293,6 +302,7 @@ void check_disc() {
     } else {
         disc_state = DISC_OK;
         disc_msg = L"Your disc image is ready. No disc is needed in the drive.";
+        check_contents();
     }
 }
 
@@ -773,7 +783,9 @@ void shot(const char* path_utf8) {
 bool launcher_disc_ready() {
     disc = config_str("game.disc", "");
     if (disc.size() >= 2 && disc.front() == '"' && disc.back() == '"') disc = disc.substr(1, disc.size() - 2);
-    if (disc.empty()) disc = find_disc();
+    // the first run: the window comes up (with any image found beside the
+    // program already filled in), and Play saves the choice
+    if (disc.empty()) return false;
     check_disc();
     return disc_state == DISC_OK;
 }

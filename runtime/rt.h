@@ -134,6 +134,10 @@ void bios_exec_child(CPU* c, uint32_t header, uint32_t argc, uint32_t argv);
 
 // ---- disc ----
 struct Disc {
+    Disc() = default;
+    Disc(const Disc&) = delete;
+    Disc& operator=(const Disc&) = delete;
+    ~Disc() { close(); }
     bool open(const std::string& path);                 // a .cue sheet or a .chd (by its magic)
     bool read_sector(uint32_t lba, uint8_t* out2352);   // lba = absolute (MSF - 150)
     int track_count() const { return (int)tracks.size(); }
@@ -160,6 +164,8 @@ private:
 };
 // A CHD by its magic ("MComprHD"), whatever the file is called (disc.cpp).
 bool disc_is_chd(const std::string& path);
+// A disc image whose files open and whose ISO9660 root holds SCUS_941.94 (iso.cpp).
+bool disc_is_gran_turismo(const std::string& path);
 extern Disc g_disc;
 
 // ---- host / frontend ----

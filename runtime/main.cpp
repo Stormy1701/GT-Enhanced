@@ -3,6 +3,7 @@
 #include "rt.h"
 #include "render.h"
 #include "pgxp.h"
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -60,7 +61,9 @@ std::string find_disc() {
         roots.push_back(d.parent_path().parent_path());
     }
 #endif
-    std::string fallback;
+    // Only an image that really is Gran Turismo: other games' .cue / .chd files
+    // beside it (a Desktop of them) are passed over. Names with "Gran Turismo" first.
+    std::vector<std::string> named, others;
     for (const fs::path& r : roots) {
         std::error_code ec;
         std::vector<fs::path> dirs{r};
@@ -74,12 +77,19 @@ std::string find_disc() {
                 for (char& ch : ext) ch = (char)tolower((unsigned char)ch);
                 if (ext != ".cue" && ext != ".chd") continue;
                 std::string name = p.filename().string();
-                if (name.find("Gran Turismo") != std::string::npos) return p.string();
-                if (fallback.empty()) fallback = p.string();
+                for (char& ch : name) ch = (char)tolower((unsigned char)ch);
+                bool gt = name.find("gran turismo") != std::string::npos || name.find("gran_turismo") != std::string::npos ||
+                          name.find("granturismo") != std::string::npos || name.find("scus-94194") != std::string::npos;
+                std::string s = p.string();
+                auto& list = gt ? named : others;
+                if (std::find(list.begin(), list.end(), s) == list.end()) list.push_back(s);
             }
         }
     }
-    return fallback;
+    for (auto* list : {&named, &others})
+        for (const std::string& s : *list)
+            if (disc_is_gran_turismo(s)) return s;
+    return {};
 }
 
 #ifndef GT_HEADLESS_ONLY

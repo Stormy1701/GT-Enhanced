@@ -2,9 +2,11 @@
 #include "rt.h"
 #include <cctype>
 
+static Disc* g_iso_disc = &g_disc;   // the disc looked at (disc_is_gran_turismo points it at another)
+
 static bool read_user(uint32_t lba, uint8_t* out2048) {
     uint8_t raw[2352];
-    if (!g_disc.read_sector(lba, raw)) return false;
+    if (!g_iso_disc->read_sector(lba, raw)) return false;
     memcpy(out2048, raw + 24, 2048);
     return true;
 }
@@ -45,6 +47,19 @@ bool iso_read_file(const std::string& name, std::vector<uint8_t>& out) {
         if (!read_user(fl + i, out.data() + i * 2048)) return false;
     out.resize(fs);
     return true;
+}
+
+// Before the game starts: is this image Gran Turismo (USA)? (The exact
+// revision is checked when the game loads its executable.)
+bool iso_find(const std::string& name, uint32_t* lba, uint32_t* size);
+bool disc_is_gran_turismo(const std::string& path) {
+    Disc d;
+    if (!d.open(path)) return false;
+    g_iso_disc = &d;
+    uint32_t lba = 0, size = 0;
+    bool ok = iso_find("SCUS_941.94", &lba, &size);
+    g_iso_disc = &g_disc;
+    return ok;
 }
 
 bool iso_find(const std::string& name, uint32_t* lba, uint32_t* size) {
