@@ -1807,6 +1807,11 @@ float news_tile(FeCanvas& c, float x0, float y0, float x1) {
     c.text("NEWS & ANNOUNCEMENTS", px, hy, 19 * u, ACCENT, ACCENT, -1, 1);
     news_tabs(c, n, cur, pr, hy, u);
     c.line(px, hy + 24 * u, pr, hy + 24 * u, 1.5f * u, rgba(255, 255, 255, 34));
+    // the timer: the divider fills up until the next item comes round (not while selected)
+    if (n > 1 && !focus) {
+        float k = (float)std::clamp(ph / 8.0, 0.0, 1.0);
+        if (k > 0) c.rect(px, hy + 22.5f * u, px + tw * k, hy + 25.5f * u, ACCENT_D, ACCENT);
+    }
     if (bh > 0 && fa > 24) {
         c.layer();
         news_picture(c, it.image, px, hy + 40 * u, tw, 118 * u, news_pic_tint(fa));
