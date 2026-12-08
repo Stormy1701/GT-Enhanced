@@ -507,6 +507,8 @@ void build_pages() {
     {   // ---- the game
         Page p{"Game Settings", "Arcade Mode, the opponents and your car."};
         p.blurb_fn = [] {
+            if (mode_saved() != mode_running() && mode_saved() != 0)
+                return std::string(mode_name(mode_saved())) + " starts after Restart Now. Hold Select / Back there to return.";
             if (mode_saved() != mode_running())
                 return std::string(mode_name(mode_saved())) + " starts when the game restarts: choose Restart Now.";
             return std::string("Arcade Mode, the opponents and your car.");
@@ -514,7 +516,7 @@ void build_pages() {
         p.rows.push_back(head("Game Mode", C_HEAD_Y));
         // the row's order (Enhanced, Preservation+, Preservation) -> ini value 0, 2, 1
         p.rows.push_back(choice("Mode",
-                                "Preservation+: the original game with HD 16:9 races. Preservation: as on PS1.",
+                                "Preservation+: HD 16:9 races. Preservation: as on PS1. In both, hold Select / Back to return.",
                                 {"Enhanced", "Preservation+", "Preservation"},
                                 [] { int m = mode_saved(); return m == 2 ? 1 : m == 1 ? 2 : 0; },
                                 [](int v) { put("game", "original_game", v == 1 ? "2" : v == 2 ? "1" : "0"); }));

@@ -416,6 +416,7 @@ uint16_t g_title_swallow = 0;   // Up that left Quit Game: not the game's until 
 }  // namespace
 
 bool fe_title_quit_chosen() { return g_title_quit; }
+std::atomic<bool> g_title_se{false};   // the cursor moved to / from Quit Game: its sound (hook_title_input)
 
 // ---- the title's news tile: pad side ----------------------------------------------
 //
@@ -494,16 +495,35 @@ bool fe_title_pad(uint8_t& lo, uint8_t& hi) {
         }
         if ((edge & B_DOWN) && (mem_r8(0x8004DACC) & 3) >= 2) {
             g_title_quit = true;
+            g_title_se = true;
             lo |= (uint8_t)B_DOWN;   // not the game's
             return true;
         }
         return false;
     }
     if (edge & (B_CROSS | B_CIRCLE)) host_request_quit();
-    else if (edge & B_UP) g_title_quit = false, g_title_swallow = B_UP;
+    else if (edge & B_UP) g_title_quit = false, g_title_swallow = B_UP, g_title_se = true;
     lo = hi = 0xFF;   // the game sees an idle pad (Up included: it would move its cursor)
     return true;
 #endif
+}
+
+// 0x800114DC: the title's input, every frame it is up. The game plays its own
+// cursor sound from here (0x80010FD8, id 0) when Up / Down move between its four
+// items; the move to and from Quit Game is ours (fe_title_pad), so its sound is
+// played here too, the same call on the same frame.
+extern "C" void gtos_80010fd8(CPU* c);
+extern "C" void hook_title_input(CPU* c, RecompFunc orig) {
+    if (g_title_se.exchange(false)) {
+        uint32_t r[32];
+        std::copy(c->r, c->r + 32, r);
+        uint32_t hi = c->hi, lo = c->lo;
+        c->r[4] = 0;   // the cursor move
+        gtos_80010fd8(c);
+        std::copy(r, r + 32, c->r);
+        c->hi = hi, c->lo = lo;
+    }
+    orig(c);
 }
 
 // A screen that shows the game's car showroom (the car screen, Custom Race).
@@ -2612,7 +2632,9 @@ bool fe_gate_build(std::vector<FeOp>& ops, int out_w, int out_h, bool drew) {
         return false;
     }
     FeCanvas c(ops, out_w, out_h);
-    c.backdrop("fe_loading", 0.45f);
+    // the game is loading (before and after the opening movie, between programs):
+    // the loading screen, its text and animation included
+    fe_loading_screen(c, "GRAN TURISMO", "Get ready", "");
     if (t >= 180) {   // still here after 3 s (hand-offs take ~100 frames): say so, softly
         int a = (int)std::min<uint64_t>(255, (t - 180) * 255 / 20);
         float u = c.u, cw = 900 * u, ch = 190 * u, cx = (c.W - cw) * 0.5f, cy = (c.H - ch) * 0.5f;

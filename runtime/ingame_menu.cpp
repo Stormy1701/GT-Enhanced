@@ -4,6 +4,7 @@
 // game's Options screen, options_pages.cpp.)
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "rt.h"
@@ -136,6 +137,15 @@ bool original_panel_open() { return orig.open; }
 
 bool original_panel_update(const MenuInput& in) {
     if (!g_cfg.original_game) return false;
+    {   // once, when the title's items first show: how to get back (the game's own Options have no way)
+        extern uint64_t g_title_items_vblank;   // front_end.cpp: the title's items were last uploaded
+        static bool told = false;
+        uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
+        if (!told && g_title_items_vblank != ~0ull && now - g_title_items_vblank <= 8) {
+            told = true;
+            ui_toast("Hold Select / Back (or press Esc) for Enhanced Mode");
+        }
+    }
     if (!orig.open) {
         orig.select_frames = in.select_held ? orig.select_frames + 1 : 0;
         if (in.key_toggle || orig.select_frames == kSelectHoldFrames) {

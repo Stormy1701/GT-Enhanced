@@ -48,6 +48,7 @@ HOOKS = {
         # Redrawn front end (runtime/front_end.cpp)
         0x8001F178: "hook_fe_small_text",      # (ot, x, y, string, ?) small-font string (course records panel)
         0x8001E338: "hook_fe_time_text",       # (ot, x, y, string) a record time
+        0x800114DC: "hook_title_input",        # () title screen input, per frame (front_end.cpp plays Quit Game's cursor sound here)
         0x8001CCA0: "hook_options_input",      # () Options screen input, per frame (options_pages.cpp plays its sounds here)
     },
     "gtmenu": {
