@@ -86,6 +86,9 @@ page, pick your `.cue` or `.chd` when it asks, and press Play. The launcher:
 
 **Without it:** unzip anywhere and run `gtrecomp.exe`. The first time, a small window asks for
 your `.cue` or `.chd` file. If the disc folder sits next to the program, it's found by itself.
+When a new release is out, the same window offers it at startup: **Install update** downloads
+the release zip, checks it against the release's SHA-256, unpacks it over the program folder
+(your settings, saves and mods stay) and starts the new version.
 
 1. Make a disc image of your *Gran Turismo (USA)* disc (Rev 1, SCUS-94194) as `.cue` + `.bin`
    files, or as a `.chd` (`chdman createcd` from that `.cue`).

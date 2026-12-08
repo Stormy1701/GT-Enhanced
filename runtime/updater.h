@@ -22,9 +22,12 @@ struct UpdateInfo {
     std::string title;         // release name
     std::string notes;         // release body (Markdown)
     std::string page_url;      // the release's web page
-    std::string asset_name;    // the installer (*-setup.exe), empty if the release has none
+    std::string asset_name;    // what to download: the installer (*-setup.exe) for an installed copy,
+                               // else the portable zip (*-Windows-x64.zip); empty if the release has neither
+    bool asset_is_zip = false;
     std::string asset_url;
     std::string sha256;        // hex digest GitHub publishes for the asset, if any
+    std::string sha256_url;    // else the release's <asset>.sha256 file, if any
     uint64_t asset_size = 0;
 };
 
@@ -35,9 +38,17 @@ bool app_is_installed();                                    // run from a copy t
 bool managed_by_recomplauncher();                           // started by RecompLauncher (RECOMPLAUNCHER=1), which updates it
 // Blocking: asks GitHub for the latest release of `repo`.
 UpdateInfo update_check(const std::string& repo);
-// Blocking: downloads the installer to `dest` and checks size and digest.
+// Blocking: downloads the asset (installer or zip) to `dest` and checks size and digest.
 // `progress(done, total)` returns false to cancel.
 bool update_download(const UpdateInfo& u, const std::wstring& dest,
                      const std::function<bool(uint64_t, uint64_t)>& progress, std::string& err);
 // Starts the downloaded installer (silent update, it restarts the game when done).
 bool update_run_installer(const std::wstring& setup);
+// Blocking: unpacks the downloaded release zip over the program's folder (the
+// running exe is renamed to *.old first; settings, saves and mods are not in
+// the zip so they stay). `progress(done, total)` counts files.
+bool update_apply_zip(const std::wstring& zip, const std::function<void(uint64_t, uint64_t)>& progress, std::string& err);
+// Starts the program again with the same command line (after update_apply_zip).
+bool update_restart();
+// At startup: removes what an earlier update left (the old exe, the unpack folder).
+void update_cleanup();

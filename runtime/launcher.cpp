@@ -84,6 +84,13 @@ std::wstring disc_msg, disc_detail;
 D2D1_RECT_F disc_box, update_box;
 
 UpdateInfo uinfo;        // a newer release, when the check found one
+// the update being fetched on a thread: download, then unpack (zip) or run the installer
+enum UpPhase { UP_IDLE, UP_DOWNLOAD, UP_UNPACK, UP_DONE, UP_FAILED };
+std::atomic<int> up_phase{UP_IDLE};
+std::atomic<uint64_t> up_done{0}, up_total{0};
+std::atomic<bool> up_cancel{false};
+std::string up_err;      // written before up_phase becomes UP_FAILED
+std::thread up_thread;
 std::wstring flash;      // one-off status message
 UINT32 flash_tone;
 
@@ -350,9 +357,8 @@ void build() {
     if (uinfo.newer) {
         cards.push_back({Rf(CARD_X, y, CARD_R, bottom), L"UPDATE AVAILABLE"});
         update_box = Rf(LABEL_X, y + 46, CTRL_R, bottom - 12);
-        bool installer = app_is_installed() && !uinfo.asset_url.empty();
         add(K_BUTTON, ID_UPDATE, Rf(CTRL_R - 180, bottom - 50, CTRL_R - 14, bottom - 18),
-            installer ? L"Install update" : L"Get the update");
+            uinfo.asset_url.empty() ? L"Get the update" : L"Install update");
         add(K_BUTTON, ID_SKIP, Rf(CTRL_R - 360, bottom - 50, CTRL_R - 194, bottom - 18), L"Skip this version");
     } else {
         cards.push_back({Rf(CARD_X, y, CARD_R, bottom), L"SETTINGS"});
@@ -456,6 +462,19 @@ void paint_update_box() {
     float ny = b.top + 28;
     if (!uinfo.title.empty() && uinfo.title != uinfo.version && uinfo.title != "v" + uinfo.version) ny += 22;
     text(notes_excerpt(uinfo.notes, 4), f_hint, Rf(b.left, ny + 4, b.right, b.bottom - 44), C::TEXT, LEFT, true);
+    int ph = up_phase;
+    if (ph == UP_DOWNLOAD || ph == UP_UNPACK || ph == UP_DONE) {
+        // progress bar left of the buttons
+        uint64_t d = up_done, t = up_total;
+        float f = t ? std::min(1.0f, (float)((double)d / (double)t)) : 0;
+        D2D1_RECT_F bar = Rf(b.left, b.bottom - 34, CTRL_R - 380, b.bottom - 24);
+        round_rect(bar, 4, C::PANEL, C::CTRL_EDGE);
+        if (f > 0) {
+            ID2D1LinearGradientBrush* g = gradient({bar.left, 0}, {bar.right, 0}, C::PRIME_HI, C::ACCENT);
+            rt->FillRoundedRectangle({Rf(bar.left + 1, bar.top + 1, bar.left + 1 + (bar.right - bar.left - 2) * f, bar.bottom - 1), 3, 3}, g);
+            g->Release();
+        }
+    }
 }
 
 void paint_widget(int i) {
@@ -502,7 +521,7 @@ std::wstring status_line(UINT32& tone) {
         tone = disc_state == DISC_BAD ? C::BAD_WASH : 0;
         return disc_state == DISC_NONE ? L"Choose your disc image to begin." : L"Choose another disc image.";
     }
-    return uinfo.newer ? L"Get the update, or press Play to race with this version." : L"Ready. Press Play to start the game.";
+    return uinfo.newer ? L"Install the update, or press Play to race with this version." : L"Ready. Press Play to start the game.";
 }
 
 void paint_footer() {
@@ -560,9 +579,26 @@ void launch_play() {
     DestroyWindow(wnd);
 }
 
-// The update: a release with an installer runs it (an installed copy); else its page opens.
+bool updating() { int p = up_phase; return p == UP_DOWNLOAD || p == UP_UNPACK || p == UP_DONE; }
+
+// Buttons that would get in the way are off while the update is fetched.
+void enable_for_update() {
+    bool busy = updating();
+    for (int id : {ID_BROWSE, ID_FIND, ID_UPDATE, ID_SKIP, ID_PLAY})
+        if (Widget* w = find(id)) w->enabled = !busy && (id != ID_PLAY || disc_state == DISC_OK);
+}
+
+std::wstring megabytes(uint64_t b) {
+    wchar_t s[32];
+    swprintf(s, 32, L"%.0f MB", b / 1048576.0);
+    return s;
+}
+
+// The update: the release's zip (a portable copy) or installer (an installed
+// one) is downloaded and put in place on a thread; with neither, its page opens.
 void get_update() {
-    if (app_is_installed() && !uinfo.asset_url.empty()) {
+    if (!uinfo.asset_url.empty()) {
+        if (up_thread.joinable()) up_thread.join();
         wchar_t tmp[MAX_PATH];
         GetTempPathW(MAX_PATH, tmp);
         std::wstring dir = std::wstring(tmp) + L"GTEnhanced";
@@ -571,15 +607,27 @@ void get_update() {
         for (wchar_t& c : name)
             if (wcschr(L"\\/:*?\"<>|", c)) c = L'_';
         std::wstring dest = dir + L"\\" + name;
+        up_done = 0, up_total = uinfo.asset_size, up_cancel = false, up_err.clear();
+        up_phase = UP_DOWNLOAD;
+        enable_for_update();
         flash = L"Downloading the update...", flash_tone = 0;
-        paint();
-        std::string err;
-        if (update_download(uinfo, dest, [](uint64_t, uint64_t) { return true; }, err) && update_run_installer(dest)) {
-            quit_for_update = true;
-            DestroyWindow(wnd);
-            return;
-        }
-        flash = widen(err.empty() ? std::string("The installer could not be started.") : err), flash_tone = C::BAD_WASH;
+        UpdateInfo u = uinfo;
+        up_thread = std::thread([u, dest] {
+            std::string err;
+            bool ok = update_download(u, dest, [](uint64_t d, uint64_t t) {
+                up_done = d, up_total = t;
+                return !up_cancel.load();
+            }, err);
+            if (ok && u.asset_is_zip) {
+                up_done = 0, up_total = 1, up_phase = UP_UNPACK;
+                ok = update_apply_zip(dest, [](uint64_t d, uint64_t t) { up_done = d, up_total = t; }, err);
+                if (ok && !update_restart()) ok = false, err = "The update is in place, but the game could not be started again. Start it yourself.";
+            } else if (ok && !update_run_installer(dest)) {
+                ok = false, err = "The installer could not be started.";
+            }
+            up_err = err;
+            up_phase = ok ? UP_DONE : UP_FAILED;
+        });
         redraw();
         return;
     }
@@ -639,7 +687,10 @@ void key(int k, bool shift = false) {
     case VK_DOWN: case VK_RIGHT: move_focus(1); break;
     case VK_RETURN: case VK_SPACE: activate(focus); return;
     case KEY_START: launch_play(); return;
-    case VK_ESCAPE: DestroyWindow(wnd); return;
+    case VK_ESCAPE:
+        if (up_phase == UP_DOWNLOAD) { up_cancel = true; return; }   // Esc stops the download
+        if (up_phase != UP_UNPACK) DestroyWindow(wnd);
+        return;
     }
     redraw();
 }
@@ -734,8 +785,35 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         redraw();
         return 0;
     }
-    case WM_TIMER: poll_pad(); return 0;
-    case WM_CLOSE: DestroyWindow(h); return 0;
+    case WM_TIMER: {
+        int ph = up_phase;
+        if (ph == UP_DOWNLOAD) {
+            uint64_t d = up_done, t = up_total;
+            flash = L"Downloading the update... " + megabytes(d) + (t ? L" of " + megabytes(t) : L""), flash_tone = 0;
+            redraw();
+        } else if (ph == UP_UNPACK) {
+            flash = L"Installing the update...", flash_tone = 0;
+            redraw();
+        } else if (ph == UP_DONE) {
+            up_phase = UP_IDLE;
+            quit_for_update = true;   // the new version is already starting
+            DestroyWindow(h);
+            return 0;
+        } else if (ph == UP_FAILED) {
+            up_phase = UP_IDLE;
+            if (up_thread.joinable()) up_thread.join();
+            flash = widen(up_err.empty() ? std::string("The update could not be installed.") : up_err, CP_UTF8),
+            flash_tone = up_err == "Cancelled." ? 0 : C::BAD_WASH;
+            enable_for_update();
+            redraw();
+        }
+        if (!updating()) poll_pad();
+        return 0;
+    }
+    case WM_CLOSE:
+        if (up_phase == UP_UNPACK) return 0;   // files are being replaced: wait for it
+        DestroyWindow(h);
+        return 0;
     case WM_DESTROY:
         KillTimer(h, 1);
         PostQuitMessage(0);
@@ -875,6 +953,9 @@ bool run_launcher(const std::string& ini_path, const UpdateInfo* update) {
         TranslateMessage(&m);
         DispatchMessage(&m);
     }
+    up_cancel = true;   // the window closed while downloading
+    if (up_thread.joinable()) up_thread.join();
+    up_phase = UP_IDLE;
     drop_target();
     for (IDWriteTextFormat** f : {&f_title, &f_sub, &f_state, &f_ver, &f_card, &f_body, &f_bodyb, &f_hint, &f_btn, &f_play, &f_link})
         release(*f);

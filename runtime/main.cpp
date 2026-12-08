@@ -183,6 +183,7 @@ int main(int argc, char** argv) {
             return run_prepare(disc);
         }
 #ifndef GT_HEADLESS_ONLY
+    update_cleanup();   // the old exe and unpack folder an update left behind
     config_load("gtrecomp.ini");
     // Settings launcher, unless the command line already says what to run.
     {

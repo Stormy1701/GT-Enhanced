@@ -3,10 +3,12 @@
 //
 // The check reads https://api.github.com/repos/<repo>/releases/latest at
 // startup when [update] check=1 (main.cpp; not for copies RecompLauncher
-// manages). Releases are zips, so the startup window opens the release page;
-// only a release with a *-setup.exe asset and a copy its installer put there
-// download it: over HTTPS, size and the SHA-256 digest GitHub lists checked,
-// then run as a silent update.
+// manages). The release asset is downloaded over HTTPS with its size and the
+// SHA-256 digest GitHub lists checked. A portable copy gets the zip
+// (*-Windows-x64.zip): it is unpacked into a folder beside the exe, the
+// running exe is renamed to *.old (Windows allows that), the new files are
+// moved in place and the game starts again; the next start deletes the old
+// exe. A copy an installer put there gets the *-setup.exe, run silently.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -18,8 +20,10 @@
 #include <cstring>
 #include <cstdio>
 #include <memory>
+#include <filesystem>
 #include <vector>
 #include "updater.h"
+#include "zip_read.h"
 
 std::string config_str(const char* key, const char* def);
 
@@ -366,18 +370,29 @@ UpdateInfo update_check(const std::string& repo) {
     u.title = j["name"].str();
     u.notes = j["body"].str();
     u.page_url = j["html_url"].str();
+    // an installed copy takes the installer; a portable one (or a release
+    // without an installer) the Windows zip
+    const char* want = app_is_installed() ? "-setup.exe" : "-windows-x64.zip";
     for (const Json& a : j["assets"].a) {
         std::string name = a["name"].str();
-        if (!ends_with_ci(name, "-setup.exe")) continue;
+        if (!ends_with_ci(name, want)) continue;
         std::string url = a["browser_download_url"].str();
         if (url.rfind("https://github.com/", 0) != 0) continue;  // only from the release itself
         u.asset_name = name;
         u.asset_url = url;
+        u.asset_is_zip = ends_with_ci(name, ".zip");
         u.asset_size = (uint64_t)a["size"].n;
         std::string dg = a["digest"].str();
         if (dg.rfind("sha256:", 0) == 0) u.sha256 = dg.substr(7);
         break;
     }
+    // no digest from GitHub: the release's own <asset>.sha256 (tools/release.ps1 uploads it)
+    if (!u.asset_name.empty() && u.sha256.empty())
+        for (const Json& a : j["assets"].a)
+            if (a["name"].str() == u.asset_name + ".sha256") {
+                std::string url = a["browser_download_url"].str();
+                if (url.rfind("https://github.com/", 0) == 0) u.sha256_url = url;
+            }
     u.newer = version_newer(u.version, GT_VERSION);
     u.ok = true;
     return u;
@@ -385,7 +400,18 @@ UpdateInfo update_check(const std::string& repo) {
 
 bool update_download(const UpdateInfo& u, const std::wstring& dest,
                      const std::function<bool(uint64_t, uint64_t)>& progress, std::string& err) {
-    if (u.asset_url.empty()) { err = "This release has no installer to download."; return false; }
+    if (u.asset_url.empty()) { err = "This release has nothing to download for Windows."; return false; }
+    std::string want_sha = u.sha256;
+    if (want_sha.empty() && !u.sha256_url.empty()) {
+        std::string body;
+        uint64_t len = 0;
+        if (https_get(u.sha256_url, L"application/octet-stream", len,
+                      [&](const char* d, size_t n) { body.append(d, n); return body.size() < 4096; }, err) == 200) {
+            size_t e = body.find_first_of(" \t\r\n");
+            want_sha = body.substr(0, e);
+        }
+        if (want_sha.size() != 64) { err = "The release's checksum could not be read. Try again."; return false; }
+    }
     std::wstring part = dest + L".part";
     FILE* f = _wfopen(part.c_str(), L"wb");
     if (!f) { err = "Could not write to the temporary folder."; return false; }
@@ -411,11 +437,11 @@ bool update_download(const UpdateInfo& u, const std::wstring& dest,
         DeleteFileW(part.c_str());
         return false;
     }
-    if (!u.sha256.empty()) {
-        std::string got = sha.hex(), want = u.sha256;
+    if (!want_sha.empty()) {
+        std::string got = sha.hex(), want = want_sha;
         for (char& c : want) c = (char)tolower((unsigned char)c);
         if (got != want) {
-            err = "The downloaded installer does not match the release's checksum, so it was deleted. Try again.";
+            err = "The download does not match the release's checksum, so it was deleted. Try again.";
             DeleteFileW(part.c_str());
             return false;
         }
@@ -440,4 +466,150 @@ bool update_run_installer(const std::wstring& setup) {
     sei.lpParameters = L"/SILENT /SUPPRESSMSGBOXES /NORESTART /SP-";
     sei.nShow = SW_SHOWNORMAL;
     return ShellExecuteExW(&sei) != FALSE;
+}
+
+// ------------------------------------------------------------------ zip update
+namespace {
+
+namespace fs = std::filesystem;
+
+fs::path exe_path() {
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return n && n < MAX_PATH ? fs::path(buf) : fs::path();
+}
+
+// A zip entry name that stays inside the folder: relative, no "..", no drive.
+bool safe_entry(const std::string& n) {
+    if (n.empty() || n[0] == '/' || n[0] == '\\' || n.find(':') != std::string::npos) return false;
+    size_t p = 0;
+    while (p <= n.size()) {
+        size_t e = n.find_first_of("/\\", p);
+        std::string part = n.substr(p, e == std::string::npos ? std::string::npos : e - p);
+        if (part == ".." || part == ".") return false;
+        if (e == std::string::npos) break;
+        p = e + 1;
+    }
+    return true;
+}
+
+bool write_file(const fs::path& p, const std::vector<uint8_t>& d) {
+    FILE* f = _wfopen(p.c_str(), L"wb");
+    if (!f) return false;
+    bool ok = fwrite(d.data(), 1, d.size(), f) == d.size();
+    return fclose(f) == 0 && ok;
+}
+
+constexpr const wchar_t* UNPACK_DIR = L".update-new";
+
+}  // namespace
+
+bool update_apply_zip(const std::wstring& zip, const std::function<void(uint64_t, uint64_t)>& progress, std::string& err) {
+    fs::path exe = exe_path();
+    if (exe.empty()) { err = "Could not find where the game is."; return false; }
+    fs::path dir = exe.parent_path();
+    std::string zip8 = fs::path(zip).string();
+    std::vector<ZipEntry> entries;
+    if (!zip_list(zip8, entries) || entries.empty()) { err = "The downloaded update is not a zip that can be read."; return false; }
+
+    // The release's files may sit in one top folder; the exe says where the program is.
+    std::string prefix;
+    bool have_exe = false;
+    for (const ZipEntry& e : entries) {
+        std::string n = e.name;
+        size_t s = n.find_last_of('/');
+        std::string base = s == std::string::npos ? n : n.substr(s + 1);
+        if (_stricmp(base.c_str(), "gtrecomp.exe") == 0 && (!have_exe || n.size() - base.size() < prefix.size())) {
+            prefix = n.substr(0, n.size() - base.size());
+            have_exe = true;
+        }
+    }
+    if (!have_exe) { err = "The downloaded update has no gtrecomp.exe in it."; return false; }
+
+    // 1. unpack everything beside the exe (same drive, so the moves below are renames)
+    fs::path stage = dir / UNPACK_DIR;
+    std::error_code ec;
+    fs::remove_all(stage, ec);
+    if (!fs::create_directories(stage, ec)) {
+        err = "Could not write to the game's folder (" + dir.string() + "). Move the game somewhere you can write to, "
+              "or unzip the update there yourself.";
+        return false;
+    }
+    struct Item { fs::path rel; bool is_exe; };
+    std::vector<Item> items;
+    std::vector<uint8_t> data;
+    uint64_t total = entries.size(), done = 0;
+    for (const ZipEntry& e : entries) {
+        progress(done++, total);
+        if (e.name.compare(0, prefix.size(), prefix) != 0) continue;   // outside the program folder
+        std::string rel8 = e.name.substr(prefix.size());
+        if (!safe_entry(rel8)) { err = "The downloaded update has a file name that is not allowed: " + e.name; fs::remove_all(stage, ec); return false; }
+        fs::path rel = fs::u8path(rel8).make_preferred();
+        bool is_exe = _stricmp(rel8.c_str(), "gtrecomp.exe") == 0;
+        if (!zip_read(zip8, e, data)) { err = "The downloaded update is damaged (" + e.name + "). Try again."; fs::remove_all(stage, ec); return false; }
+        fs::path out = stage / rel;
+        fs::create_directories(out.parent_path(), ec);
+        if (!write_file(out, data)) { err = "Could not unpack the update. Is the disk full?"; fs::remove_all(stage, ec); return false; }
+        items.push_back({rel, is_exe});
+    }
+    progress(total, total);
+
+    // 2. everything but the exe moved over the old files
+    fs::path new_exe;
+    for (const Item& it : items) {
+        if (it.is_exe) { new_exe = stage / it.rel; continue; }
+        fs::path to = dir / it.rel;
+        fs::create_directories(to.parent_path(), ec);
+        if (!MoveFileExW((stage / it.rel).c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+            err = "Could not replace " + it.rel.string() + " (" + std::to_string(GetLastError()) +
+                  "). Close anything using the game's folder and try again.";
+            return false;   // the old exe still runs with the files it can use
+        }
+    }
+    // 3. the running exe renamed out of the way, the new one in its place
+    fs::path old = exe;
+    old += L".old";
+    DeleteFileW(old.c_str());
+    if (!MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        err = "Could not replace the game's program (" + std::to_string(GetLastError()) + ").";
+        return false;
+    }
+    if (!MoveFileExW(new_exe.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+        DWORD e = GetLastError();
+        MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);   // put the old one back
+        err = "Could not put the new program in place (" + std::to_string(e) + ").";
+        return false;
+    }
+    fs::remove_all(stage, ec);
+    DeleteFileW(zip.c_str());
+    return true;
+}
+
+bool update_restart() {
+    fs::path exe = exe_path();
+    if (exe.empty()) return false;
+    std::wstring cmd = GetCommandLineW();
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    wchar_t cwd[MAX_PATH];
+    GetCurrentDirectoryW(MAX_PATH, cwd);
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cwd, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+void update_cleanup() {
+    fs::path exe = exe_path();
+    if (exe.empty()) return;
+    fs::path old = exe;
+    old += L".old";
+    std::error_code ec;
+    if (fs::exists(old, ec)) {
+        // the process that updated us may still be closing
+        for (int i = 0; i < 40 && !DeleteFileW(old.c_str()) && GetLastError() == ERROR_ACCESS_DENIED; i++) Sleep(50);
+    }
+    fs::path stage = exe.parent_path() / UNPACK_DIR;
+    if (fs::exists(stage, ec)) fs::remove_all(stage, ec);
 }
