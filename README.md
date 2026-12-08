@@ -27,7 +27,23 @@ on the PlayStation. It is one setting away, and one button press brings you back
 
 ---
 
-## What's new in 0.9.0
+## What's new in 0.9.2
+
+- **Fixed:** races could crash ("call to unknown code address") with Draw Distance set to
+  Original and Car Detail on Full. Busy frames such as the start grid overflowed the game's own
+  128 KB of drawing room into its stack, on any course. Races now always use the larger buffers
+  Whole Track already used; nothing changes on screen.
+
+### 0.9.1
+
+- **Preservation+:** the original game's menus and gameplay with races kept sharp (see
+  [below](#preservation)).
+- **News on the title screen:** announcements and update notes, with a full article reader.
+- **Updates install themselves** from Options, checked against the release's SHA-256.
+- **Fixed:** black seams across the track, black bars in the rear-view mirror in 16:9, and
+  flashes of the original menus between redrawn screens.
+
+### 0.9.0
 
 The first public release. Arcade mode and Simulation (Gran Turismo) mode are both playable from
 start to finish.
