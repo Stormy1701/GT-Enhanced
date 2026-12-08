@@ -44,9 +44,10 @@ void pgxp_new_frame();
 // Screen position shared by every polygon at this integer vertex: polygons
 // that share a corner must put it in the same place, or the seam between
 // them cracks open. 1 = the projections made for the current display list
-// agree; 2 = several different points landed on this pixel (x, y = their
-// average); 0 = none from the current list (x, y untouched).
-int pgxp_shared_pos(uint32_t packed_xy, float* x, float* y);
+// agree; 2 = several different points landed on this pixel (x, y = the one
+// whose depth is nearest w, the depth the polygon resolved for this corner);
+// 0 = none from the current list (x, y untouched).
+int pgxp_shared_pos(uint32_t packed_xy, float w, float* x, float* y);
 // Exact corners: the same world point projected by two neighbouring objects
 // differs by hundredths of a pixel, enough for hairline seams at 8x. Moves
 // (x, y) to the earliest projection of the current list within 0.25 px of it.

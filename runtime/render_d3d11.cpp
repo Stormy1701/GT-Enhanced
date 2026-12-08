@@ -73,18 +73,36 @@ struct PSIn {
     nointerpolation uint box : TEXCOORD4;
     float skyz : TEXCOORD5;   // HD sky: z of the view direction (x, y in uv)
 };
+// Positions go to the rasterizer exactly as given (w = 1) and perspective-
+// correct interpolation is done by hand: attributes divided by w here, and
+// multiplied back per pixel. Passing w in SV_Position made the GPU compute
+// x * w / w, which lands a corner a few 1e-5 px apart in two triangles with
+// different w (or one affine, one perspective) - enough to drop single
+// pixels along the shared edge (dotted black seams across the road).
+struct PSRaw {
+    float4 pos : SV_Position;
+    float4 col : COLOR;
+    float2 uv  : TEXCOORD0;
+    nointerpolation uint tex : TEXCOORD2;
+    nointerpolation uint win : TEXCOORD3;
+    nointerpolation uint box : TEXCOORD4;
+    float skyz : TEXCOORD5;
+    float q    : TEXCOORD6;   // 1 / w
+};
 
-PSIn vs_main(VSIn i) {
-    PSIn o;
+PSRaw vs_main(VSIn i) {
+    PSRaw o;
     float x = (i.pos.x - vwin.x) / vwin.z * 2.0 - 1.0;
     float y = 1.0 - (i.pos.y - vwin.y) / vwin.w * 2.0;
-    o.pos = float4(x * i.w, y * i.w, 0.0, i.w);
-    o.col = i.col;
-    o.uv = i.uv;
+    float q = 1.0 / i.w;
+    o.pos = float4(x, y, 0.0, 1.0);
+    o.col = i.col * q;
+    o.uv = i.uv * q;
     o.tex = i.tex;
     o.win = i.win;
     o.box = i.box;
-    o.skyz = asfloat(i.box);
+    o.skyz = asfloat(i.box) * q;
+    o.q = q;
     return o;
 }
 
@@ -129,7 +147,16 @@ bool drawn(uint texel, uint pmode) {
     return !((pmode == 1 && stp) || (pmode == 2 && !stp));
 }
 
-float4 ps_main(PSIn i) : SV_Target {
+float4 ps_main(PSRaw r) : SV_Target {
+    PSIn i;
+    float w = 1.0 / r.q;
+    i.pos = r.pos;
+    i.col = r.col * w;
+    i.uv = r.uv * w;
+    i.tex = r.tex;
+    i.win = r.win;
+    i.box = r.box;
+    i.skyz = r.skyz * w;
     // Texture footprint of this pixel, taken before any divergent branch.
     float2 dx = ddx(i.uv), dy = ddy(i.uv);
     uint t = i.tex;
@@ -322,6 +349,10 @@ public:
 
     std::vector<HwVtx> verts;
     std::vector<Batch> batches;
+    // 3D polygons whose edges are checked for T-junctions at the flush
+    // (weld_tjunctions): start index in verts of each such triangle.
+    std::vector<uint32_t> weld_tris;
+    bool weld_next = false;
     std::vector<Rect> dirty;
     int out_w, out_h;
     bool ok = false;
@@ -669,6 +700,7 @@ public:
     }
     void push(const HwVtx* v, int n, int blend_mode, const RECT& sc, ID3D11ShaderResourceView* hd_srv = nullptr) {
         if (verts.size() + n > VB_CAP) flush();
+        if (weld_next && n == 3) weld_tris.push_back((uint32_t)verts.size());
         if (!batches.empty()) {
             Batch& b = batches.back();
             if (b.blend == blend_mode && b.hd == hd_srv && memcmp(&b.scissor, &sc, sizeof sc) == 0 &&
@@ -1167,8 +1199,10 @@ public:
         // ordering-table entry; dropping them here left the HUD stretched.
         if (!cands.empty() && hud_active()) squeeze_hud(cands);
         cands.clear();
-        if (!ok || batches.empty()) { verts.clear(); batches.clear(); return; }
+        if (!ok || batches.empty()) { verts.clear(); batches.clear(); weld_tris.clear(); return; }
         if (!dirty.empty()) upload_dirty();
+        static const bool no_weld = dev_env("GT_NOWELD") != nullptr;   // (debug: compare without)
+        if (!weld_tris.empty() && !no_weld) weld_tjunctions();
         D3D11_MAPPED_SUBRESOURCE m;
         ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
         memcpy(m.pData, verts.data(), verts.size() * sizeof(HwVtx));
@@ -1207,6 +1241,215 @@ public:
         if (bound_hd) { ID3D11ShaderResourceView* none = nullptr; ctx->PSSetShaderResources(3, 1, &none); }
         verts.clear();
         batches.clear();
+        weld_tris.clear();
+    }
+
+    // T-junctions. GT's track meshes get denser towards the camera: a row of
+    // road quads can meet a row with twice the columns, so a corner of the
+    // small quads sits in the middle of a big quad's edge. Projected, it lies
+    // a few hundredths of a pixel off that edge - nothing at 320x240, but at
+    // high resolution the sliver between the two shows the background as
+    // dotted black lines across the road. Every 3D triangle edge that passes
+    // (almost) through another 3D vertex is split there, at that vertex's own
+    // position, so both sides of the seam share the same corners. Splitting
+    // never makes polygons overlap (semi-transparent ones stay correct).
+    std::vector<HwVtx> weld_out;
+    std::vector<uint8_t> weld_mark;
+    // corner position -> the corners it shares an edge with (hash chains)
+    struct WeldLink { uint64_t key; float x, y; int next; };
+    std::vector<WeldLink> weld_links;
+    std::vector<int> weld_head;
+    // edges by their two corners: used by two different triangles, or only
+    // one - a T-junction's long edge has no partner. (GT also lays zero-area
+    // triangles along such seams; those do not count.)
+    struct WeldEdge { uint64_t a, b; float cx, cy; bool any, shared; };
+    std::vector<WeldEdge> weld_edges;
+    std::vector<int> weld_ehead;
+    static uint64_t weld_key(float x, float y) {
+        uint32_t a, b;
+        memcpy(&a, &x, 4);
+        memcpy(&b, &y, 4);
+        return (uint64_t)a << 32 | b;
+    }
+    static uint32_t weld_hash(uint64_t k) {
+        k ^= k >> 29; k *= 0xBF58476D1CE4E5B9ull; k ^= k >> 32;
+        return (uint32_t)k;
+    }
+    std::vector<int> weld_enext;
+    void weld_tjunctions() {
+        // A T-junction corner shares an edge with an end of the long edge
+        // (the small quads' corner at that end), so only those are tested.
+        // It is the 3D midpoint rounded to whole units, so it lies up to about
+        // half a unit off the edge: h / 2z pixels, more the nearer it is.
+        // Allowed: 200 / w (w = view depth), 0.1 to 0.5 px.
+        constexpr float MIN_EDGE = 2.0f, FAR_W = 10000.0f;   // native pixels, view depth
+        auto tol_for = [](const HwVtx& a, const HwVtx& b) {
+            float w = std::min(a.w, b.w);
+            return w > 1.0f ? std::clamp(200.0f / w, 0.1f, 0.5f) : 0.1f;
+        };
+        LARGE_INTEGER t0;
+        QueryPerformanceCounter(&t0);
+        weld_mark.assign(verts.size() / 3 + 1, 0);
+        size_t hs = 1024;
+        while (hs < weld_tris.size() * 4) hs <<= 1;
+        weld_head.assign(hs, -1);
+        weld_links.clear();
+        size_t es = hs * 2;
+        weld_ehead.assign(es, -1);
+        weld_edges.clear();
+        weld_edges.reserve(weld_tris.size() * 3);
+        auto edge_slot = [&](uint64_t ka, uint64_t kb) -> int& {
+            if (ka > kb) std::swap(ka, kb);
+            return weld_ehead[weld_hash(ka ^ (kb * 0x9E3779B97F4A7C15ull)) & (es - 1)];
+        };
+        std::vector<int>& enext = weld_enext;   // edge hash chains
+        enext.clear();
+        auto edge_add = [&](const HwVtx& p0, const HwVtx& q0, const HwVtx& r) {
+            uint64_t ka = weld_key(p0.x, p0.y), kb = weld_key(q0.x, q0.y);
+            const HwVtx *p = &p0, *q = &q0;
+            if (ka > kb) { std::swap(ka, kb); std::swap(p, q); }
+            float dx = q->x - p->x, dy = q->y - p->y;
+            float side = dx * (r.y - p->y) - dy * (r.x - p->x);   // |side| / length = distance of r
+            bool flat = std::fabs(side) <= tol_for(*p, *q) * std::sqrt(dx * dx + dy * dy);
+            int& h = edge_slot(ka, kb);
+            for (int i = h; i >= 0; i = enext[i]) {
+                WeldEdge& E = weld_edges[i];
+                if (E.a != ka || E.b != kb) continue;
+                if (flat) return;
+                if (!E.any) { E.any = true; E.cx = r.x; E.cy = r.y; }
+                else if (E.cx != r.x || E.cy != r.y) E.shared = true;   // (the same triangle again: a semi pass)
+                return;
+            }
+            weld_edges.push_back({ka, kb, r.x, r.y, !flat, false});
+            enext.push_back(h);
+            h = (int)weld_edges.size() - 1;
+        };
+        auto edge_shared = [&](const HwVtx& p, const HwVtx& q) {
+            uint64_t ka = weld_key(p.x, p.y), kb = weld_key(q.x, q.y);
+            if (ka > kb) std::swap(ka, kb);
+            for (int i = edge_slot(ka, kb); i >= 0; i = enext[i])
+                if (weld_edges[i].a == ka && weld_edges[i].b == kb) return weld_edges[i].shared;
+            return false;
+        };
+        auto link = [&](const HwVtx& a, const HwVtx& b) {
+            uint64_t k = weld_key(a.x, a.y);
+            int& h = weld_head[weld_hash(k) & (hs - 1)];
+            weld_links.push_back({k, b.x, b.y, h});
+            h = (int)weld_links.size() - 1;
+        };
+        for (uint32_t t : weld_tris) {
+            if (t % 3 || t + 3 > verts.size()) continue;
+            if (std::min({verts[t].w, verts[t + 1].w, verts[t + 2].w}) > FAR_W) continue;   // (never tested)
+            weld_mark[t / 3] = 1;
+            for (int k = 0; k < 3; k++) {
+                const HwVtx &p = verts[t + k], &q = verts[t + (k + 1) % 3];
+                if (p.x == q.x && p.y == q.y) continue;
+                link(p, q);
+                link(q, p);
+                edge_add(p, q, verts[t + (k + 2) % 3]);
+            }
+        }
+        // the corner nearest to a that lies strictly inside edge a-b, within TOL of it
+        LARGE_INTEGER tb;
+        QueryPerformanceCounter(&tb);
+        auto find_t = [&](const HwVtx& a, const HwVtx& b, const HwVtx& c, float* px, float* py, float* best_t) {
+            float dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+            // (distant scenery: a gap there is sub-pixel, and its crowded corners
+            // would only cost time)
+            if (l2 < MIN_EDGE * MIN_EDGE || std::min(a.w, b.w) > FAR_W || edge_shared(a, b)) return false;
+            const float TOL = tol_for(a, b);
+            float len = std::sqrt(l2), ex = TOL / len;
+            bool found = false;
+            *best_t = 2.0f;
+            for (const HwVtx* e : {&a, &b}) {
+                uint64_t k = weld_key(e->x, e->y);
+                for (int i = weld_head[weld_hash(k) & (hs - 1)]; i >= 0; i = weld_links[i].next) {
+                    const WeldLink& L = weld_links[i];
+                    if (L.key != k || (L.x == c.x && L.y == c.y)) continue;   // (a sliver's own corner)
+                    float qx = L.x - a.x, qy = L.y - a.y;
+                    float t = (qx * dx + qy * dy) / l2;
+                    if (t <= ex || t >= 1.0f - ex || t >= *best_t) continue;
+                    if (std::fabs(qx * dy - qy * dx) > TOL * len) continue;
+                    *best_t = t; *px = L.x; *py = L.y;
+                    found = true;
+                }
+            }
+            return found;
+        };
+        // a point on edge a-b moved to (x, y), attributes interpolated
+        // perspective-correctly (attribute / w is linear on screen)
+        auto split_vtx = [&](const HwVtx& a, const HwVtx& b, float x, float y, float t) {
+            HwVtx v = a;
+            v.x = x; v.y = y;
+            float qa = 1.0f / a.w, qb = 1.0f / b.w, q = qa + (qb - qa) * t;
+            float ka = qa * (1.0f - t) / q, kb = qb * t / q;
+            v.w = 1.0f / q;
+            v.u = a.u * ka + b.u * kb;
+            v.v = a.v * ka + b.v * kb;
+            uint32_t c = 0;
+            for (int i = 0; i < 32; i += 8) {
+                float ch = (float)((a.color >> i) & 255) * ka + (float)((b.color >> i) & 255) * kb;
+                c |= (uint32_t)std::clamp((int)std::lround(ch), 0, 255) << i;
+            }
+            v.color = c;
+            return v;
+        };
+        weld_out.clear();
+        weld_out.reserve(verts.size() + verts.size() / 4);
+        std::vector<Batch> nb;
+        nb.reserve(batches.size());
+        int splits = 0;
+        for (const Batch& b : batches) {
+            Batch o = b;
+            o.start = (uint32_t)weld_out.size();
+            for (uint32_t i = b.start; i + 3 <= b.start + b.count; i += 3) {
+                if (i % 3 || !weld_mark[i / 3]) {
+                    weld_out.insert(weld_out.end(), &verts[i], &verts[i] + 3);
+                    continue;
+                }
+                // (at most MAX_SPLIT splits per triangle: a slip-up must not run away)
+                constexpr int MAX_SPLIT = 8;
+                HwVtx stack[MAX_SPLIT + 1][3];
+                int sp = 0, left = MAX_SPLIT;
+                memcpy(stack[sp++], &verts[i], sizeof(HwVtx) * 3);
+                while (sp) {
+                    HwVtx tri[3];
+                    memcpy(tri, stack[--sp], sizeof tri);
+                    int e = 0;
+                    float t = 0, mx = 0, my = 0;
+                    bool hit = false;
+                    if (left > 0)
+                        for (e = 0; e < 3 && !hit; e++)
+                            hit = find_t(tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3], &mx, &my, &t);
+                    if (!hit) { weld_out.insert(weld_out.end(), tri, tri + 3); continue; }
+                    e--;
+                    HwVtx m = split_vtx(tri[e], tri[(e + 1) % 3], mx, my, t);
+                    memcpy(stack[sp], tri, sizeof tri);
+                    stack[sp++][(e + 1) % 3] = m;
+                    memcpy(stack[sp], tri, sizeof tri);
+                    stack[sp++][e] = m;
+                    splits++;
+                    left--;
+                }
+            }
+            o.count = (uint32_t)weld_out.size() - o.start;
+            nb.push_back(o);
+        }
+        if (weld_out.size() > VB_CAP) return;   // (keep the list as it was)
+        verts.swap(weld_out);
+        batches.swap(nb);
+        if (const char* e = dev_env("GT_WELDLOG")) {
+            (void)e;
+            static int n;
+            static double worst;
+            LARGE_INTEGER t1, f;
+            QueryPerformanceCounter(&t1);
+            QueryPerformanceFrequency(&f);
+            double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+            worst = std::max(worst, ms);
+            double build = (double)(tb.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+            if (++n % 60 == 0) { rt_log(LOG_GPU, "weld: %zu tris checked of %zu verts, %zu links, %d splits, %.2f ms (build %.2f, worst %.2f)", weld_tris.size(), verts.size(), weld_links.size(), splits, ms, build, worst); worst = 0; }
+        }
     }
 
     // ---- supersampled front-end layer --------------------------------------
@@ -2018,6 +2261,19 @@ public:
         // to equal some projected point must not pick up its depth.
         bool use_pgxp = g_cfg.pgxp && s.world3d;
         bool precise = use_pgxp && s.persp;
+        // GT_SEAMDBG: the 3D area starts magenta, so gaps between polygons show
+        static const bool seam_dbg = dev_env("GT_SEAMDBG") != nullptr;
+        static uint32_t seam_list = ~0u;
+        if (seam_dbg && s.world3d && pgxp_ws_active() && seam_list != g_dma_list_no) {
+            seam_list = g_dma_list_no;
+            RState ls = s;
+            ls.textured = false; ls.semi = false;
+            uint32_t col = rgba(255, 0, 255);
+            float x0 = (float)s.clip_x0, y0 = (float)s.clip_y0, x1 = (float)s.clip_x1 + 1, y1 = (float)s.clip_y1 + 1;
+            HwVtx q[6] = {{x0, y0, 1, col, 0, 0, 0, 0}, {x1, y0, 1, col, 0, 0, 0, 0}, {x0, y1, 1, col, 0, 0, 0, 0},
+                          {x1, y0, 1, col, 0, 0, 0, 0}, {x1, y1, 1, col, 0, 0, 0, 0}, {x0, y1, 1, col, 0, 0, 0, 0}};
+            push_prim(q, 6, ls);
+        }
         HwVtx v[3];
         for (int i = 0; i < 3; i++) {
             const RVtx& r = in[i];
@@ -2033,18 +2289,17 @@ public:
             v[i].win = pack_win(s);
             v[i].box = s.uv_u0 | (s.uv_v0 << 8) | (s.uv_u1 << 16) | ((uint32_t)s.uv_v1 << 24);
         }
-        if (precise) {
-            // keep w in a sane range for the rasterizer; relative values matter
-            float mx = std::max({v[0].w, v[1].w, v[2].w});
-            for (auto& x : v) x.w /= mx;
-        }
+        // (w stays the view depth: the shader divides by it itself, and the
+        // T-junction repair scales its tolerance by it)
         if (sky_prim(v, s)) return;
         if (s.world3d && s.textured && g_dma_packet && (text_glyph_2d(v, 3, s, s, true) || word_3d(v, s))) return;
         if (s.world3d && pad_picture(v, 3, s, in)) return;
         if (s.world3d) {
             gte_prims++;
             if (g_dma_packet) demote_cands();      // earlier 2D primitives in this list are world sprites
+            weld_next = true;
             push_prim(v, 3, s);
+            weld_next = false;
         } else {
             push_2d(v, 3, s, s);
         }

@@ -66,25 +66,33 @@ const Poly* poly_find(uint32_t a, uint32_t b, uint32_t c) {
 
 uint32_t list_floor;   // projections up to this seq belong to display lists already drawn
 
-int pgxp_shared_pos(uint32_t key, float* x, float* y) {
+int pgxp_shared_pos(uint32_t key, float w, float* x, float* y) {
     // Every projection made for the current display list at this pixel. If
     // they are one point (the same corner projected by two neighbouring
-    // objects differs by hundredths of a pixel) that is the position; if they
-    // are different points, all polygons take their average, so a corner
-    // shared by two polygons always lands in one place.
+    // objects differs by hundredths of a pixel) that is the position. If they
+    // are different points (a near corner and a far one lining up), the
+    // corner is the one at its own depth: exactly where the polygons that
+    // found it by address (resolve_pgxp) put it. Their average left a crack
+    // between those and the polygons placed here (dotted black seams across
+    // the road, up to a third of a native pixel wide).
     uint32_t h = hash(key);
     int n = 0;
     bool same = true;
-    float sx = 0, sy = 0, x0 = 0, y0 = 0;
+    float sx = 0, sy = 0, x0 = 0, y0 = 0, bx = 0, by = 0, bd = 1e30f, ex = 0, ey = 0;
+    uint32_t es = ~0u;   // the earliest projection: the one pgxp_snap picks
     for (uint32_t i = 0; i < PROBE; i++) {
         const Slot& s = table[(h + i) & (SIZE - 1)];
         if (!live(s) || s.key != key || s.v.seq <= list_floor || !s.v.gte || !s.v.valid) continue;
         if (!n) { x0 = s.v.x; y0 = s.v.y; }
         else if (std::fabs(s.v.x - x0) > 0.33f || std::fabs(s.v.y - y0) > 0.33f) same = false;
         sx += s.v.x; sy += s.v.y; n++;
+        if (s.v.seq < es) { es = s.v.seq; ex = s.v.x; ey = s.v.y; }
+        float d = std::fabs(std::log(std::max(s.v.w, 1e-3f) / std::max(w, 1e-3f)));
+        if (d < bd) { bd = d; bx = s.v.x; by = s.v.y; }
     }
     if (!n) return 0;
-    if (same) { *x = x0; *y = y0; return 1; }
+    if (same) { *x = ex; *y = ey; return 1; }
+    if (w > 1.0f && bd < 0.05f) { *x = bx; *y = by; return 2; }   // (within 5% of its depth)
     *x = sx / n; *y = sy / n;
     return 2;
 }

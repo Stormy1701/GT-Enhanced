@@ -111,12 +111,22 @@ inline int16_t sext11(uint32_t v) { return (int16_t)((int32_t)(v << 21) >> 21); 
 extern uint64_t primlog_frame, cur_frame;
 FILE* primlog_file();
 // GT_PRIMLOG: the positions and depths each polygon was finally drawn with.
+char primlog_how[4][4];   // how resolve_pgxp placed each corner (debug)
+uint32_t primlog_xy[4];
 void primlog_resolved(const RVtx* v, int n, bool persp) {
     if (cur_frame < primlog_frame || cur_frame > primlog_frame + 3) return;
     FILE* f = primlog_file();
     fprintf(f, "   -> persp=%d sky=%d", persp, g_dma_backdrop);
-    for (int i = 0; i < n; i++) fprintf(f, " (%.2f,%.2f w=%.1f%s)", v[i].fx, v[i].fy, v[i].w, v[i].precise ? "" : " imp");
+    for (int i = 0; i < n; i++) fprintf(f, " (%.4f,%.4f w=%.1f%s %s)", v[i].fx, v[i].fy, v[i].w, v[i].precise ? "" : " imp", primlog_how[i]);
     fputc('\n', f);
+    if (dev_env("GT_PRIMLOG_CAND"))
+        for (int i = 0; i < n; i++) {
+            PgxpVert c[8];
+            int k = pgxp_candidates(primlog_xy[i], c, 8);
+            fprintf(f, "      [%d]", i);
+            for (int j = 0; j < k; j++) fprintf(f, " (%.4f,%.4f w=%.1f seq=%u%s)", c[j].x, c[j].y, c[j].w, c[j].seq, c[j].valid ? "" : " inv");
+            fputc('\n', f);
+        }
 }
 
 void apply_pgxp(RVtx& v, uint32_t xy, const PgxpVert* p) {
@@ -149,6 +159,7 @@ void resolve_pgxp(RVtx* v, const uint32_t* xy, const uint32_t* addr, int verts) 
     bool by_addr[4];
     int na = 0;
     for (int i = 0; i < verts; i++) na += by_addr[i] = pgxp_addr_lookup(addr[i], xy[i], &av[i]);
+    for (int i = 0; i < verts; i++) { primlog_xy[i] = xy[i]; strcpy(primlog_how[i], by_addr[i] ? "A" : "-"); }
     if (na == verts) {
         for (int i = 0; i < verts; i++) {
             apply_pgxp(v[i], xy[i], &av[i]);
@@ -170,18 +181,34 @@ void resolve_pgxp(RVtx* v, const uint32_t* xy, const uint32_t* addr, int verts) 
         nf += found[i];
     }
     if (nf == verts) {
-        for (int i = 0; i < verts; i++) apply_pgxp(v[i], xy[i], &rec[i]);
+        for (int i = 0; i < verts; i++) { apply_pgxp(v[i], xy[i], &rec[i]); if (!by_addr[i]) strcpy(primlog_how[i], "P"); }
     } else {
         PgxpVert cand[4][6];
         const PgxpVert* cp[4];
         int n[4], pick[4];
         for (int i = 0; i < verts; i++) {
             if (found[i]) { cand[i][0] = rec[i]; n[i] = 1; }   // pins the pick to this polygon's batch
-            else n[i] = pgxp_candidates(xy[i], cand[i], 6);
+            else {
+                n[i] = pgxp_candidates(xy[i], cand[i], 6);
+                // A projection without a sub-pixel position is no use if the
+                // pixel has one with: picked for being nearer in time, it put
+                // the corner on the integer pixel, up to a pixel from where its
+                // neighbours have it (wedge-shaped gaps beside near road).
+                int nv = 0;
+                for (int k = 0; k < n[i]; k++) nv += cand[i][k].valid;
+                if (nv && nv < n[i]) {
+                    int m = 0;
+                    for (int k = 0; k < n[i]; k++) if (cand[i][k].valid) cand[i][m++] = cand[i][k];
+                    n[i] = m;
+                }
+            }
             cp[i] = cand[i];
         }
         pgxp_pick(cp, n, verts, pick);
-        for (int i = 0; i < verts; i++) apply_pgxp(v[i], xy[i], pick[i] >= 0 ? &cand[i][pick[i]] : nullptr);
+        for (int i = 0; i < verts; i++) {
+            apply_pgxp(v[i], xy[i], pick[i] >= 0 ? &cand[i][pick[i]] : nullptr);
+            if (!by_addr[i]) strcpy(primlog_how[i], found[i] ? "P" : "C");
+        }
     }
     // The depth (w) above is per polygon, but the screen position of a corner
     // must not be: two polygons sharing a corner could pick different points
@@ -191,8 +218,8 @@ void resolve_pgxp(RVtx* v, const uint32_t* xy, const uint32_t* addr, int verts) 
     for (int i = 0; i < verts; i++) {
         if (!v[i].precise || by_addr[i]) continue;
         float px, py;
-        int st = pgxp_shared_pos(xy[i], &px, &py);
-        if (st) { v[i].fx = px + off_x; v[i].fy = py + off_y; }
+        int st = pgxp_shared_pos(xy[i], v[i].w, &px, &py);
+        if (st) { v[i].fx = px + off_x; v[i].fy = py + off_y; strcat(primlog_how[i], st == 1 ? "s" : "S"); }
     }
 }
 
