@@ -298,6 +298,8 @@ uint64_t g_hold_from = 0;
 int g_last_base = FE_NONE, g_last_cursor = -1;
 uint64_t g_gtmenu_shown = ~0ull;     // a redrawn GTMENU screen (map or page) was last detected
 std::vector<FeOp> g_keep_ops;        // and the frame built for it (fe_build)
+std::vector<FeOp> g_gate_ops;        // the last redrawn frame of any screen (fe_gate_build)
+uint64_t g_gate_built = ~0ull;       // and when
 // Back from a GTOS menu screen (Options, Replay Theater, memory card, Arcade menu) to
 // the title: the screen stack empties at once, but the game slides its old window
 // away for ~25 frames, then shows nothing until the title (~100 frames). The last
@@ -792,6 +794,8 @@ int fe_gt_car_id(const std::string& code) {
 
 #ifdef GT_HEADLESS_ONLY
 bool fe_build(std::vector<FeOp>&, int, int) { return false; }
+bool fe_gate_hides_game(bool, bool) { return false; }
+bool fe_gate_build(std::vector<FeOp>&, int, int, bool) { return false; }
 #else
 #include "ui.h"
 
@@ -2525,6 +2529,96 @@ bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h) {
     gt_rail_flush(c);
     fe_place_band(c);
     if (s == FE_GT_HOME || s == FE_GTSCR || s == FE_TEXTSCR || s == FE_ARCADE) g_keep_ops = ops;
+    g_gate_ops = ops;
+    g_gate_built = vblank();
+    return true;
+}
+
+// ---- Enhanced Mode: the game's own menus are never shown ----------------------
+//
+// The redrawn screens fall back to the game's frame whenever they don't
+// recognise the screen, so a hitch (a page change, a screen not redrawn yet)
+// used to show the old menu. In Enhanced Mode the gate turns that round:
+// outside the race (and the movies) the game's frame is never presented.
+// What stands in its place: for a short gap the last redrawn frame held, then
+// the front end's backdrop, and if it lasts a card naming the screen. The game
+// keeps running behind it.
+namespace {
+uint64_t g_gate_since = ~0ull, g_gate_last = ~0ull;
+
+// where the game is, for the card and GT_GATELOG
+std::string gate_where() {
+    const char* m = module();
+    char b[64];
+    if (!strcmp(m, "gtos")) {
+        uint32_t ctx = mem_r32(OS_CTX_PTR);
+        int depth = ram_ptr(ctx) ? (int8_t)mem_r8(ctx + 256) : -1;
+        uint32_t top = depth >= 1 && depth <= 15 ? mem_r32(ctx + 192 + 4 * (uint32_t)depth) : 0;
+        snprintf(b, sizeof b, "gtos %08X", top);
+    } else if (!strcmp(m, "gtmenu")) {
+        snprintf(b, sizeof b, "gtmenu %X", mem_r32(GT_SCR_ID));
+    } else {
+        snprintf(b, sizeof b, "%s", m);
+    }
+    return b;
+}
+}  // namespace
+
+bool fe_gate_hides_game(bool depth24, bool scene3d) {
+    if (g_cfg.headless || g_cfg.original_game) return false;
+    static const int force = [] {
+        const char* e = dev_env("GT_GATE");   // debug: 0 off, 1 on (default on in Enhanced Mode), 2 everything
+        return e && *e ? atoi(e) : -1;
+    }();
+    static const bool on = config_int("video.front_end", 1) != 0 && config_int("video.menu_art", 1) != 0;
+    if (force == 0 || (force < 0 && !on)) return false;
+    if (depth24) return false;                 // the movies (intro, title, endings) play as they are
+    const char* m = module();
+    bool hide = !strcmp(m, "gtos") || !strcmp(m, "gtmenu") ||   // the title, Arcade menus, GT Mode
+                (!strcmp(m, "gtmain") && !scene3d);             // GTMAIN's 2D screens (the race and replay are 3D)
+    if (force == 2) hide = true;                            // debug: every program, the race too (to see the card)
+    static const bool glog = dev_env("GT_GATELOG") != nullptr;
+    static std::string last;
+    if (glog) {
+        std::string now = hide ? gate_where() : std::string();
+        if (now != last) rt_log(0, "gate %s at %llu", hide ? now.c_str() : "off", (unsigned long long)vblank());
+        last = now;
+    }
+    return hide;
+}
+
+bool fe_gate_build(std::vector<FeOp>& ops, int out_w, int out_h, bool drew) {
+    uint64_t now = vblank();
+    if (g_gate_last == ~0ull || now - g_gate_last > 30) g_gate_since = now;   // (a 30 fps race presents every other vblank, menus less steadily)
+    g_gate_last = now;
+    uint64_t t = now - g_gate_since;
+    // (a 30 fps screen presents each frame twice, the second time with nothing new drawn)
+    static uint64_t drew_at = ~0ull;
+    if (drew) drew_at = now;
+    // a short gap right after a redrawn screen: that screen stays up (its own art and text,
+    // without what comes from the game's frame buffer now)
+    if (t < 45 && g_gate_built != ~0ull && now - g_gate_built < 45 + t) {
+        for (const FeOp& op : g_gate_ops)
+            if (op.kind == FeOp::UI || op.kind == FeOp::IMAGE || op.kind == FeOp::VIDEO) ops.push_back(op);
+        if (!ops.empty()) return true;
+    }
+    if (drew_at == ~0ull || now - drew_at > 8) {   // the game shows nothing: black, as it is (the card counts from what it draws)
+        g_gate_since = now;
+        return false;
+    }
+    FeCanvas c(ops, out_w, out_h);
+    c.backdrop("fe_loading", 0.45f);
+    if (t >= 180) {   // still here after 3 s (hand-offs take ~100 frames): say so, softly
+        int a = (int)std::min<uint64_t>(255, (t - 180) * 255 / 20);
+        float u = c.u, cw = 900 * u, ch = 190 * u, cx = (c.W - cw) * 0.5f, cy = (c.H - ch) * 0.5f;
+        c.rrect(cx, cy, cx + cw, cy + ch, 18 * u, rgba(14, 16, 22, a * 214 / 255), rgba(6, 7, 10, a * 228 / 255));
+        c.slant(cx + 40 * u, cy + 40 * u, cx + 52 * u, cy + ch - 40 * u, 12 * u, rgba(255, 112, 28, a), rgba(214, 64, 10, a));
+        c.text("GRAN TURISMO", cx + 84 * u, cy + 56 * u, 22 * u, rgba(255, 112, 28, a), rgba(255, 150, 80, a), -1, 1);
+        c.text("This screen hasn't been redrawn yet", cx + 80 * u, cy + 104 * u, 40 * u, rgba(255, 255, 255, a),
+               rgba(206, 214, 230, a), -1, 0, 0, 3 * u);
+        c.text("The game is running behind it (" + gate_where() + "). Back / Triangle usually leaves it.", cx + 84 * u,
+               cy + 150 * u, 20 * u, rgba(190, 196, 210, a), rgba(160, 166, 180, a), -1, 1);
+    }
     return true;
 }
 #endif

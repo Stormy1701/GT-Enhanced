@@ -361,6 +361,7 @@ public:
     // Widescreen HUD: frames containing GTE-projected geometry are "3D";
     // their 2D primitives are squeezed back to 4:3 proportions.
     int gte_prims = 0, all_prims = 0, flat_frames = 0;
+    int frame_prims = 0;   // primitives the game drew for the frame being presented
     bool frame3d = false;
     // Horizontal squeeze of the 3D image on screen: 16:9 only for gameplay
     // (pgxp_ws_active, set from the track drawer), so menus and car select,
@@ -2120,6 +2121,17 @@ public:
         if (fe_screen() == FE_NONE) return false;
         fe_ops.clear();
         if (!fe_build(fe_ops, out_w, out_h)) return false;
+        draw_fe_ops(d);
+        return true;
+    }
+
+    // In the game's place in Enhanced Mode (front_end.h fe_gate_hides_game).
+    void fe_gate_compose(const DisplayInfo& d) {
+        fe_ops.clear();
+        if (fe_gate_build(fe_ops, out_w, out_h, frame_prims > 0)) draw_fe_ops(d);
+    }
+
+    void draw_fe_ops(const DisplayInfo& d) {
         if (!dirty.empty()) upload_dirty();
         float nx = (float)d.w / 320.0f, ny = (float)d.h / 240.0f;   // native layout units -> display px
         for (const FeOp& op : fe_ops) {
@@ -2223,7 +2235,6 @@ public:
             }
             }
         }
-        return true;
     }
 
     // Push a 2D primitive, then classify it.
@@ -2539,6 +2550,7 @@ public:
         fe_spr_pending.clear();
         wiped_now = picture_now = false;
         if (all_prims > 0) pad_frame_end();
+        frame_prims = all_prims;
         gte_prims = all_prims = 0;
         last_d = d;
         have_last = true;
@@ -2590,6 +2602,9 @@ public:
              (fe_screen() == FE_GTBRIEF && gt_brief_holding())) &&
             fe_compose(d)) {
             // a redrawn front-end screen (front_end.h)
+        } else if (d.enabled && d.w && d.h && fe_gate_hides_game(d.depth24, frame3d)) {
+            // Enhanced Mode: the game's own menus are never shown (front_end.h)
+            fe_gate_compose(d);
         } else if (d.enabled && d.w && d.h) {
             // Fit the display into the window at the configured aspect.
             // Only gameplay is 16:9; menus (2D or with 3D models) and loading

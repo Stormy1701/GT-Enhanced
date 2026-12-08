@@ -273,6 +273,13 @@ font. Course maps are redrawn as vector lines from each course's own track data,
 preview videos were remade from the recompiled game. Loading becomes an animated screen with
 driving tips.
 
+In Enhanced Mode the game's own menus are never shown, not even for a frame. Outside the race,
+its replays and the movies, the game's picture is never put on screen. When no redrawn screen
+covers it, the last redrawn screen stays up for a moment (page changes, the hand-off into a race).
+After that the backdrop is shown, and after three seconds a card naming the screen. The game keeps
+running behind it. Preservation and Preservation+ show the game's menus as before. Debug:
+`GT_GATE=0` turns this off, `GT_GATELOG=1` logs where it steps in.
+
 | Course select | Loading |
 |---|---|
 | ![Course select](docs/screenshots/course_select.jpg) | ![Loading screen](docs/screenshots/loading.jpg) |

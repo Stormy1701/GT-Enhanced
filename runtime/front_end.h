@@ -46,6 +46,16 @@ bool fe_circle_is_back();
 const char* fe_maker_logo(const char* name);
 // The frame's layers, for an output of out_w x out_h. False: draw the game as usual.
 bool fe_build(std::vector<FeOp>& ops, int out_w, int out_h);
+// Enhanced Mode: the game's own frame must not be shown now, though no redrawn
+// screen covers it (the title, Arcade menus, GT Mode and GTMAIN's 2D screens;
+// not the race, replays or movies). depth24: a 24-bit (movie) display; scene3d:
+// the frame draws a 3D scene. Off in Preservation / Preservation+ and with the
+// front end off. Debug: GT_GATE=0 / 1 / 2 (gate the race too), GT_GATELOG=1 logs it as it changes.
+bool fe_gate_hides_game(bool depth24, bool scene3d);
+// What is shown in the game's place: the last redrawn frame for a short gap,
+// then the backdrop, then a card naming the screen. drew: the game drew anything
+// (else black, as the game shows it, unless a redrawn frame is being held).
+bool fe_gate_build(std::vector<FeOp>& ops, int out_w, int out_h, bool drew);
 // A front-end string the game printed (GTOS string printer, gt_hud.cpp): font, native x, y.
 void fe_note_text(int font, int x, int y, const char* s);
 // The same string with where the game drew it: glyph box (native px), cap height, colour (0xBBGGRR).
