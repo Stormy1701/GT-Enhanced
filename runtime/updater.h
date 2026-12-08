@@ -36,6 +36,9 @@ std::string update_repo();                                  // "owner/name" (ini
 bool version_newer(const std::string& a, const std::string& b);  // a > b
 bool app_is_installed();                                    // run from a copy the installer put there
 bool managed_by_recomplauncher();                           // started by RecompLauncher (RECOMPLAUNCHER=1), which updates it
+// Blocking: GET over HTTPS into `body` (at most `max_bytes`). Returns the HTTP status,
+// 0 on a connection error (`err` says why).
+int https_get_text(const std::string& url, std::string& body, std::string& err, size_t max_bytes = 4u << 20);
 // Blocking: asks GitHub for the latest release of `repo`.
 UpdateInfo update_check(const std::string& repo);
 // Blocking: downloads the asset (installer or zip) to `dest` and checks size and digest.

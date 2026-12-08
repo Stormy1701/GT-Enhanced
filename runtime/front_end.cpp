@@ -18,6 +18,9 @@
 #include "rt.h"
 #include "front_end.h"
 #include "render.h"
+#ifndef GT_HEADLESS_ONLY
+#include "news.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1574,6 +1577,119 @@ void chequer(FeCanvas& c, float x, float y, float h, uint32_t a) {
         }
 }
 
+// ---- the title's news tile -----------------------------------------------------------
+//
+// Top right of the title: news and announcements from the recomps' news site
+// (news.cpp), pinned first, then newest, turning every 8 s. Hidden until there is
+// something to show (first run offline, or [news] enabled=0).
+
+#ifndef GT_HEADLESS_ONLY
+// Words that fit `width`, at most `max_lines`; the last one ends "..." if cut.
+std::vector<std::string> wrap_lines(FeCanvas& c, const std::string& s, float cap, int font, float width, int max_lines) {
+    std::vector<std::string> out;
+    std::string line;
+    bool cut = false;
+    for (size_t i = 0; i < s.size() && !cut;) {
+        size_t e = s.find(' ', i);
+        if (e == std::string::npos) e = s.size();
+        std::string w = s.substr(i, e - i);
+        i = e + 1;
+        if (w.empty()) continue;
+        std::string longer = line.empty() ? w : line + " " + w;
+        if (line.empty() || c.text_w(longer, cap, font) <= width) {
+            line = longer;
+            continue;
+        }
+        out.push_back(line);
+        line = w;
+        cut = (int)out.size() == max_lines;
+    }
+    if (!cut && !line.empty()) out.push_back(line);
+    // a word wider than the box on its own: shortened
+    for (std::string& l : out)
+        while (l.size() > 4 && c.text_w(l, cap, font) > width) l.resize(l.size() - 4), l += "...";
+    if (cut) {
+        std::string& l = out.back();
+        while (!l.empty() && c.text_w(l + "...", cap, font) > width) {
+            size_t sp = l.find_last_of(' ');
+            l.resize(sp == std::string::npos ? l.size() - 1 : sp);
+        }
+        l += "...";
+    }
+    return out;
+}
+
+bool news_tile_ready() {
+    news_start();
+    return !news_items().empty();
+}
+
+void news_tile(FeCanvas& c, float x0, float y0, float x1, float y1) {
+    std::vector<NewsItem> items = news_items();
+    if (items.empty()) return;
+    float u = c.u;
+    double t = (double)c.t / 60.0;
+    const double kHold = 8.0;
+    int n = std::min((int)items.size(), 8);
+    int cur = (int)(t / kHold) % n;
+    double ph = std::fmod(t, kHold);
+    float fade = n < 2 ? 1.0f : (float)std::clamp(std::min(ph, kHold - ph) / 0.35, 0.0, 1.0);
+    int fa = (int)(255 * fade);
+    const NewsItem& it = items[(size_t)cur];
+
+    // panel
+    c.rrect(x0, y0, x1, y1, 14 * u, rgba(14, 16, 22, 222), rgba(6, 7, 10, 236));
+    c.rect(x0 + 14 * u, y0, x1 - 14 * u, y0 + 4 * u, ACCENT, ACCENT_D);
+    float px = x0 + 26 * u, pr = x1 - 26 * u;
+    float hy = y0 + 34 * u;
+    // header: title, then a dot per item (the one up now lit)
+    c.text("NEWS & ANNOUNCEMENTS", px, hy, 19 * u, ACCENT, ACCENT, -1, 1);
+    for (int k = 0; k < n && n > 1; k++) {
+        float dx = pr - (n - 1 - k) * 18 * u - 5 * u;
+        c.disc(dx, hy, 5 * u, k == cur ? WHITE : FAINT, k == cur ? WHITE : FAINT);
+    }
+    c.line(px, hy + 24 * u, pr, hy + 24 * u, 1.5f * u, rgba(255, 255, 255, 34));
+
+    // the item: kind and date, headline, summary
+    float ty = hy + 58 * u;
+    const char* kind = it.announcement ? "ANNOUNCEMENT" : "NEWS";
+    float kcap = 15 * u, kw = c.text_w(kind, kcap, 1) + 22 * u;
+    uint32_t kc = it.announcement ? rgba(255, 112, 28, fa) : rgba(96, 102, 118, fa);
+    c.rrect(px, ty - 13 * u, px + kw, ty + 13 * u, 13 * u, kc, kc);
+    float cx = px + kw + 12 * u;
+    if (it.pinned) {
+        float pw = c.text_w("PINNED", kcap, 1) + 22 * u;
+        c.rrect(cx, ty - 13 * u, cx + pw, ty + 13 * u, 13 * u, rgba(255, 255, 255, fa * 40 / 255), rgba(255, 255, 255, fa * 40 / 255));
+        c.layer();   // text over the chips
+        c.text("PINNED", cx + pw * 0.5f, ty, kcap, rgba(236, 238, 246, fa), rgba(236, 238, 246, fa), 0, 1);
+        cx += pw + 14 * u;
+    } else {
+        c.layer();
+        if (news_is_recent(it.date))
+            cx += c.text("NEW", cx, ty, kcap + 2 * u, rgba(255, 196, 64, fa), rgba(255, 160, 40, fa), -1, 1) + 14 * u;
+    }
+    c.text(kind, px + kw * 0.5f, ty, kcap, rgba(255, 255, 255, fa), rgba(255, 255, 255, fa), 0, 1);
+    c.text(news_date_text(it.date), cx, ty, 17 * u, rgba(150, 158, 174, fa), rgba(150, 158, 174, fa), -1, 1);
+
+    float tw = pr - px;
+    float hcap = 29 * u, hline = 40 * u;
+    std::vector<std::string> head = wrap_lines(c, it.title, hcap, 0, tw, 2);
+    float y = ty + 50 * u;
+    for (const std::string& l : head) {
+        c.text(l, px, y, hcap, rgba(255, 255, 255, fa), rgba(214, 220, 236, fa), -1, 0, 0, 2 * u);
+        y += hline;
+    }
+    float scap = 20 * u, sline = 30 * u;
+    y += 4 * u;
+    int lines = (int)((y1 - 22 * u - (y - scap * 0.5f)) / sline);
+    if (lines > 0 && !it.summary.empty())
+        for (const std::string& l : wrap_lines(c, it.summary, scap, 1, tw, lines)) {
+            c.text(l, px, y, scap, rgba(214, 220, 232, fa), rgba(190, 198, 214, fa), -1, 1);
+            y += sline;
+        }
+}
+#endif
+
 void title_screen(FeCanvas& c) {
     float u = c.u;
     double t = (double)c.t / 60.0;
@@ -1594,6 +1710,7 @@ void title_screen(FeCanvas& c) {
     static const struct { const char* label; int icon; } kItems[5] = {
         {"Arcade Mode", 0}, {"Replay Theater", 2}, {"Simulation Mode", 1}, {"Options", 2}, {"Quit Game", 3}};
     float colx[2] = {cx - 520 * u, cx + 160 * u}, rowy[3] = {c.H - 330 * u, c.H - 245 * u, c.H - 160 * u};
+    float icap = 44 * u;
     float pulse = 0.5f + 0.5f * (float)std::sin(t * 5.0);
     for (int i = 0; i < 5; i++) {
         int col = i & 1, row = i >> 1;
@@ -1601,7 +1718,7 @@ void title_screen(FeCanvas& c) {
         bool sel = i == cur;
         float ih = 52 * u;
         if (sel) {
-            float w = c.text_w(kItems[i].label, 44 * u, 0) + 150 * u;
+            float w = c.text_w(kItems[i].label, icap, 0) + 150 * u;
             int ga = (int)(70 + 70 * pulse);
             c.slant(x - 24 * u, y - ih * 0.62f, x + w, y + ih * 0.62f, ih * 0.3f, rgba(255, 112, 28, ga), rgba(214, 64, 10, ga / 2),
                     14 * u);
@@ -1623,9 +1740,16 @@ void title_screen(FeCanvas& c) {
             c.slant(x, y - 20 * u, x + 84 * u, y + 20 * u, 16 * u, ic, ic, 1.5f * u);
         }
         uint32_t tc = sel ? WHITE : rgba(214, 220, 232, 225);
-        c.text(kItems[i].label, x + 110 * u, y, 44 * u, tc, sel ? rgba(255, 230, 210) : rgba(170, 178, 196, 225), -1, 0,
+        c.text(kItems[i].label, x + 110 * u, y, icap, tc, sel ? rgba(255, 230, 210) : rgba(170, 178, 196, 225), -1, 0,
                4 * u, 4 * u);
     }
+#ifndef GT_HEADLESS_ONLY
+    if (news_tile_ready()) {   // top right, beside the emblem and above the name
+        c.layer();
+        news_tile(c, c.X1 - 580 * u, 50 * u, c.X1 - 60 * u, 350 * u);
+        c.layer();
+    }
+#endif
     {   // copyright line, its sign drawn (the UI font has no copyright sign)
         std::string cr = "1997, 1998 Sony Computer Entertainment Inc.";
         float cap = 26 * u, w = c.text_w(cr, cap, 1), r = cap * 0.62f, x0 = cx - (w + 2 * r + 12 * u) * 0.5f, y = c.H - 74 * u;

@@ -31,7 +31,7 @@ set(RUNTIME_SOURCES
 
 if(NOT GT_HEADLESS_ONLY)
   list(APPEND RUNTIME_SOURCES runtime/host_win32.cpp runtime/render_d3d11.cpp runtime/input.cpp runtime/pad_hid.cpp
-    runtime/hud_hd.cpp runtime/course_maps.cpp runtime/hd_assets.cpp runtime/zip_read.cpp runtime/preview_video.cpp runtime/ingame_menu.cpp runtime/launcher.cpp runtime/updater.cpp runtime/gt_stubs.cpp runtime/wheel.cpp)
+    runtime/hud_hd.cpp runtime/course_maps.cpp runtime/hd_assets.cpp runtime/zip_read.cpp runtime/preview_video.cpp runtime/ingame_menu.cpp runtime/launcher.cpp runtime/updater.cpp runtime/news.cpp runtime/gt_stubs.cpp runtime/wheel.cpp)
   if(WIN32)
     list(APPEND RUNTIME_SOURCES runtime/gtrecomp.rc)
   endif()
