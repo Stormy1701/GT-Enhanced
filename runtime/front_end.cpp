@@ -22,6 +22,7 @@
 #include "news.h"
 #endif
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -414,6 +415,23 @@ uint16_t g_title_swallow = 0;   // Up that left Quit Game: not the game's until 
 
 bool fe_title_quit_chosen() { return g_title_quit; }
 
+// ---- the title's news tile: pad side ----------------------------------------------
+//
+// L1 / R1 turn the tile to the previous / next item (the tabs on its header).
+// Up from the top row of items selects the tile (the game never sees that press);
+// Cross then opens the item in the reader, Down / Circle go back to the items.
+// In the reader Up / Down scroll, L1 / R1 change item, Circle / Cross / Triangle
+// close it. While the tile or the reader has the pad, the game sees an idle pad.
+// The pad only asks (steps / scroll); the tile's drawing (render thread) applies them.
+namespace news_ui {
+std::atomic<int> step{0};          // L1 / R1 presses not yet applied
+std::atomic<int> scroll{0};        // reader lines to scroll, not yet applied
+std::atomic<bool> focus{false};    // the tile is selected
+std::atomic<bool> reading{false};  // the reader is open
+std::atomic<bool> shown{false};    // the tile is on the title (drawing says)
+int repeat = 0;                    // Up / Down held in the reader (polls)
+}  // namespace news_ui
+
 void host_request_quit();
 bool fe_title_pad(uint8_t& lo, uint8_t& hi) {
 #ifdef GT_HEADLESS_ONLY
@@ -426,14 +444,51 @@ bool fe_title_pad(uint8_t& lo, uint8_t& hi) {
     if (g_cfg.original_game || fe_screen() != FE_TITLE) {
         g_title_quit = false;
         g_title_swallow = 0;
+        news_ui::focus = news_ui::reading = false;
         return false;
     }
-    enum : uint16_t { B_UP = 0x0010, B_DOWN = 0x0040, B_CIRCLE = 0x2000, B_CROSS = 0x4000 };
+    enum : uint16_t { B_UP = 0x0010, B_DOWN = 0x0040, B_L1 = 0x0400, B_R1 = 0x0800, B_TRIANGLE = 0x1000, B_CIRCLE = 0x2000,
+                      B_CROSS = 0x4000 };
     g_title_swallow &= held;
+    bool news = news_ui::shown;
+    if (!news) news_ui::focus = news_ui::reading = false;
+    if (news) {
+        if (edge & B_L1) news_ui::step--;
+        if (edge & B_R1) news_ui::step++;
+        hi |= (uint8_t)((B_L1 | B_R1) >> 8);   // not the game's
+    }
+    // 0x8004DAD0: the title's idle countdown (vblanks; a press puts it back to 1800,
+    // at 0 the attract demo starts). Held up while the news has the pad, which the
+    // game sees idle, and on L1 / R1, which it never sees.
+    if (news_ui::reading || news_ui::focus || (news && (edge & (B_L1 | B_R1))))
+        if (mem_r16(0x8004DAD0) < 1800) mem_w16(0x8004DAD0, 1800);
+    if (news_ui::reading) {
+        if (edge & (B_CIRCLE | B_CROSS | B_TRIANGLE)) {
+            news_ui::reading = false;
+        } else if (held & (B_UP | B_DOWN)) {
+            int r = news_ui::repeat++;
+            if ((edge & (B_UP | B_DOWN)) || (r >= 18 && r % 4 == 0)) news_ui::scroll += (held & B_DOWN) ? 1 : -1;
+        } else {
+            news_ui::repeat = 0;
+        }
+        lo = hi = 0xFF;
+        return true;
+    }
+    if (news_ui::focus) {
+        if (edge & B_CROSS) news_ui::reading = true, news_ui::repeat = 0;
+        else if (edge & (B_DOWN | B_CIRCLE)) news_ui::focus = false, g_title_swallow = held & (B_DOWN | B_CIRCLE);
+        lo = hi = 0xFF;
+        return true;
+    }
     if (!g_title_quit) {
         if (g_title_swallow) {
             lo |= (uint8_t)g_title_swallow;
             hi |= (uint8_t)(g_title_swallow >> 8);
+        }
+        if (news && (edge & B_UP) && (mem_r8(0x8004DACC) & 3) < 2) {
+            news_ui::focus = true;
+            lo |= (uint8_t)B_UP;   // not the game's
+            return true;
         }
         if ((edge & B_DOWN) && (mem_r8(0x8004DACC) & 3) >= 2) {
             g_title_quit = true;
@@ -1621,57 +1676,140 @@ std::vector<std::string> wrap_lines(FeCanvas& c, const std::string& s, float cap
 
 bool news_tile_ready() {
     news_start();
-    return !news_items().empty();
+    bool any = !news_items().empty();
+    news_ui::shown = any;
+    return any;
 }
 
-void news_tile(FeCanvas& c, float x0, float y0, float x1, float y1) {
-    std::vector<NewsItem> items = news_items();
-    if (items.empty()) return;
-    float u = c.u;
-    double t = (double)c.t / 60.0;
-    const double kHold = 8.0;
-    int n = std::min((int)items.size(), 8);
-    int cur = (int)(t / kHold) % n;
-    double ph = std::fmod(t, kHold);
-    float fade = n < 2 ? 1.0f : (float)std::clamp(std::min(ph, kHold - ph) / 0.35, 0.0, 1.0);
-    int fa = (int)(255 * fade);
-    const NewsItem& it = items[(size_t)cur];
+// The item the tile and the reader show: L1 / R1 (news_ui::step) and, while the
+// tile is not selected, the next one every 8 s. `since`: when it came up (vblanks).
+struct NewsView {
+    int cur = 0;
+    uint64_t since = 0;
+    int top = 0;   // the reader's first entry shown
+    uint64_t seen = 0;   // last drawn (vblanks)
+};
+NewsView g_news_view;
 
-    // panel
-    c.rrect(x0, y0, x1, y1, 14 * u, rgba(14, 16, 22, 222), rgba(6, 7, 10, 236));
-    c.rect(x0 + 14 * u, y0, x1 - 14 * u, y0 + 4 * u, ACCENT, ACCENT_D);
-    float px = x0 + 26 * u, pr = x1 - 26 * u;
-    float hy = y0 + 34 * u;
-    // header: title, then a dot per item (the one up now lit)
-    c.text("NEWS & ANNOUNCEMENTS", px, hy, 19 * u, ACCENT, ACCENT, -1, 1);
-    for (int k = 0; k < n && n > 1; k++) {
-        float dx = pr - (n - 1 - k) * 18 * u - 5 * u;
-        c.disc(dx, hy, 5 * u, k == cur ? WHITE : FAINT, k == cur ? WHITE : FAINT);
+int news_current(FeCanvas& c, int n) {
+    NewsView& v = g_news_view;
+    const uint64_t kHold = 8 * 60;
+    // back on the title (or first time): from the first item, its full time
+    if (v.seen == 0 || c.t < v.seen || c.t - v.seen > 30 || v.cur >= n) v.cur = 0, v.since = c.t, v.top = 0;
+    v.seen = c.t;
+    if (news_ui::focus || news_ui::reading) v.since = c.t > 30 ? c.t - 30 : 0;   // its 8 s start again when let go
+    if (int s = news_ui::step.exchange(0)) {
+        v.cur = ((v.cur + s) % n + n) % n;
+        v.since = c.t;
+        v.top = 0;
+    } else if (!news_ui::focus && !news_ui::reading && n > 1 && c.t - v.since >= kHold) {
+        v.cur = (v.cur + 1) % n;
+        v.since = c.t;
+        v.top = 0;
     }
-    c.line(px, hy + 24 * u, pr, hy + 24 * u, 1.5f * u, rgba(255, 255, 255, 34));
+    return v.cur;
+}
 
-    // the item: kind and date, headline, summary
-    float ty = hy + 58 * u;
+// A news picture faded: the renderer draws pictures at full, 1/2 or 1/4 opacity.
+uint32_t news_pic_tint(int fa) { return fa >= 220 ? 0xFFFFFFFFu : fa >= 120 ? 0x80FFFFFFu : 0x40FFFFFFu; }
+
+// The tabs on the tile's / reader's header, right-aligned at `pr`: L1, a dot per item, R1.
+void news_tabs(FeCanvas& c, int n, int cur, float pr, float y, float s) {
+    if (n < 2) return;
+    float u = c.u;
+    bool xb = prompt_style() == 1;
+    auto pill = [&](const char* t, float x1) {
+        float w = c.text_w(t, 13 * s, 1) + 16 * s;
+        c.rrect(x1 - w, y - 12 * s, x1, y + 12 * s, 7 * s, rgba(255, 255, 255, 34), rgba(255, 255, 255, 34));
+        c.text(t, x1 - w * 0.5f, y, 13 * s, SOFT, SOFT, 0, 1);
+        return w;
+    };
+    float x = pr - pill(xb ? "RB" : "R1", pr) - 14 * s;
+    for (int k = n - 1; k >= 0; k--) {
+        bool on = k == cur;
+        c.disc(x - 5 * s, y, (on ? 6 : 4.5f) * s, on ? WHITE : FAINT, on ? WHITE : FAINT);
+        x -= 18 * s;
+    }
+    pill(xb ? "LB" : "L1", x + 4 * s);
+    (void)u;
+}
+
+// Kind, PINNED / NEW and date on one row from (px, ty); returns where it ends.
+float news_chips(FeCanvas& c, const NewsItem& it, float px, float ty, float s, int fa) {
     const char* kind = it.announcement ? "ANNOUNCEMENT" : "NEWS";
-    float kcap = 15 * u, kw = c.text_w(kind, kcap, 1) + 22 * u;
+    float kcap = 15 * s, kw = c.text_w(kind, kcap, 1) + 22 * s;
     uint32_t kc = it.announcement ? rgba(255, 112, 28, fa) : rgba(96, 102, 118, fa);
-    c.rrect(px, ty - 13 * u, px + kw, ty + 13 * u, 13 * u, kc, kc);
-    float cx = px + kw + 12 * u;
+    c.rrect(px, ty - 13 * s, px + kw, ty + 13 * s, 13 * s, kc, kc);
+    float cx = px + kw + 12 * s;
     if (it.pinned) {
-        float pw = c.text_w("PINNED", kcap, 1) + 22 * u;
-        c.rrect(cx, ty - 13 * u, cx + pw, ty + 13 * u, 13 * u, rgba(255, 255, 255, fa * 40 / 255), rgba(255, 255, 255, fa * 40 / 255));
+        float pw = c.text_w("PINNED", kcap, 1) + 22 * s;
+        c.rrect(cx, ty - 13 * s, cx + pw, ty + 13 * s, 13 * s, rgba(255, 255, 255, fa * 40 / 255), rgba(255, 255, 255, fa * 40 / 255));
         c.layer();   // text over the chips
         c.text("PINNED", cx + pw * 0.5f, ty, kcap, rgba(236, 238, 246, fa), rgba(236, 238, 246, fa), 0, 1);
-        cx += pw + 14 * u;
+        cx += pw + 14 * s;
     } else {
         c.layer();
         if (news_is_recent(it.date))
-            cx += c.text("NEW", cx, ty, kcap + 2 * u, rgba(255, 196, 64, fa), rgba(255, 160, 40, fa), -1, 1) + 14 * u;
+            cx += c.text("NEW", cx, ty, kcap + 2 * s, rgba(255, 196, 64, fa), rgba(255, 160, 40, fa), -1, 1) + 14 * s;
     }
     c.text(kind, px + kw * 0.5f, ty, kcap, rgba(255, 255, 255, fa), rgba(255, 255, 255, fa), 0, 1);
-    c.text(news_date_text(it.date), cx, ty, 17 * u, rgba(150, 158, 174, fa), rgba(150, 158, 174, fa), -1, 1);
+    return cx + c.text(news_date_text(it.date), cx, ty, 17 * s, rgba(150, 158, 174, fa), rgba(150, 158, 174, fa), -1, 1);
+}
 
-    float tw = pr - px;
+// A picture fitted to `w` wide, at most `max_h` tall (cropped top and bottom to fit).
+// Its height, or 0 while it is not ready.
+float news_picture(FeCanvas& c, const std::string& url, float x, float y, float w, float max_h, uint32_t tint, bool draw = true) {
+    int iw = 0, ih = 0;
+    if (url.empty() || !news_image_size(url, iw, ih)) return 0;
+    float h = w * (float)ih / (float)iw, v0 = 0, v1 = 1;
+    if (h > max_h) {
+        float keep = max_h / h;
+        v0 = 0.5f - keep * 0.5f, v1 = 0.5f + keep * 0.5f;
+        h = max_h;
+    }
+    if (draw) c.image("news:" + url, x, y, x + w, y + h, tint, 0, v0, 1, v1);
+    return h;
+}
+
+// The tile; its height (it grows for a banner picture).
+float news_tile(FeCanvas& c, float x0, float y0, float x1) {
+    std::vector<NewsItem> items = news_items();
+    if (items.empty()) return 0;
+    float u = c.u;
+    int n = std::min((int)items.size(), 8);
+    int cur = news_current(c, n);
+    const NewsItem& it = items[(size_t)cur];
+    bool focus = news_ui::focus || news_ui::reading;
+    double ph = (double)(c.t - g_news_view.since) / 60.0, left = 8.0 - ph;
+    float fade = (float)std::clamp(ph / 0.3, 0.0, 1.0);
+    if (n > 1 && !focus) fade = std::min(fade, (float)std::clamp(left / 0.3, 0.0, 1.0));
+    int fa = (int)(255 * fade);
+
+    float px = x0 + 26 * u, pr = x1 - 26 * u, tw = pr - px;
+    float hy = y0 + 34 * u;
+    float bh = news_picture(c, it.image, px, 0, tw, 118 * u, 0, false);
+    float ty = bh > 0 ? hy + 40 * u + bh + 34 * u : hy + 58 * u;
+    float y1 = ty + (bh > 0 ? 200 : 230) * u;   // clear of the name under the emblem
+
+    // panel (lit round the edge while selected)
+    if (focus) {
+        float pulse = 0.5f + 0.5f * (float)std::sin((double)c.t / 60.0 * 5.0);
+        int ga = (int)(150 + 105 * pulse);
+        c.rrect(x0 - 4 * u, y0 - 4 * u, x1 + 4 * u, y1 + 4 * u, 18 * u, rgba(255, 112, 28, ga), rgba(214, 64, 10, ga));
+    }
+    c.rrect(x0, y0, x1, y1, 14 * u, rgba(14, 16, 22, 232), rgba(6, 7, 10, 242));
+    c.rect(x0 + 14 * u, y0, x1 - 14 * u, y0 + 4 * u, ACCENT, ACCENT_D);
+    // header: title, then the tabs
+    c.text("NEWS & ANNOUNCEMENTS", px, hy, 19 * u, ACCENT, ACCENT, -1, 1);
+    news_tabs(c, n, cur, pr, hy, u);
+    c.line(px, hy + 24 * u, pr, hy + 24 * u, 1.5f * u, rgba(255, 255, 255, 34));
+    if (bh > 0 && fa > 24) {
+        c.layer();
+        news_picture(c, it.image, px, hy + 40 * u, tw, 118 * u, news_pic_tint(fa));
+    }
+
+    // the item: kind and date, headline, summary
+    news_chips(c, it, px, ty, u, fa);
     float hcap = 29 * u, hline = 40 * u;
     std::vector<std::string> head = wrap_lines(c, it.title, hcap, 0, tw, 2);
     float y = ty + 50 * u;
@@ -1681,12 +1819,134 @@ void news_tile(FeCanvas& c, float x0, float y0, float x1, float y1) {
     }
     float scap = 20 * u, sline = 30 * u;
     y += 4 * u;
-    int lines = (int)((y1 - 22 * u - (y - scap * 0.5f)) / sline);
+    float foot = y1 - 30 * u;   // the prompt's row
+    int lines = (int)((foot - 22 * u - (y - scap * 0.5f)) / sline);
     if (lines > 0 && !it.summary.empty())
         for (const std::string& l : wrap_lines(c, it.summary, scap, 1, tw, lines)) {
             c.text(l, px, y, scap, rgba(214, 220, 232, fa), rgba(190, 198, 214, fa), -1, 1);
             y += sline;
         }
+    // the prompt: Up selects the tile, then Cross reads the item
+    c.layer();
+    const char* p = focus ? "READ" : "SELECT";
+    float pw = c.text(p, pr, foot, 17 * u, focus ? WHITE : DIM, focus ? WHITE : DIM, 1, 1);
+    c.button(focus ? 0 : 3, pr - pw - 20 * u, foot, 13 * u);
+    return y1 - y0;
+}
+
+// The reader: the whole item over the title, scrolled a line (or picture) at a time.
+void news_reader(FeCanvas& c) {
+    std::vector<NewsItem> items = news_items();
+    if (items.empty()) return;
+    float u = c.u;
+    int n = std::min((int)items.size(), 8);
+    int cur = news_current(c, n);
+    const NewsItem& it = items[(size_t)cur];
+    float cx = c.X0 + 960 * u;
+    float x0 = cx - 720 * u, x1 = cx + 720 * u, y0 = 60 * u, y1 = c.H - 60 * u;
+    float px = x0 + 60 * u, pr = x1 - 60 * u, tw = pr - px;
+
+    c.rect(0, -c.OY, c.W, c.H + c.OY, rgba(0, 0, 0, 200), rgba(0, 0, 0, 200));
+    c.rrect(x0, y0, x1, y1, 18 * u, rgba(16, 18, 25, 250), rgba(7, 8, 11, 252));
+    c.rect(x0 + 18 * u, y0, x1 - 18 * u, y0 + 5 * u, ACCENT, ACCENT_D);
+    float hy = y0 + 44 * u;
+    c.text("NEWS & ANNOUNCEMENTS", px, hy, 24 * u, ACCENT, ACCENT, -1, 1);
+    news_tabs(c, n, cur, pr, hy, 1.3f * u);
+    c.line(px, hy + 30 * u, pr, hy + 30 * u, 1.5f * u, rgba(255, 255, 255, 34));
+
+    // the article as entries, each a line of text or a picture
+    struct Entry {
+        int kind;            // 0 text, 1 picture, 2 chips row
+        std::string s;
+        float h, gap;        // height, space above
+        float cap = 0; int font = 1; float indent = 0; bool bullet = false;
+        uint32_t c0 = 0, c1 = 0;
+    };
+    std::vector<Entry> es;
+    auto text_block = [&](const std::string& s, float cap, int font, float line, float gap, uint32_t c0, uint32_t c1,
+                          float indent = 0, bool bullet = false) {
+        bool first = true;
+        for (const std::string& l : wrap_lines(c, s, cap, font, tw - indent, 1000)) {
+            Entry e{0, l, line, first ? gap : 0, cap, font, indent, bullet && first, c0, c1};
+            es.push_back(e);
+            first = false;
+        }
+    };
+    auto picture = [&](const std::string& url, float max_h, float gap) {
+        float h = news_picture(c, url, px, 0, tw, max_h, 0, false);
+        if (h > 0) es.push_back(Entry{1, url, h, gap, max_h});
+    };
+    picture(it.image, 420 * u, 0);
+    es.push_back(Entry{2, "", 30 * u, es.empty() ? 0 : 28 * u});
+    text_block(it.title, 46 * u, 0, 60 * u, 22 * u, WHITE, rgba(214, 220, 236));
+    for (size_t i = 0; i < it.body.size(); i++) {
+        const NewsBlock& b = it.body[i];
+        bool after_bullet = i > 0 && it.body[i - 1].kind == NewsBlock::BULLET;
+        switch (b.kind) {
+        case NewsBlock::HEAD: text_block(b.text, 31 * u, 0, 46 * u, 30 * u, ACCENT, ACCENT); break;
+        case NewsBlock::BULLET:
+            text_block(b.text, 24 * u, 1, 37 * u, after_bullet ? 4 * u : 18 * u, SOFT, rgba(190, 198, 214), 30 * u, true);
+            break;
+        case NewsBlock::IMAGE: picture(b.text, 520 * u, 22 * u); break;
+        default: text_block(b.text, 24 * u, 1, 37 * u, 20 * u, SOFT, rgba(190, 198, 214)); break;
+        }
+    }
+
+    // scrolling: the first entry shown; the last place is where the end just fits
+    float top = hy + 56 * u, bot = y1 - 74 * u, room = bot - top;
+    int last = (int)es.size() - 1;
+    {
+        float h = 0;
+        int k = (int)es.size() - 1;
+        for (; k >= 0; k--) {
+            float add = es[(size_t)k].h + (h > 0 ? es[(size_t)k + 1].gap : 0);
+            if (h + add > room) break;
+            h += add;
+        }
+        last = std::max(0, k + 1);
+    }
+    NewsView& v = g_news_view;
+    v.top = std::clamp(v.top + news_ui::scroll.exchange(0), 0, last);
+    float y = top;
+    int shown_to = v.top;
+    for (int k = v.top; k < (int)es.size(); k++) {
+        const Entry& e = es[(size_t)k];
+        if (k > v.top) y += e.gap;
+        if (y + e.h > bot + 0.5f) break;
+        shown_to = k;
+        if (e.kind == 1) {
+            c.layer();
+            news_picture(c, e.s, px, y, tw, e.cap, 0xFFFFFFFFu);
+        } else if (e.kind == 2) {
+            news_chips(c, it, px, y + e.h * 0.5f, 1.25f * u, 255);
+            c.layer();
+        } else {
+            float my = y + e.h * 0.5f;
+            if (e.bullet) c.disc(px + 10 * u, my, 4.5f * u, ACCENT, ACCENT);
+            c.text(e.s, px + e.indent, my, e.cap, e.c0, e.c1, -1, e.font, 0, e.font == 0 ? 2 * u : 0);
+        }
+        y += e.h;
+    }
+    // scroll bar, when it does not all fit
+    if (last > 0) {
+        float sx = x1 - 26 * u, s0 = top, s1 = bot;
+        c.rrect(sx - 3 * u, s0, sx + 3 * u, s1, 3 * u, rgba(255, 255, 255, 28), rgba(255, 255, 255, 28));
+        float a = (float)v.top / (float)(es.size()), b = (float)(shown_to + 1) / (float)es.size();
+        c.rrect(sx - 3 * u, s0 + (s1 - s0) * a, sx + 3 * u, s0 + (s1 - s0) * b, 3 * u, SOFT, SOFT);
+    }
+    // prompts
+    c.layer();
+    c.line(px, y1 - 64 * u, pr, y1 - 64 * u, 1.5f * u, rgba(255, 255, 255, 34));
+    float fy = y1 - 34 * u, fx = pr;
+    auto prompt = [&](int b, const char* label) {
+        fx -= c.text(label, fx, fy, 20 * u, SOFT, SOFT, 1, 1);
+        float r = 15 * u;
+        c.button(b, fx - 12 * u - (b == 6 ? r * 1.9f : r), fy, r);
+        fx -= 12 * u + (b == 6 ? r * 3.8f : 2 * r) + 34 * u;
+    };
+    prompt(1, "BACK");
+    if (n > 1) prompt(6, "ARTICLE");
+    if (last > 0) prompt(3, "SCROLL");
 }
 #endif
 
@@ -1707,6 +1967,7 @@ void title_screen(FeCanvas& c) {
     c.text("THE REAL DRIVING SIMULATOR", cx, ny + 80 * u, 34 * u, WHITE, rgba(214, 220, 236), 0, 1, 3 * u);
     // the four items, two columns, and Quit Game under them (fe_title_pad)
     int cur = fe_title_quit_chosen() ? 4 : mem_r8(0x8004DACC) & 3;
+    if (news_ui::focus || news_ui::reading) cur = -1;   // the news tile is selected
     static const struct { const char* label; int icon; } kItems[5] = {
         {"Arcade Mode", 0}, {"Replay Theater", 2}, {"Simulation Mode", 1}, {"Options", 2}, {"Quit Game", 3}};
     float colx[2] = {cx - 520 * u, cx + 160 * u}, rowy[3] = {c.H - 330 * u, c.H - 245 * u, c.H - 160 * u};
@@ -1744,9 +2005,10 @@ void title_screen(FeCanvas& c) {
                4 * u, 4 * u);
     }
 #ifndef GT_HEADLESS_ONLY
-    if (news_tile_ready()) {   // top right, beside the emblem and above the name
+    bool news = news_tile_ready();
+    if (news && !news_ui::reading) {   // top right, beside the emblem and above the name
         c.layer();
-        news_tile(c, c.X1 - 580 * u, 50 * u, c.X1 - 60 * u, 350 * u);
+        news_tile(c, c.X1 - 580 * u, 50 * u, c.X1 - 60 * u);
         c.layer();
     }
 #endif
@@ -1761,6 +2023,13 @@ void title_screen(FeCanvas& c) {
         c.text("C", x0 + r, y, cap * 0.62f, col, col, 0, 1);
         c.text(cr, x0 + 2 * r + 12 * u, y, cap, col, col, -1, 1, 2 * u);
     }
+#ifndef GT_HEADLESS_ONLY
+    if (news && news_ui::reading) {   // an item opened from the tile, over everything
+        c.layer();
+        news_reader(c);
+        c.layer();
+    }
+#endif
 }
 
 // ---- GT mode home: the town map ---------------------------------------------------------

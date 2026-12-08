@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <unordered_map>
 #include <vector>
 #include "gameplay.h"
 bool hd_write_png(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h);
@@ -25,6 +26,7 @@ bool write_jpeg_scaled(const std::string& path, const uint8_t* bgra, int w, int 
 #include "rt.h"
 #include "ui.h"
 #include "front_end.h"
+#include "news.h"
 
 
 int config_int(const char* key, int def);
@@ -2075,6 +2077,32 @@ public:
         ctx->PSSetShaderResources(0, 1, &none);
         ctx->PSSetShaderResources(3, 1, &none);
     }
+    // A news picture's texture (with mips), made once its decode lands (news.cpp); null until then.
+    std::unordered_map<std::string, ID3D11ShaderResourceView*> news_srvs;
+    ID3D11ShaderResourceView* news_texture(const std::string& url) {
+        auto it = news_srvs.find(url);
+        if (it != news_srvs.end()) return it->second;
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
+        if (!news_image_take(url, px, w, h)) return nullptr;
+        ID3D11ShaderResourceView* srv = nullptr;
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = (UINT)w; td.Height = (UINT)h;
+        td.MipLevels = 0; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        ID3D11Texture2D* tex = nullptr;
+        if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex))) {
+            ctx->UpdateSubresource(tex, 0, nullptr, px.data(), (UINT)w * 4, 0);
+            dev->CreateShaderResourceView(tex, nullptr, &srv);
+            tex->Release();
+            if (srv) ctx->GenerateMips(srv);
+        }
+        news_srvs[url] = srv;   // a failure is not tried again
+        return srv;
+    }
     // An HD image into an output rectangle (premultiplied; tint alpha < 255 = 1/2 or 1/4 opacity).
     void fe_quad(ID3D11ShaderResourceView* srv, float x0, float y0, float x1, float y1, float u0, float v0, float u1,
                  float v1, uint32_t tint) {
@@ -2105,6 +2133,11 @@ public:
             case FeOp::IMAGE: {
                 // the car pictures (Collection, dealer line-ups): decoded in the background
                 // from the first GT mode screen on, turned into textures a few a frame (pump)
+                if (op.image.rfind("news:", 0) == 0) {   // a picture from the news feeds (news.cpp)
+                    if (ID3D11ShaderResourceView* srv = news_texture(op.image.substr(5)))
+                        fe_quad(srv, op.d[0], op.d[1], op.d[2], op.d[3], op.s[0], op.s[1], op.s[2], op.s[3], op.tint);
+                    break;
+                }
                 static bool cars_queued = false;
                 if (!cars_queued && fe_screen() == FE_GTSCR && hd.active()) {
                     cars_queued = true;

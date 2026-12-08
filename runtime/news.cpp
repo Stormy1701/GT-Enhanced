@@ -10,9 +10,17 @@
 // download changes nothing. [news] enabled=0 turns it off, url= points it at
 // another copy of the site.
 #include "news.h"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cstdio>
 #include <ctime>
+#include <unordered_map>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -24,6 +32,7 @@
 
 int config_int(const char* key, int def);
 std::string config_str(const char* key, const char* def);
+bool hd_read_image(const std::string& path, std::vector<uint8_t>& px, int& w, int& h);   // hd_assets.cpp
 
 namespace {
 
@@ -81,6 +90,87 @@ std::string ascii(const std::string& s) {
     return r;
 }
 
+// Markdown inline text -> plain: links keep their text, emphasis marks, code ticks
+// and backslash escapes go. Pictures are taken out into `pics`.
+std::string md_inline(const std::string& s, std::vector<std::string>* pics) {
+    std::string o;
+    auto word = [](char ch) { return std::isalnum((unsigned char)ch) != 0; };
+    for (size_t i = 0; i < s.size(); i++) {
+        char ch = s[i];
+        if (ch == '\\' && i + 1 < s.size() && std::ispunct((unsigned char)s[i + 1])) {
+            o += s[++i];
+            continue;
+        }
+        bool pic = ch == '!' && i + 1 < s.size() && s[i + 1] == '[';
+        if (ch == '[' || pic) {   // [text](url) / ![alt](url)
+            size_t b = pic ? i + 1 : i;
+            size_t close = s.find("](", b);
+            size_t end = close == std::string::npos ? close : s.find(')', close + 2);
+            if (end != std::string::npos) {
+                std::string text = s.substr(b + 1, close - b - 1);
+                std::string url = s.substr(close + 2, end - close - 2);
+                if (size_t sp = url.find(' '); sp != std::string::npos) url.resize(sp);   // ![a](url "title")
+                if (pic) {
+                    if (pics && !url.empty()) pics->push_back(url);
+                } else {
+                    o += md_inline(text, nullptr);
+                }
+                i = end;
+                continue;
+            }
+        }
+        if (ch == '*' || ch == '`') continue;
+        if (ch == '_' && !(i > 0 && word(s[i - 1]) && i + 1 < s.size() && word(s[i + 1]))) continue;   // not snake_case
+        o += ch;
+    }
+    return o;
+}
+
+// An article's Markdown -> blocks: paragraphs, headings, list items, pictures.
+std::vector<NewsBlock> md_blocks(const std::string& md) {
+    std::vector<NewsBlock> out;
+    std::string para;
+    std::vector<std::string> pics;
+    auto add = [&](NewsBlock::Kind k, const std::string& raw) {
+        std::string t = ascii(md_inline(raw, &pics));
+        if (!t.empty()) out.push_back({k, t});
+        for (const std::string& u : pics) out.push_back({NewsBlock::IMAGE, u});
+        pics.clear();
+    };
+    auto flush = [&] {
+        if (!para.empty()) add(NewsBlock::PARA, para);
+        para.clear();
+    };
+    std::istringstream in(md);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t a = line.find_first_not_of(" \t");
+        if (a == std::string::npos) {
+            flush();
+            continue;
+        }
+        std::string l = line.substr(a);
+        if (l[0] == '#') {
+            flush();
+            add(NewsBlock::HEAD, l.substr(std::min(l.find_first_not_of('#'), l.size())));
+        } else if ((l[0] == '-' || l[0] == '*' || l[0] == '+') && l.size() > 1 && l[1] == ' ' && l.find_first_not_of("-* ") != std::string::npos) {
+            flush();
+            add(NewsBlock::BULLET, l.substr(2));
+        } else if (size_t d = l.find_first_not_of("0123456789"); d > 0 && d != std::string::npos && d + 1 < l.size() &&
+                                                                   (l[d] == '.' || l[d] == ')') && l[d + 1] == ' ') {
+            flush();
+            add(NewsBlock::BULLET, l.substr(d + 2));
+        } else if (l.find_first_not_of("-*_ ") == std::string::npos) {
+            flush();   // a rule
+        } else {
+            if (!para.empty()) para += ' ';
+            para += l;
+        }
+    }
+    flush();
+    return out;
+}
+
 // A feed's JSON -> its live items. False if it isn't a feed we can read.
 bool parse_feed(const std::string& body, const char* want, std::vector<NewsItem>& out) {
     jsonlite::Parser p{body.data(), body.data() + body.size()};
@@ -97,6 +187,8 @@ bool parse_feed(const std::string& body, const char* want, std::vector<NewsItem>
         n.date = it["date"].str();
         n.announcement = it["type"].str() == "announcement";
         n.pinned = it["pinned"].t == jsonlite::Json::BOOL && it["pinned"].b;
+        n.image = it["image"].str();
+        n.body = md_blocks(it["body"].str());
         std::string exp = it["expires"].str();
         if (n.id.empty() || n.title.empty()) continue;
         if (!exp.empty() && exp.compare(0, 19, now) <= 0) continue;   // a cached copy may be older than the expiry
@@ -122,7 +214,78 @@ void load_cache() {
     }
 }
 
+// ---- pictures
+//
+// Every picture the items name (banners, and those in the articles) is kept in
+// cache/news_img/<hash of its URL>; one not there yet is downloaded (https only,
+// at most 8 MB). They are decoded here, premultiplied, and handed to the renderer.
+
+struct Pic {
+    int w = 0, h = 0;
+    std::vector<uint8_t> px;
+    bool ready = false;   // decoded (px handed over once: news_image_take)
+};
+std::unordered_map<std::string, Pic> g_pics;   // by URL (g_mu)
+std::unordered_map<std::string, bool> g_pic_tried;   // the worker's: URLs done or failed this run
+
+std::string pic_path(const std::string& url) {
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char ch : url) h = (h ^ ch) * 1099511628211ull;
+    char b[40];
+    snprintf(b, sizeof b, "cache/news_img/%016llx.img", (unsigned long long)h);
+    return b;
+}
+
+void load_pics() {
+    std::vector<std::string> urls;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (const auto& feed : g_feed)
+            for (const NewsItem& it : feed) {
+                if (!it.image.empty()) urls.push_back(it.image);
+                for (const NewsBlock& b : it.body)
+                    if (b.kind == NewsBlock::IMAGE) urls.push_back(b.text);
+            }
+    }
+    for (const std::string& url : urls) {
+        if (g_pic_tried[url]) continue;
+        g_pic_tried[url] = true;
+        if (url.rfind("https://", 0) != 0) continue;
+        std::string path = pic_path(url);
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) {
+            std::string body, err;
+            int status = https_get_text(url, body, err, 8u << 20);
+            if (status != 200 || body.empty()) {
+                rt_log(0, "news: picture %s (%s): %s", url.c_str(), path.c_str(), status == 0 ? err.c_str() : "HTTP error");
+                continue;
+            }
+            std::filesystem::create_directories("cache/news_img", ec);
+            std::string tmp = path + ".tmp";
+            {
+                std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+                o.write(body.data(), (std::streamsize)body.size());
+                if (!o) continue;
+            }
+            std::filesystem::rename(tmp, path, ec);
+        }
+        Pic p;
+        if (!hd_read_image(path, p.px, p.w, p.h) || p.w <= 0 || p.h <= 0) {
+            rt_log(0, "news: picture %s: cannot read it", url.c_str());
+            std::filesystem::remove(path, ec);   // fetched again next run
+            continue;
+        }
+        for (size_t i = 0; i < p.px.size(); i += 4)
+            for (int k = 0; k < 3; k++) p.px[i + k] = (uint8_t)((p.px[i + k] * p.px[i + 3] + 127) / 255);
+        p.ready = true;
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_pics[url] = std::move(p);
+    }
+}
+
 void fetch(std::string base) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // WIC, for the pictures
+    load_pics();   // the cached items' pictures first
     while (!base.empty() && base.back() == '/') base.pop_back();
     for (int f = 0; f < 2; f++) {
         std::string url = base + "/feeds/" + kFeeds[f] + ".json", body, err;
@@ -147,9 +310,28 @@ void fetch(std::string base) {
         }
         std::filesystem::rename(tmp, path, ec);
     }
+    load_pics();   // and those of any new ones
 }
 
 }  // namespace
+
+bool news_image_size(const std::string& url, int& w, int& h) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_pics.find(url);
+    if (it == g_pics.end() || !it->second.ready) return false;
+    w = it->second.w, h = it->second.h;
+    return true;
+}
+
+bool news_image_take(const std::string& url, std::vector<uint8_t>& px, int& w, int& h) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_pics.find(url);
+    if (it == g_pics.end() || !it->second.ready || it->second.px.empty()) return false;
+    px = std::move(it->second.px);
+    it->second.px.clear();
+    w = it->second.w, h = it->second.h;
+    return true;
+}
 
 void news_start() {
     if (g_started.exchange(true)) return;

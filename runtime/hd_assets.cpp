@@ -214,6 +214,16 @@ inline void c15_rgba(uint16_t c, uint8_t* o) {
 // An RGBA image written as a PNG.
 bool hd_write_png(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h) { return write_png(path, rgba, w, h); }
 
+// Any thread (COM initialised there): an image file WIC can read (PNG, JPEG, GIF,
+// BMP...) as RGBA8, straight alpha. Uses its own factory.
+bool hd_read_image(const std::string& path, std::vector<uint8_t>& px, int& w, int& h) {
+    IWICImagingFactory* f = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) return false;
+    bool ok = read_png(path, px, w, h, f);
+    f->Release();
+    return ok;
+}
+
 // A BGRA image (any pitch) scaled to ow x oh and written as a JPEG (frame
 // capture for tools/course_preview.py).
 bool write_jpeg_scaled(const std::string& path, const uint8_t* bgra, int w, int h, int pitch, int ow, int oh, float quality) {
