@@ -163,7 +163,7 @@ bool host_restart_game() {
     if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
     std::wstring cmd = GetCommandLineW();
     // the ini's game.original_game picks the mode of the new copy
-    for (const wchar_t* flag : {L" --preservation", L" --original-game"}) {
+    for (const wchar_t* flag : {L" --preservation-plus", L" --preservation", L" --original-game"}) {
         const std::wstring kOrig = flag;
         for (size_t p; (p = cmd.find(kOrig)) != std::wstring::npos;) {
             size_t e = p + kOrig.size();

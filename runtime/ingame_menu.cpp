@@ -37,34 +37,48 @@ void text(const std::string& s, float x, float y, float cap, uint32_t c0, uint32
     g_ui.push_back(it);
 }
 
-// ---- Original Game's panel: the way back to the enhanced game (its Options
-// screen is the game's own then, so it has no settings of ours).
+// ---- Preservation / Preservation+ panel: the way back to the enhanced game,
+// or across to the other of the two (the Options screen is the game's own
+// then, so it has no settings of ours).
 struct OrigPanel {
     bool open = false;
-    int cur = 0;            // 0 Enhanced Mode, 1 Quit Game, 2 Continue
+    int cur = 0;            // 0 Enhanced Mode, 1 the other preservation mode, 2 Quit Game, 3 Continue
     int select_frames = 0;  // how long the pad's Select has been held
     std::string note;       // an error after an action
 };
 OrigPanel orig;
 constexpr int kSelectHoldFrames = 60;   // Select held a second opens it (a tap is the game's)
-const char* const kOrigItems[3] = {"Enhanced Mode", "Quit Game", "Continue"};
-const char* const kOrigHelp[3] = {
-    "Restart with every enhancement on. Progress since your last memory card save is lost.",
-    "Close the game. Progress since your last memory card save is lost.",
-    "Back to the game.",
-};
+constexpr int kOrigCount = 4;
+const char* orig_item(int i) {
+    static const char* const items[kOrigCount] = {"Enhanced Mode", nullptr, "Quit Game", "Continue"};
+    if (i == 1) return g_cfg.preservation_plus ? "Preservation Mode" : "Preservation+";
+    return items[i];
+}
+const char* orig_help(int i) {
+    switch (i) {
+    case 0: return "Restart with every enhancement on. Progress since your last memory card save is lost.";
+    case 1:
+        return g_cfg.preservation_plus
+                   ? "Restart as on PS1: races at 4:3, the game's own draw distance, no geometry correction. Progress since your last memory card save is lost."
+                   : "Restart with races in HD 16:9, the whole track drawn and no wobble; the rest as on PS1. Progress since your last memory card save is lost.";
+    case 2: return "Close the game. Progress since your last memory card save is lost.";
+    default: return "Back to the game.";
+    }
+}
 
 void orig_panel_build(float u, int W, int H) {
     if (!orig.open) return;
     add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 150), rgba(0, 0, 0, 150));
-    float pw = 820 * u, ph = 430 * u;
+    float pw = 820 * u, ph = 500 * u;
     float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
     add(UiItem::RRECT, px, py, px + pw, py + ph, 18 * u, rgba(30, 33, 44, 250), rgba(14, 16, 22, 250));
     add(UiItem::RECT, px + 18 * u, py + 6 * u, px + pw - 18 * u, py + 10 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
-    text("Preservation Mode", px + 48 * u, py + 56 * u, 34 * u, rgba(255, 255, 255), rgba(255, 214, 170), -1);
-    text("Every enhancement is off. The game is paused.", px + 48 * u, py + 98 * u, 19 * u, rgba(170, 176, 190),
-         rgba(150, 156, 170), -1);
-    for (int i = 0; i < 3; i++) {
+    text(g_cfg.preservation_plus ? "Preservation+" : "Preservation Mode", px + 48 * u, py + 56 * u, 34 * u,
+         rgba(255, 255, 255), rgba(255, 214, 170), -1);
+    text(g_cfg.preservation_plus ? "The original game, with races in HD. The game is paused."
+                                 : "Every enhancement is off. The game is paused.",
+         px + 48 * u, py + 98 * u, 19 * u, rgba(170, 176, 190), rgba(150, 156, 170), -1);
+    for (int i = 0; i < kOrigCount; i++) {
         float y = py + 160 * u + i * 58 * u;
         bool sel = i == orig.cur;
         if (sel) {
@@ -72,10 +86,10 @@ void orig_panel_build(float u, int W, int H) {
                 rgba(214, 64, 10, 50));
             add(UiItem::RECT, px + 32 * u, y - 24 * u, px + 38 * u, y + 24 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
         }
-        text(kOrigItems[i], px + 60 * u, y, 26 * u, rgba(255, 255, 255, sel ? 255 : 190), rgba(230, 234, 242, sel ? 255 : 170), -1);
+        text(orig_item(i), px + 60 * u, y, 26 * u, rgba(255, 255, 255, sel ? 255 : 190), rgba(230, 234, 242, sel ? 255 : 170), -1);
     }
     // help line, word-wrapped to the panel's width (the last line sits above the prompts)
-    const std::string help = orig.note.empty() ? std::string(kOrigHelp[orig.cur]) : orig.note;
+    const std::string help = orig.note.empty() ? std::string(orig_help(orig.cur)) : orig.note;
     const float help_cap = 18 * u, help_w = pw - 96 * u, help_lh = 26 * u;
     std::vector<std::string> lines;
     std::string line;
@@ -133,20 +147,21 @@ bool original_panel_update(const MenuInput& in) {
     }
     orig.select_frames = 0;
     if (in.up || in.down) {
-        orig.cur = (orig.cur + (in.down ? 1 : 2)) % 3;
+        orig.cur = (orig.cur + (in.down ? 1 : kOrigCount - 1)) % kOrigCount;
         orig.note.clear();
     }
     if (in.back || in.toggle) orig.open = false;
     else if (in.accept) {
-        if (orig.cur == 0) {
-            // the ini decides the mode after the restart (host_restart_game drops --original-game)
-            if (!config_set("gtrecomp.ini", "game", "original_game", "0"))
+        if (orig.cur <= 1) {
+            // the ini decides the mode after the restart (host_restart_game drops --preservation and co.)
+            const char* mode = orig.cur == 0 ? "0" : g_cfg.preservation_plus ? "1" : "2";
+            if (!config_set("gtrecomp.ini", "game", "original_game", mode))
                 orig.note = "The settings file could not be written.";
             else if (!host_restart_game())
                 orig.note = "The game could not be started again.";
             else
                 orig.open = false;
-        } else if (orig.cur == 1) {
+        } else if (orig.cur == 2) {
             host_request_quit();
             orig.open = false;
         } else {

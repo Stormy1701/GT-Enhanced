@@ -152,6 +152,25 @@ HOOKS = {
 # pad's Select held; ingame_menu.cpp).
 KEEP_IN_ORIGINAL = set()
 
+# Hooks that also run in Preservation+ (g_original_game == 2): the game's own
+# menus, handling, AI and licence times, with only the race picture enhanced.
+# Each of these does nothing more than its g_cfg flag allows (config_original_game
+# in input.cpp turns the rest off):
+#  - widescreen: the gameplay-only 16:9 gate (prim_buffer) and the game's own HUD
+#    elements, tagged as screen-space and moved to the 16:9 edges (gt_hud.cpp
+#    element(); hud_style is forced to 0, so nothing is redrawn)
+#  - extended draw distance: the whole track (draw_sections, prim_buffer's big
+#    packet arenas, course_objects + model_lod for the far gantries and boards)
+#  - geometry correction: the exact scenery transform for PGXP (object_xform)
+KEEP_IN_PLUS = {
+    "hook_draw_sections", "hook_prim_buffer", "hook_course_objects", "hook_model_lod", "hook_object_xform",
+    "hook_draw_tach", "hook_hud_total", "hook_hud_laptime", "hook_hud_record", "hook_hud_fastest",
+    "hook_hud_lap", "hook_hud_position", "hook_hud_title", "hook_hud_count", "hook_hud_map", "hook_hud_tyres",
+    "hook_hud_lap_popup", "hook_hud_replay_title", "hook_hud_results", "hook_hud_result_bars",
+    "hook_hud_result_choice", "hook_hud_big_word", "hook_hud_message", "hook_hud_split", "hook_pause_menu",
+}
+assert KEEP_IN_PLUS <= {h for hs in HOOKS.values() for h in hs.values()}, KEEP_IN_PLUS - {h for hs in HOOKS.values() for h in hs.values()}
+
 
 def load_psx_exe(path):
     d = open(path, "rb").read()
@@ -193,6 +212,7 @@ def build_modules(root):
         m.bios_stubs = bios_stubs(m)
         m.hooks = HOOKS[name]
         m.keep_hooks = KEEP_IN_ORIGINAL
+        m.plus_hooks = KEEP_IN_PLUS
         mods.append(m)
     setjmp = {}
     for m in mods:

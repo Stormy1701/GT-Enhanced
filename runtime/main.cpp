@@ -43,6 +43,7 @@ static void usage() {
             "  --launcher / --no-launcher   show / skip the startup window (disc image, updates)\n"
             "  --data DIR            keep settings, saves, screenshots and the log in DIR\n"
             "  --preservation        Preservation Mode: every enhancement off (also --original-game)\n"
+            "  --preservation-plus   Preservation+: the original game; races keep 16:9, the whole track, PGXP\n"
             "  --original-ai / --original-handling   the game's own opponents / player-car handling\n"
             "  --no-widescreen --no-pgxp --no-filter\n");
 }
@@ -221,13 +222,16 @@ int main(int argc, char** argv) {
         else if (a == "--data") next();  // used above
         else if (a == "--no-full-track") g_cfg.full_track = false;
         else if (a == "--no-full-detail-cars") g_cfg.full_detail_cars = false;
-        else if (a == "--preservation" || a == "--original-game") {   // every enhancement off (Preservation Mode)
+        else if (a == "--preservation" || a == "--original-game" || a == "--preservation-plus") {
+            // every enhancement off (Preservation Mode); Preservation+ keeps the race picture's
+            int mode = a == "--preservation-plus" ? 2 : 1;
 #ifndef GT_HEADLESS_ONLY
-            void config_original_game(bool);
-            config_original_game(true);
+            void config_original_game(int);
+            config_original_game(mode);
 #else
             g_cfg.original_game = true;
-            g_original_game = 1;
+            g_cfg.preservation_plus = mode == 2;
+            g_original_game = mode;
 #endif
         }
         else if (a == "--original-ai") g_cfg.smart_ai = false;

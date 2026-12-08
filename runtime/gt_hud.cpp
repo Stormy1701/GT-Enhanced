@@ -566,8 +566,9 @@ extern "C" void hook_lic_award(CPU* c, RecompFunc orig) {
     if (log) rt_log(0, "licence award: pass %d award %d", (int8_t)mem_r8(0x8008F8D7u), mem_r8(0x8008F8D8u));
 }
 
+// (Preservation+ runs these HUD hooks for 16:9 only: the licence HUD stays the game's own.)
 extern "C" void hook_hud_total(CPU* c, RecompFunc orig) {
-    if (in_licence() && !g_capture_clean) {
+    if (in_licence() && !g_capture_clean && !g_cfg.preservation_plus) {
         uint32_t ot = c->r[4], head = ram_ptr(ot) ? mem_r32(ot) : 0;
         orig(c);
         if (ram_ptr(ot)) mem_w32(ot, head);   // drawn into nothing
@@ -576,7 +577,7 @@ extern "C" void hook_hud_total(CPU* c, RecompFunc orig) {
     element(c, orig, R_TOTAL);
 }
 extern "C" void hook_hud_laptime(CPU* c, RecompFunc orig) {
-    if (!in_licence()) { element(c, orig, R_LAPTIME); return; }
+    if (!in_licence() || g_cfg.preservation_plus) { element(c, orig, R_LAPTIME); return; }
     c->r[6] -= 22;   // the total time's place
     lap_orig = orig;
     lap_record = licence_record();
@@ -643,6 +644,7 @@ extern "C" void hook_hud_replay_title(CPU* c, RecompFunc orig) { element(c, orig
 extern "C" void hook_hud_message(CPU* c, RecompFunc orig) { element(c, orig, R_MSG); }
 void pause_draw_names(bool on);   // gt_restart.cpp
 extern "C" void hook_pause_menu(CPU* c, RecompFunc orig) {
+    if (g_cfg.preservation_plus) { element(c, orig, R_PAUSE); return; }   // no Restart item there
     pause_draw_names(true);
     element(c, orig, R_PAUSE);
     pause_draw_names(false);

@@ -43,6 +43,8 @@ start to finish.
 - **Gameplay:** Custom Race, four extra Arcade courses, smarter opponents, stable braking,
   Restart in the pause menu, autosave, garage sorting and dealer test drives.
 - **Preservation Mode:** the original PS1 game, with every enhancement off.
+- **Preservation+:** the original game, menus and gameplay, with races at up to 4K in true 16:9,
+  the whole course drawn and no wobble.
 - **RecompLauncher:** install, check your disc and update from
   [RecompLauncher](https://recomplauncher.com). Texture packs are supported.
 
@@ -53,6 +55,7 @@ start to finish.
 - [Installing](#installing)
 - [Enhanced and original, side by side](#enhanced-and-original-side-by-side)
 - [Preservation Mode](#preservation-mode)
+- [Preservation+](#preservation)
 - [Graphics](#graphics)
 - [HD presentation](#hd-presentation)
 - [Simulation mode](#simulation-mode)
@@ -137,7 +140,8 @@ be turned on or off on its own.*
 | | Stable braking | `stable_braking` |
 | | Restart in the pause menu | `restart_option` |
 | | Autosave | `autosave` |
-| The original game | Preservation Mode: every enhancement off | `original_game` |
+| The original game | Preservation Mode: every enhancement off | `original_game=1` |
+| | Preservation+: the original game with HD 16:9 races | `original_game=2` |
 
 ---
 
@@ -162,17 +166,40 @@ keep working. Your memory card is the same in both modes, so progress carries ov
 |---|---|
 | ![Original High Speed Ring](docs/screenshots/race_original.jpg) | ![The Preservation Mode panel](docs/screenshots/preservation_panel.jpg) |
 
-**Turning it on:** Options > Game Settings > **Preservation Mode: On**, then **Restart Now**. You
+**Turning it on:** Options > Game Settings > **Mode: Preservation**, then **Restart Now**. You
 can also set `original_game=1` under `[game]` in `gtrecomp.ini`, or start the game with
 `--preservation` for one run.
 
-![Options > Game Settings with Preservation Mode at the top](docs/screenshots/options_game.jpg)
+![Options > Game Settings with the game mode at the top](docs/screenshots/options_game.jpg)
 
 **Getting back:** in Preservation Mode the Options screen is the game's own, so the way back is a
 small panel of its own. Press **Esc** or **F1**, or hold the pad's **Select / View / Create**
 button for a second. The game pauses and the panel offers **Enhanced Mode** (restarts with every
-enhancement on), **Quit Game** and **Continue**. Progress since your last memory card save is
-lost on a restart, as it would be on a PlayStation.
+enhancement on), **Preservation+**, **Quit Game** and **Continue**. Progress since your last
+memory card save is lost on a restart, as it would be on a PlayStation.
+
+---
+
+## Preservation+
+
+Preservation+ sits between the two: everything is the game as it was on the PlayStation, its
+title, menus, Simulation mode screens and Options screen, the original handling and opponents,
+the original licence target times, the course list and the memory card saves, except the races
+themselves, which get four things:
+
+- the internal resolution, up to 4K;
+- true 16:9: the game's own 3D view widened, with the original HUD moved out to the screen edges
+  (`hud` in `gtrecomp.ini`);
+- the whole course drawn, with no pop-in;
+- geometry correction, so polygons and textures no longer wobble.
+
+Each follows its own setting (`widescreen`, `full_track`, `pgxp`), on by default. Textures stay
+sharp, the HUD and skies are the game's own, and the cars keep their own detail levels.
+
+**Turning it on:** Options > Game Settings > **Mode: Preservation+**, then **Restart Now**, or
+`original_game=2` under `[game]` in `gtrecomp.ini`, or `--preservation-plus` for one run. The way
+back is the same panel as in Preservation Mode (**Esc**, **F1** or holding **Select**), which
+offers Enhanced Mode and Preservation Mode.
 
 ---
 
@@ -379,13 +406,14 @@ listed in `gtrecomp.log` with its image count.
 | F11 / Alt+Enter | Window / borderless full screen |
 | F12 | Screenshot (into `screenshots\`) |
 | Tab (hold) | Fast-forward |
-| Esc / F1 | Preservation Mode: the panel back to Enhanced Mode |
+| Esc / F1 | Preservation Mode and Preservation+: the panel back to Enhanced Mode |
 
 | Option | Effect |
 |---|---|
 | `--disc <file.cue\|file.chd>` | Start this disc image |
 | `--data <folder>` | Keep the settings, saves, screenshots and log in this folder |
 | `--preservation` | Preservation Mode for this run (`--original-game` also works) |
+| `--preservation-plus` | Preservation+ for this run |
 | `--launcher` / `--no-launcher` | Show / skip the startup window |
 | `--original-ai`, `--original-handling`, `--no-extra-courses` | The game's own opponents, handling or course list for this run |
 | `--no-widescreen`, `--no-pgxp`, `--no-filter`, `--no-full-track` | Turn an enhancement off for this run |
@@ -483,4 +511,5 @@ RecompLauncher beta).
 - **Preservation Mode.** Every enhancement is a hook that wraps one of the game's functions. In
   Preservation Mode the generated wrappers call the game's own function straight away
   (`recomp/codegen.py`), and the runtime's own layers (HD art, redrawn screens, settings pages)
-  stand aside.
+  stand aside. Preservation+ does the same, except for the handful of hooks the race picture needs
+  (`KEEP_IN_PLUS` in `recomp/recomp.py`).

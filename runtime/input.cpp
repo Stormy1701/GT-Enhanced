@@ -37,7 +37,9 @@ interior_x=-0.36         ; its eye point in metres from the car's centre (x righ
 interior_y=1.05
 interior_z=-0.35
 restart_option=1         ; "Restart" in the in-race pause menu (races, time trials, licence tests)
-original_game=0          ; 1 = Preservation Mode: every enhancement off (the game as it was on PS1), from the next start
+original_game=0          ; 1 = Preservation Mode: every enhancement off (the game as it was on PS1); 2 = Preservation+:
+                         ; the same, but races keep the resolution, 16:9, the whole track and geometry correction
+                         ; (the [video] widescreen / full_track / pgxp settings); from the next start
 
 [update]
 check=1                  ; look for a newer release at startup (the startup window offers it)
@@ -283,8 +285,10 @@ uint8_t to_byte(float v) { return (uint8_t)std::clamp((int)std::lround(v * 255.0
 
 }  // namespace
 
-void config_original_game(bool on);
+void config_original_game(int mode);
+static bool mode_base_set;   // config_original_game has the ini's own values
 void config_load(const std::string& path) {
+    mode_base_set = false;
     std::istringstream def(kDefaultIni);
     parse_ini(def);
     std::ifstream in(path);
@@ -351,20 +355,49 @@ void config_load(const std::string& path) {
     g_pause_restart = getf("game.restart_option", 1) != 0;
     std::string pr = get("input.prompts", "auto");
     g_cfg.prompts = pr == "xbox" ? 1 : pr == "playstation" ? 2 : 0;
-    config_original_game(getf("game.original_game", 0) != 0);
+    int mode = (int)getf("game.original_game", 0);
+    config_original_game(mode == 0 ? 0 : mode == 2 ? 2 : 1);
 }
 
-// Original Game mode (game.original_game, or --original-game), set at start:
-// the hooks, the renderer and the HD assets are set up from it. Every
-// enhancement takes the game's own value for this run only; the file keeps
-// the player's choices for when it is switched off. Controls, resolution,
-// window and wheel stay as set.
-void config_original_game(bool on) {
+// Preservation (1) / Preservation+ (2) (game.original_game, or --preservation /
+// --preservation-plus), set at start: the hooks, the renderer and the HD assets
+// are set up from it. Every enhancement takes the game's own value for this run
+// only; the file keeps the player's choices for when it is switched off.
+// Controls, resolution, window and wheel stay as set. Preservation+ keeps, for
+// races only, 16:9, the whole track and geometry correction as the [video]
+// settings have them (the game's own HUD, moved to the 16:9 edges per video.hud).
+// Called again by a command-line flag after the ini's mode: it starts over
+// from the values the ini gave.
+void config_original_game(int mode) {
+    struct Base {
+        bool widescreen, pgxp, full_track;
+        float draw_distance;
+        std::map<std::string, std::string> cfg;
+    };
+    static Base base;
+    if (!mode_base_set) {   // the call from config_load, straight after the ini was read
+        base = {g_cfg.widescreen, g_cfg.pgxp, g_cfg.full_track, g_cfg.draw_distance, cfg};
+        mode_base_set = true;
+    } else if (mode != (g_cfg.original_game ? (g_cfg.preservation_plus ? 2 : 1) : 0)) {
+        if (mode == 0) return;   // the ini's mode has already cut the enhancements; only a restart brings them back
+        g_cfg.widescreen = base.widescreen;
+        g_cfg.pgxp = base.pgxp;
+        g_cfg.full_track = base.full_track;
+        g_cfg.draw_distance = base.draw_distance;
+        for (const char* k : {"video.full_track", "video.draw_distance"}) cfg[k] = base.cfg.count(k) ? base.cfg[k] : "";
+    }
+    bool on = mode != 0, plus = mode == 2;
     g_cfg.original_game = on;
-    g_original_game = on ? 1 : 0;
+    g_cfg.preservation_plus = plus;
+    g_original_game = mode;
     if (!on) return;
-    g_cfg.widescreen = g_cfg.pgxp = g_cfg.texture_filter = g_cfg.full_track = false;
-    g_cfg.draw_distance = 1.0f;
+    if (!plus) {
+        g_cfg.widescreen = g_cfg.pgxp = g_cfg.full_track = false;
+        g_cfg.draw_distance = 1.0f;
+        cfg["video.full_track"] = "0";
+        cfg["video.draw_distance"] = "1";
+    }
+    g_cfg.texture_filter = false;
     g_cfg.unlock_all_tracks = g_cfg.arcade_extra = false;
     g_cfg.smart_ai = g_cfg.stable_braking = g_cfg.auto_repair = false;
     g_cfg.autosave = false;
@@ -375,7 +408,7 @@ void config_original_game(bool on) {
     extern bool g_pause_restart;
     g_pause_restart = false;
     static const char* const kOff[][2] = {
-        {"video.hud_style", "0"}, {"video.menu_ssaa", "0"}, {"video.full_track", "0"}, {"video.draw_distance", "1"},
+        {"video.hud_style", "0"}, {"video.menu_ssaa", "0"},
         {"video.full_detail_cars", "0"}, {"video.full_mirror", "0"}, {"video.hd_sky", "0"}, {"video.hd_hills", "0"},
     };
     for (auto& kv : kOff) cfg[kv[0]] = kv[1];

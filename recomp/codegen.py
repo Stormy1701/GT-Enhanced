@@ -189,7 +189,9 @@ class Emitter:
             self.w(f"void {name}_orig(CPU* c);")
             if hook in getattr(m, "keep_hooks", ()):
                 self.w(f"void {name}(CPU* c) {{ {hook}(c, {name}_orig); }}")
-            else:   # Original Game mode: the game's own function, no enhancement
+            elif hook in getattr(m, "plus_hooks", ()):   # also runs in Preservation+ (2)
+                self.w(f"void {name}(CPU* c) {{ if (g_original_game == 1) {name}_orig(c); else {hook}(c, {name}_orig); }}")
+            else:   # Preservation / Preservation+: the game's own function, no enhancement
                 self.w(f"void {name}(CPU* c) {{ if (g_original_game) {name}_orig(c); else {hook}(c, {name}_orig); }}")
             name = name + "_orig"
         self.w(f"void {name}(CPU* c) {{")
