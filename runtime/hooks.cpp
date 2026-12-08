@@ -262,9 +262,12 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
 
 // GPU packets go to one of two 128 KB arenas (bases 0x800BFE88[2], size
 // 0x800BFE78) through a bump pointer at 0x800BFE7C with its limit at
-// 0x800BFE80; set_buffer (0x8007029C, a0 = 0/1) selects one each frame. The
-// whole track needs several times that, and the second arena ends just below
-// the stack, so with full_track both move to 1 MB arenas in extension RAM.
+// 0x800BFE80; set_buffer (0x8007029C, a0 = 0/1) selects one each frame.
+// Nothing checks the limit, and the second arena ends 18 KB below the stack:
+// the race loop's vblank task (0x8006F154, a list node in its frame) is
+// overwritten when a frame overflows it (crash in 0x8007B588). The whole track
+// needs several times 128 KB, and full-detail cars alone take Deep Forest II's
+// start past it (147 KB), so both arenas always move to 1 MB in extension RAM.
 constexpr uint32_t PKT_PTR = 0x800BFE7C, PKT_END = 0x800BFE80;
 
 // Debug: GT_FRAMELOG logs, every 300 game frames, how many took 1/2/3/4+
@@ -308,7 +311,6 @@ extern "C" void hook_prim_buffer(CPU* c, RecompFunc orig) {
     gt_hud_commit(now);
     gt_lamps_commit();
     orig(c);
-    if (!g_cfg.full_track) return;
     uint32_t base = EXT_PRIM + i * EXT_PRIM_SIZE;
     mem_w32(PKT_PTR, base);
     mem_w32(PKT_END, base + EXT_PRIM_SIZE);
