@@ -2235,6 +2235,11 @@ public:
         uint32_t gen = flush_gen, start = (uint32_t)verts.size();
         if (!push_marker(v, n, draw)) push_prim(v, n, draw);
         if (gen != flush_gen || !hud_mode || ws2d() >= 1.0f) return;
+        // The rear-view mirror's own draw area (native 105..214 x 14..45): its
+        // picture is not squeezed, so its 2D primitives (the black frame lines)
+        // stay where the game put them; squeezed about the mirror's centre, the
+        // frame's sides landed inside the picture as two black bars.
+        if (clip.clip_x1 - clip.clip_x0 < 140 && clip.clip_y1 - clip.clip_y0 < 50) return;
         Cand c{start, (uint32_t)verts.size() - start, (float)clip.clip_x0, (float)(clip.clip_x1 - clip.clip_x0 + 1)};
         if (g_dma_packet) cands.push_back(c);      // inside a display list: decide at its end
         else if (hud_active()) { std::vector<Cand> one{c}; squeeze_hud(one); }   // drawn directly (menus)
@@ -2340,8 +2345,7 @@ public:
         soft->line(a, b, s);
         if (!ok) return;
         // Interior view: the rear-view mirror's black frame (lines inside its
-        // 110x32 draw area) is left out; the 2D widescreen squeeze pulled its
-        // sides into the mirror picture, and the cockpit draws a housing.
+        // 110x32 draw area) is left out; the cockpit draws a housing round it.
         if (s.clip_x1 - s.clip_x0 < 140 && s.clip_y1 - s.clip_y0 < 50 && gt_interior_active(nullptr)) return;
         float ax = a.x + 0.5f, ay = a.y + 0.5f, bx = b.x + 0.5f, by = b.y + 0.5f;
         float dx = bx - ax, dy = by - ay, len = std::sqrt(dx * dx + dy * dy);
