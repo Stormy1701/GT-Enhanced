@@ -954,42 +954,51 @@ std::vector<ResultRow> result_rows(const Frame& f) {
     return rows;
 }
 
-// The results' two buttons (Replay / NEXT) as cards like the result rows, centred on cx
-// from y down, u px per 1080p px; they come up with a short slide.
+// The results' two buttons (REPLAY / NEXT) as upright GT1 vector command plates,
+// centred on cx from y down, u px per 1080p px.
 void result_buttons(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& f, float cx, float y, float u) {
     float t = g_bar_from == ~0ull ? 1e9f : (float)(g_hud_vblank - g_bar_from);
     float k = std::clamp(t / 10.0f, 0.0f, 1.0f);
     k = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
     auto fade = [&](uint32_t c) { return (c & 0x00FFFFFFu) | ((uint32_t)((float)(c >> 24) * k) << 24); };
-    auto quad = [&](float x0, float y0, float x1, float y1, float lean, uint32_t c0, uint32_t c1, float feather) {
+    auto rect = [&](float x0, float y0, float x1, float y1, uint32_t c0, uint32_t c1) {
         UiItem it;
-        it.kind = UiItem::QUAD;
-        it.pts = {x0 + lean, y0, x1 + lean, y0, x1, y1, x0, y1};
-        it.c0 = fade(c0); it.c1 = fade(c1); it.outline = feather;
-        out.push_back(std::move(it));
+        it.kind = UiItem::RECT;
+        it.x0 = x0; it.y0 = y0; it.x1 = x1; it.y1 = y1;
+        it.c0 = fade(c0); it.c1 = fade(c1);
+        out.push_back(it);
     };
-    const uint32_t ACC = rgba(255, 112, 28), ACC_D = rgba(214, 64, 10);
-    float bw = 360 * u, bh = 74 * u, gap = 34 * u, lean = bh * 0.22f;
-    y += (1.0f - k) * 24 * u;
+    auto box_stroke = [&](float x0, float y0, float x1, float y1, float w, uint32_t c) {
+        rect(x0, y0, x1, y0 + w, c, c);
+        rect(x0, y1 - w, x1, y1, c, c);
+        rect(x0, y0 + w, x0 + w, y1 - w, c, c);
+        rect(x1 - w, y0 + w, x1, y1 - w, c, c);
+    };
+    const uint32_t AMB_HI = rgba(255, 196, 36), AMB_LO = rgba(176, 112, 8);
+    float bw = 340 * u, bh = 68 * u, gap = 36 * u;
+    y += (1.0f - k) * 18 * u;
     for (int i = 0; i < 2; i++) {
         bool sel = f.bar_sel == i;
         float x0 = cx - gap * 0.5f - bw + (float)i * (bw + gap), x1 = x0 + bw;
         if (sel) {
-            quad(x0 - 6 * u, y - 6 * u, x1 + 6 * u, y + bh + 6 * u, lean, rgba(255, 112, 28, 70), rgba(255, 112, 28, 34), 10 * u);
-            quad(x0, y, x1, y + bh, lean, rgba(250, 251, 255, 250), rgba(212, 218, 232, 250), 1.2f * u);
-            quad(x0, y + bh - 6 * u, x1, y + bh, 6 * u * 0.22f, ACC, ACC_D, 0);
+            rect(x0, y, x1, y + bh, rgba(96, 16, 14, 244), rgba(56, 8, 8, 248));
+            box_stroke(x0, y, x1, y + bh, 2.2f * u, AMB_HI);
+            box_stroke(x0 + 5 * u, y + 5 * u, x1 - 5 * u, y + bh - 5 * u, 1.0f * u, rgba(224, 146, 0, 180));
+            rect(x0 + 5 * u, y + 5 * u, x0 + 11 * u, y + bh - 5 * u, AMB_HI, AMB_HI);
         } else {
-            quad(x0, y, x1, y + bh, lean, rgba(14, 16, 22, 220), rgba(6, 7, 10, 232), 1.2f * u);
+            rect(x0, y, x1, y + bh, rgba(4, 4, 4, 228), rgba(0, 0, 0, 238));
+            box_stroke(x0, y, x1, y + bh, 1.5f * u, AMB_LO);
         }
         std::string s;
         for (char ch : f.bar_opt[i]) s += (char)std::toupper((unsigned char)ch);
-        float cap = 28 * u, w = ov.text_width(s, cap), room = bw - 60 * u;
+        float cap = 26 * u, w = ov.text_width(s, cap), room = bw - 60 * u;
         if (w > room && w > 0) cap *= room / w;
         UiItem it;
         it.kind = UiItem::TEXT;
-        it.x0 = (x0 + x1) * 0.5f + lean * 0.5f; it.y0 = y + bh * 0.5f; it.r = cap; it.align = 0;
-        it.c0 = it.c1 = fade(sel ? rgba(16, 18, 24) : rgba(255, 255, 255));
-        it.outline = 0;
+        it.x0 = (x0 + x1) * 0.5f; it.y0 = y + bh * 0.5f; it.r = cap; it.align = 0;
+        it.c0 = it.c1 = fade(sel ? rgba(255, 210, 56) : rgba(220, 220, 220));
+        it.outline = 1.0f * u;
+        it.oc = fade(rgba(0, 0, 0, 220));
         it.text = s;
         out.push_back(std::move(it));
     }
@@ -1001,79 +1010,91 @@ void results_panel(std::vector<UiItem>& out, const HudOverlay& ov, const Frame& 
     float u = vh / 1080.0f, cxm = vx + vw * 0.5f;
     float t = g_results_from == ~0ull ? 1e9f : (float)(g_hud_vblank - g_results_from);
     auto ease = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return 1.0f - (1.0f - x) * (1.0f - x) * (1.0f - x); };
-    auto quad = [&](float x0, float y0, float x1, float y1, float lean, uint32_t c0, uint32_t c1, float feather) {
-        UiItem it;
-        it.kind = UiItem::QUAD;
-        it.pts = {x0 + lean, y0, x1 + lean, y0, x1, y1, x0, y1};
-        it.c0 = c0; it.c1 = c1; it.outline = feather;
-        out.push_back(std::move(it));
-    };
-    auto text = [&](const std::string& s, float x, float y, float cap, uint32_t c0, uint32_t c1, int align, float outline) {
-        UiItem it;
-        it.kind = UiItem::TEXT;
-        it.x0 = x; it.y0 = y; it.r = cap; it.align = align; it.c0 = c0; it.c1 = c1;
-        it.outline = outline; it.oc = rgba(0, 0, 0, 200);
-        it.text = s;
-        out.push_back(std::move(it));
-    };
     auto fade = [](uint32_t c, float k) {
         return (c & 0x00FFFFFFu) | ((uint32_t)((float)(c >> 24) * std::clamp(k, 0.0f, 1.0f)) << 24);
     };
-    const uint32_t ACC = rgba(255, 112, 28), ACC_D = rgba(214, 64, 10), PAN = rgba(14, 16, 22, 220), PAN_D = rgba(6, 7, 10, 232),
-                   SOFT = rgba(214, 220, 232);
-    float a0 = ease(t / 14.0f);
-    {   // the picture dimmed under the panel
+    auto rect = [&](float x0, float y0, float x1, float y1, uint32_t c0, uint32_t c1, float k) {
         UiItem it;
         it.kind = UiItem::RECT;
-        it.x0 = vx; it.x1 = vx + vw; it.y0 = vy; it.y1 = vy + vh;
-        it.c0 = it.c1 = rgba(0, 0, 0, (int)(120 * a0));
+        it.x0 = x0; it.y0 = y0; it.x1 = x1; it.y1 = y1;
+        it.c0 = fade(c0, k); it.c1 = fade(c1, k);
         out.push_back(it);
-    }
-    int n = (int)rows.size();
-    float rh = 78 * u, gap = 12 * u, w = 1160 * u;
-    // laid out for the whole field (the game adds the rows one by one): the panel stays put
-    int field = std::max(n, (int)std::clamp<int>(mem_r8(0x800B63C4), 1, 8));   // car count
-    // (and room for the Replay / NEXT buttons under it)
-    float top = vy + (vh - ((float)field * (rh + gap) + 130 * u + 110 * u)) * 0.5f;
-    float x0 = cxm - w * 0.5f, x1 = cxm + w * 0.5f;
-    // header: an accent tick, RESULTS, the course
-    float hy = top + 40 * u, slide = (1.0f - a0) * 60 * u;
-    quad(x0 - slide, hy - 44 * u, x0 + 12 * u - slide, hy + 44 * u, 16 * u, fade(ACC, a0), fade(ACC_D, a0), 0);
-    text("RESULTS", x0 + 44 * u - slide, hy, 58 * u, fade(rgba(255, 255, 255), a0), fade(rgba(220, 226, 238), a0), -1, 2 * u);
+    };
+    auto box_stroke = [&](float x0, float y0, float x1, float y1, float w, uint32_t c, float k) {
+        rect(x0, y0, x1, y0 + w, c, c, k);
+        rect(x0, y1 - w, x1, y1, c, c, k);
+        rect(x0, y0 + w, x0 + w, y1 - w, c, c, k);
+        rect(x1 - w, y0 + w, x1, y1 - w, c, c, k);
+    };
+    auto text = [&](const std::string& s, float x, float y, float cap, uint32_t c0, uint32_t c1, int align, float outline, float k) {
+        UiItem it;
+        it.kind = UiItem::TEXT;
+        it.x0 = x; it.y0 = y; it.r = cap; it.align = align;
+        it.c0 = fade(c0, k); it.c1 = fade(c1, k);
+        it.outline = outline; it.oc = fade(rgba(0, 0, 0, 215), k);
+        it.text = s;
+        out.push_back(std::move(it));
+    };
+    const uint32_t AMB_HI = rgba(255, 196, 36), AMB_MID = rgba(224, 146, 0), AMB_LO = rgba(168, 108, 10, 210),
+                   SILV = rgba(216, 216, 216);
+    float a0 = ease(t / 14.0f);
+    rect(vx, vy, vx + vw, vy + vh, rgba(0, 0, 0, 156), rgba(0, 0, 0, 176), a0);
 
+    int n = (int)rows.size();
+    float rh = 72 * u, gap = 8 * u, w = 1160 * u;
+    int field = std::max(n, (int)std::clamp<int>(mem_r8(0x800B63C4), 1, 8));
+    float top = vy + (vh - ((float)field * (rh + gap) + 124 * u + 106 * u)) * 0.5f;
+    float x0 = cxm - w * 0.5f, x1 = cxm + w * 0.5f;
+
+    // GT1 header banner: crimson-black title bar with top silver & bottom amber rules
+    float hy0 = top, hy1 = top + 78 * u, hy = (hy0 + hy1) * 0.5f;
+    rect(x0, hy0, x1, hy1, rgba(112, 16, 14, 236), rgba(44, 6, 6, 242), a0);
+    rect(x0, hy0, x1, hy0 + 2.0f * u, SILV, SILV, a0);
+    rect(x0, hy1 - 2.5f * u, x1, hy1, AMB_HI, AMB_HI, a0);
+    rect(x0, hy0 + 2.0f * u, x0 + 8 * u, hy1 - 2.5f * u, AMB_HI, AMB_MID, a0);
+    text("RESULTS", x0 + 28 * u, hy, 44 * u, rgba(255, 255, 255), rgba(232, 232, 232), -1, 1.6f * u, a0);
     if (!g_race_course_name.empty())
-        text(g_race_course_name, x1 + 30 * u, hy + 8 * u, 26 * u, fade(SOFT, a0), fade(rgba(170, 178, 194), a0), 1, 1.2f * u);
-    float y = top + 120 * u;
+        text(g_race_course_name, x1 - 24 * u, hy + 4 * u, 24 * u, AMB_HI, AMB_MID, 1, 1.2f * u, a0);
+
+    float y = top + 100 * u;
     for (int i = 0; i < n; i++, y += rh + gap) {
         const ResultRow& r = rows[(size_t)i];
-        float k = ease((t - 8.0f - 5.0f * (float)i) / 14.0f);
+        float k = ease((t - 6.0f - 4.5f * (float)i) / 12.0f);
         if (k <= 0) continue;
-        float dx = (1.0f - k) * 140 * u, lean = rh * 0.22f, push = r.player ? 22 * u : 0;
-        float a = x0 + dx + push, b = x1 + dx + push, cy = y + rh * 0.5f;
+        float dx = (1.0f - k) * 90 * u;
+        float a = x0 + dx, b = x1 + dx, cy = y + rh * 0.5f;
         if (r.player) {
-            quad(a - 6 * u, y - 6 * u, b + 6 * u, y + rh + 6 * u, lean, fade(rgba(255, 112, 28, 70), k), fade(rgba(255, 112, 28, 34), k), 10 * u);
-            quad(a, y, b, y + rh, lean, fade(rgba(250, 251, 255, 250), k), fade(rgba(212, 218, 232, 250), k), 1.2f * u);
-            quad(a, y + rh - 6 * u, b, y + rh, 6 * u * 0.22f, fade(ACC, k), fade(ACC_D, k), 0);
+            rect(a, y, b, y + rh, rgba(96, 16, 14, 242), rgba(56, 8, 8, 246), k);
+            box_stroke(a, y, b, y + rh, 2.2f * u, AMB_HI, k);
+            rect(a + 2 * u, y + 2 * u, a + 9 * u, y + rh - 2 * u, AMB_HI, AMB_MID, k);
         } else {
-            quad(a, y, b, y + rh, lean, fade(PAN, k), fade(PAN_D, k), 1.2f * u);
+            rect(a, y, b, y + rh, rgba(4, 4, 4, 226), rgba(0, 0, 0, 236), k);
+            box_stroke(a, y, b, y + rh, 1.4f * u, AMB_LO, k);
         }
-        // the position on a badge: gold, silver, bronze, then grey
+        // Upright square GT1 position box: gold / silver / bronze / dark ochre
         int p = std::atoi(r.pos.c_str());
-        uint32_t bc0 = p == 1 ? rgba(255, 204, 64) : p == 2 ? rgba(214, 222, 234) : p == 3 ? rgba(214, 140, 74) : rgba(70, 76, 92);
-        uint32_t bc1 = p == 1 ? rgba(214, 150, 20) : p == 2 ? rgba(150, 160, 178) : p == 3 ? rgba(160, 92, 40) : rgba(44, 48, 60);
-        float bx0 = a + 18 * u, bx1 = bx0 + 82 * u;
-        quad(bx0 + 4 * u, y + 10 * u, bx1, y + rh - 10 * u, (rh - 20 * u) * 0.22f, fade(bc0, k), fade(bc1, k), 1.0f * u);
-        uint32_t pc = p >= 1 && p <= 3 ? rgba(20, 20, 26) : rgba(255, 255, 255);
-        text(r.pos, (bx0 + bx1) * 0.5f + 10 * u, cy, 34 * u, fade(pc, k), fade(pc, k), 0, 0);
-        uint32_t tc = r.player ? rgba(16, 18, 24) : rgba(255, 255, 255), vc = r.player ? rgba(40, 44, 56) : SOFT;
-        float nx = bx1 + 34 * u, cap = 30 * u, avail = b - nx - 320 * u, nw = ov.text_width(r.name, cap);
+        uint32_t bc0 = p == 1 ? rgba(242, 190, 40) : p == 2 ? rgba(208, 214, 222) : p == 3 ? rgba(204, 128, 56) : rgba(24, 20, 14, 245);
+        uint32_t bc1 = p == 1 ? rgba(188, 126, 12) : p == 2 ? rgba(142, 148, 158) : p == 3 ? rgba(144, 78, 26) : rgba(12, 10, 6, 245);
+        float bx0 = a + 18 * u, bx1 = bx0 + 74 * u, by0 = y + 10 * u, by1 = y + rh - 10 * u;
+        rect(bx0, by0, bx1, by1, bc0, bc1, k);
+        box_stroke(bx0, by0, bx1, by1, 1.4f * u, p <= 3 ? rgba(255, 236, 170, 210) : AMB_MID, k);
+        uint32_t pc = p >= 1 && p <= 3 ? rgba(12, 10, 6) : AMB_HI;
+        text(r.pos, (bx0 + bx1) * 0.5f, cy, 32 * u, pc, pc, 0, 0, k);
+
+        uint32_t tc = r.player ? rgba(255, 212, 64) : rgba(244, 244, 244);
+        uint32_t vc = r.player ? rgba(255, 212, 64) : SILV;
+        float nx = bx1 + 28 * u, cap = 28 * u, avail = b - nx - 320 * u, nw = ov.text_width(r.name, cap);
         if (nw > avail && nw > 0) cap *= avail / nw;
-        text(r.name, nx, cy, cap, fade(tc, k), fade(tc, k), -1, 0);
-        if (r.player) text("YOU", nx + ov.text_width(r.name, cap) + 22 * u, cy, 18 * u, fade(ACC, k), fade(ACC_D, k), -1, 0);
-        uint32_t timec = i == 0 ? tc : vc;
-        text(r.time, b - 60 * u, cy, 30 * u, fade(timec, k), fade(timec, k), 1, 0);
+        text(r.name, nx, cy, cap, tc, tc, -1, 1.0f * u, k);
+        if (r.player) {
+            float yx = nx + ov.text_width(r.name, cap) + 18 * u, yw = 64 * u;
+            rect(yx, cy - 13 * u, yx + yw, cy + 13 * u, AMB_HI, AMB_MID, k);
+            text("YOU", yx + yw * 0.5f, cy, 16 * u, rgba(12, 8, 0), rgba(12, 8, 0), 0, 0, k);
+        }
+        uint32_t timec = (i == 0 || r.player) ? tc : vc;
+        text(r.time, b - 28 * u, cy, 28 * u, timec, timec, 1, 1.0f * u, k);
     }
-    if (f.bar) result_buttons(out, ov, f, cxm, top + 120 * u + (float)field * (rh + gap) + 34 * u, u);
+    if (f.bar) result_buttons(out, ov, f, cxm, top + 100 * u + (float)field * (rh + gap) + 26 * u, u);
 }
 
 }  // namespace

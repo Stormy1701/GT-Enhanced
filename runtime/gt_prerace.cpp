@@ -413,26 +413,28 @@ void gt_prerace_build(FeCanvas&) {}
 using namespace fe;
 
 namespace {
-const uint32_t INK = rgba(16, 18, 24), RACE = rgba(226, 36, 40), RACE_D = rgba(140, 16, 20);
+const uint32_t RACE = rgba(214, 42, 34);
 
 uint32_t item_colour(int c) {
     switch (c) {
-    case 0x04: return rgba(230, 40, 40);
-    case 0x00: case 0x03: case 0x09: return rgba(255, 120, 30);
-    case 0x05: case 0x0A: case 0x0B: return rgba(50, 110, 255);
-    case 0x17: return rgba(40, 190, 120);
-    case 0x16: return rgba(230, 200, 40);
-    case 0x08: return rgba(150, 110, 240);
+    case 0x04: return rgba(214, 42, 34);
+    case 0x00: case 0x03: case 0x09: return GT_AMBER_HI;
+    case 0x05: case 0x0A: case 0x0B: return GT_AMBER;
+    case 0x17: return GT_AMBER_HI;
+    case 0x16: return GT_CREDITS;
+    case 0x08: return GT_RULE;
     }
-    return ACCENT;
+    return GT_AMBER;
 }
 
-// Backdrop and header (GTMENU's credits / day are not in GTMAIN's memory: no status).
+// Pure pitch-black GT1 backdrop and header.
 void frame(FeCanvas& c, float dim, const std::string& crumb, const std::string& title) {
     c.brand = gtmain_from_arcade() ? "GRAN TURISMO  ARCADE" : "GRAN TURISMO  SIMULATION";
     c.backdrop("fe_race", dim);
-    c.quad(0, 0, c.X0 + 980 * c.u, 0, c.X0 + 860 * c.u, c.H, 0, c.H, rgba(0, 0, 0, 110), rgba(0, 0, 0, 140), 120 * c.u);
-    c.header(crumb, title);
+    std::string left = fe_upper(crumb);
+    const std::string pfx = "SIMULATION MODE  /  ";
+    if (left.compare(0, pfx.size(), pfx) == 0) left.erase(0, pfx.size());
+    c.header(left, title);
 }
 
 // "Load Ghost Replay ..." -> "LOAD GHOST REPLAY"
@@ -468,81 +470,84 @@ const char* line_of(const std::string& item) {   // a line for the time trial it
     return "";
 }
 
-// The car and course panel at the right; the time trial's with the game's 3D car.
+// The car and course panel at the right: pitch-black #000000 with GT1 amber wireframe.
 void info_panel(FeCanvas& c, const Pre& p, float x0, float y0, float x1, float y1) {
-    float u = c.u, tx = x0 + 40 * u, room = x1 - x0 - 80 * u;
-    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, RACE, RACE_D);
-    c.text("COURSE", tx, y0 + 50 * u, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    float u = c.u, tx = x0 + 36 * u, room = x1 - x0 - 72 * u;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 1.8f * u, GT_AMBER_DIM);
+    c.rect(x0, y0, x1, y0 + 5 * u, GT_AMBER, GT_AMBER);
+    c.tracked_text("CIRCUIT", tx, y0 + 44 * u, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     std::string course = fe_upper(p.course);
-    float cap = 34 * u, w = c.text_w(course, cap, 0);
+    float cap = 30 * u, w = c.text_w(course, cap, 1);
     if (w > room) cap *= room / w;
-    c.text(course, tx, y0 + 100 * u, cap, WHITE, rgba(210, 218, 234), -1, 0, 0, 2.5f * u);
-    float my0 = y0 + 140 * u, my1 = p.menu_ra == RA_TT_MENU ? y0 + 310 * u : y1 - 170 * u;
+    c.text(course, tx, y0 + 90 * u, cap, WHITE, WHITE, -1, 1);
+    float my0 = y0 + 132 * u, my1 = p.menu_ra == RA_TT_MENU ? y0 + 306 * u : y1 - 156 * u;
     if (const char* f = fe_gt_course_file(p.course)) fe_course_map(c, f, x0 + 30 * u, my0, x1 - 30 * u, my1);
     c.layer();
-    if (p.menu_ra == RA_TT_MENU) {   // the game's car turning on its floor: about (80, 100)-(270, 238) of 320 x 240
+    if (p.menu_ra == RA_TT_MENU) {
         float sx0 = 80, sy0 = 100, sx1 = 270, sy1 = 238;
-        float k = std::min((x1 - x0 - 40 * u) / (sx1 - sx0), (y1 - 150 * u - my1) / (sy1 - sy0));
-        float cx = (x0 + x1) * 0.5f, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy = my1 + 10 * u;
+        float k = std::min((x1 - x0 - 40 * u) / (sx1 - sx0), (y1 - 144 * u - my1) / (sy1 - sy0));
+        float cx = (x0 + x1) * 0.5f, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy = my1 + 8 * u;
         c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy, cx + dw * 0.5f, dy + dh);
         c.layer();
     }
-    c.rect(tx, y1 - 140 * u, x1 - 40 * u, y1 - 139 * u, rgba(255, 255, 255, 28), rgba(255, 255, 255, 28));
-    c.text("YOUR CAR", tx, y1 - 104 * u, 16 * u, DIM, DIM, -1, 1);
+    c.rect(tx, y1 - 132 * u, x1 - 36 * u, y1 - 130.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
+    c.tracked_text("CURRENT MACHINE", tx, y1 - 98 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     std::string car = car_name(p.car);
-    cap = 30 * u;
-    w = c.text_w(car, cap, 0);
+    cap = 26 * u;
+    w = c.text_w(car, cap, 1);
     if (w > room) cap *= room / w;
-    c.text(car, tx, y1 - 58 * u, cap, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+    c.text(car, tx, y1 - 54 * u, cap, WHITE, WHITE, -1, 1);
 }
 
-// A question over the menu: its two choices.
+// Two-choice confirmation modal over pre-race menu.
 void choice(FeCanvas& c, const Pre& p) {
     float u = c.u;
-    c.rect(0, 0, c.W, c.H, rgba(0, 0, 0, 120), rgba(0, 0, 0, 150));
-    float cx = c.X0 + 960 * u, x0 = cx - 440 * u, x1 = cx + 440 * u, y0 = 380 * u, y1 = 700 * u;
-    c.slant(x0, y0, x1, y1, 0, rgba(14, 16, 22, 244), rgba(6, 7, 10, 250), 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, ACCENT, ACCENT_D);
+    c.rect(0, 0, c.W, c.H, rgba(0, 0, 0, 210), rgba(0, 0, 0, 230));
+    float cx = c.X0 + 960 * u, x0 = cx - 440 * u, x1 = cx + 440 * u, y0 = 376 * u, y1 = 696 * u;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 2.5f * u, GT_AMBER);
+    c.box_line(x0 + 7 * u, y0 + 7 * u, x1 - 7 * u, y1 - 7 * u, 1.0f * u, GT_AMBER_DIM);
+    c.rect(x0, y0, x1, y0 + 5 * u, GT_AMBER_HI, GT_AMBER_HI);
     c.layer();
     std::string q = p.question;
-    c.text(fe_upper(q), cx, y0 + 90 * u, 40 * u, WHITE, rgba(210, 218, 234), 0, 0, 0, 3 * u);
-    float bw = 300 * u, gap = 40 * u, by0 = y1 - 140 * u, by1 = y1 - 60 * u;
+    c.text(fe_upper(q), cx, y0 + 92 * u, 34 * u, WHITE, WHITE, 0, 1);
+    float bw = 280 * u, gap = 36 * u, by0 = y1 - 136 * u, by1 = y1 - 56 * u;
     for (int i = 0; i < 2; i++) {
         float bx0 = cx - gap * 0.5f - bw + i * (bw + gap);
         bool sel = p.choice == i;
-        c.card(bx0, by0, bx0 + bw, by1, sel, false, ACCENT);
-        c.text(fe_upper(p.opt[i]), bx0 + bw * 0.5f + 8 * u, (by0 + by1) * 0.5f, 30 * u, sel ? INK : WHITE, sel ? INK : WHITE, 0, 0);
+        c.card(bx0, by0, bx0 + bw, by1, sel, false, sel ? GT_AMBER_HI : GT_AMBER_DIM);
+        uint32_t tc = sel ? GT_AMBER_HI : WHITE;
+        c.layer();
+        c.text(fe_upper(p.opt[i]), bx0 + bw * 0.5f + 8 * u, (by0 + by1) * 0.5f, 26 * u, tc, tc, 0, 1);
     }
 }
 
 void menu_screen(FeCanvas& c, const Pre& p) {
     float u = c.u;
     std::string title = title_of(p);
-    frame(c, 0.45f, "SIMULATION MODE  /  GO RACE", title);
-    // the items, down the left
-    float x0 = c.X0 + 96 * u, x1 = c.X0 + 900 * u, y = 250 * u, rh = 78 * u;
-    c.text(p.menu_ra == RA_SETTINGS_MENU ? "CAR SETTINGS" : p.menu_ra == RA_TT_MENU ? "BEAT THE RECORD" : "BEFORE THE RACE", x0, 214 * u,
-           17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    frame(c, 0.45f, "GO RACE", title);
+    float x0 = c.X0 + 88 * u, x1 = c.X0 + 920 * u, y = 216 * u, rh = 76 * u;
+    c.tracked_text(p.menu_ra == RA_SETTINGS_MENU ? "MACHINE SETUP" : p.menu_ra == RA_TT_MENU ? "TIME TRIAL MENU" : "PRE-RACE MENU",
+                   x0, 180 * u, 16 * u, 2.0f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     for (size_t i = 0; i < p.items.size(); i++) {
         const Item& it = p.items[i];
         bool sel = (int)i == p.cur;
-        if (it.type == 5 || it.type == 13) y += 22 * u;   // an item after a gap
-        float sh = sel ? 22 * u : 0;
-        c.card(x0 + sh, y, x1, y + rh - 12 * u, sel, it.dim, it.type == 12 || it.type == 0x0C ? item_colour(it.colour) : ACCENT);
-        uint32_t tc = it.dim ? FAINT : sel ? INK : WHITE;
-        c.text(label(it.label), x0 + sh + 60 * u, y + (rh - 12 * u) * 0.5f, 28 * u, tc, tc, -1, 0);
+        if (it.type == 5 || it.type == 13) y += 20 * u;
+        c.card(x0, y, x1, y + rh - 12 * u, sel, it.dim, it.type == 12 || it.type == 0x0C ? item_colour(it.colour) : GT_AMBER);
+        uint32_t tc = it.dim ? FAINT : (sel ? GT_AMBER_HI : WHITE);
+        c.layer();
+        c.text(label(it.label), x0 + 54 * u, y + (rh - 12 * u) * 0.5f, 25 * u, tc, tc, -1, 1);
         y += rh;
     }
-    // the selected item's line
     std::string line = p.help;
     if (p.menu_ra == RA_TT_MENU && p.cur >= 0 && p.cur < (int)p.items.size()) line = line_of(p.items[(size_t)p.cur].label);
     if (!line.empty() && p.question.empty()) {
-        y += 30 * u;
-        c.rect(x0, y, x0 + 6 * u, y + 44 * u, ACCENT, ACCENT_D);
-        c.text(line, x0 + 26 * u, y + 22 * u, 24 * u, SOFT, SOFT, -1, 1);
+        y += 24 * u;
+        c.rect(x0, y, x0 + 6 * u, y + 44 * u, GT_AMBER, GT_AMBER);
+        c.text(line, x0 + 24 * u, y + 22 * u, 21 * u, GT_SILVER, GT_SILVER, -1, 1);
     }
-    info_panel(c, p, c.X1 - 96 * u - 760 * u, 236 * u, c.X1 - 96 * u, 900 * u);
+    info_panel(c, p, c.X1 - 88 * u - 760 * u, 168 * u, c.X1 - 88 * u, 898 * u);
     bool asking = !p.question.empty() && !p.opt[0].empty() && frame_no() - g_choice_seen <= 4;
     if (asking) {
         choice(c, p);
@@ -582,8 +587,7 @@ bool record_at(const Pre& p, int y) {
 void result_screen(FeCanvas& c, const Pre& p) {
     float u = c.u;
     std::string title = p.tt_title.empty() ? std::string("RESULT") : fe_upper(p.tt_title);
-    frame(c, 0.45f, (gtmain_from_arcade() ? "ARCADE  /  " : "SIMULATION MODE  /  GO RACE  /  ") + fe_upper(p.course), title);
-    // the labels: the ranking, the total time (the time line under "Total Time"), the laps
+    frame(c, 0.45f, gtmain_from_arcade() ? "ARCADE" : "GO RACE", title);
     std::string rank;
     int total_y = -1000;
     for (const YStr& l : p.labels) {
@@ -592,65 +596,69 @@ void result_screen(FeCanvas& c, const Pre& p) {
     }
     std::string total;
     int total_line = -1000;
-    for (const Letter& L : p.times)   // the first time line below the label
+    for (const Letter& L : p.times)
         if (L.y > total_y && L.y - total_y <= 24 && (total_line < -999 || L.y < total_line)) total_line = L.y;
     if (total_line > -1000) total = time_at(p, total_line);
     std::vector<YStr> laps = p.laps;
     std::sort(laps.begin(), laps.end(), [](const YStr& a, const YStr& b) { return a.y < b.y; });
-    float x0 = c.X0 + 96 * u, x1 = c.X0 + 900 * u, y0 = 236 * u, y1 = 900 * u;
-    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, RACE, RACE_D);
-    float tx = x0 + 44 * u, tx1 = x1 - 44 * u, y = y0 + 60 * u;
+
+    float x0 = c.X0 + 88 * u, x1 = c.X0 + 916 * u, y0 = 168 * u, y1 = 898 * u;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 1.8f * u, GT_AMBER_DIM);
+    c.rect(x0, y0, x1, y0 + 5 * u, GT_AMBER, GT_AMBER);
+    float tx = x0 + 40 * u, tx1 = x1 - 40 * u, y = y0 + 54 * u;
     if (!rank.empty()) {
-        c.text("RANKING", tx, y, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-        c.text(rank, tx - 4 * u, y + 80 * u, 92 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 4 * u);
-        y += 160 * u;
+        c.tracked_text("FINISHING POSITION", tx, y, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        c.text(rank, tx, y + 76 * u, 88 * u, WHITE, WHITE, -1, 1);
+        y += 152 * u;
     }
     if (!total.empty()) {
-        c.text("TOTAL TIME", tx, y, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-        c.text(total, tx, y + 56 * u, 56 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 3 * u);
+        c.tracked_text("TOTAL TIME", tx, y, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        c.text(total, tx, y + 54 * u, 52 * u, GT_CREDITS, GT_CREDITS, -1, 1);
         if (record_at(p, total_line)) {
-            float w = c.text_w("NEW RECORD", 18 * u, 1) + 30 * u, bx = tx1 - w;
-            c.slant(bx, y + 40 * u, bx + w, y + 72 * u, 6 * u, rgba(40, 110, 255), rgba(20, 60, 170));
-            c.text("NEW RECORD", bx + w * 0.5f + 3 * u, y + 56 * u, 18 * u, WHITE, WHITE, 0, 1);
+            float w = c.text_w("NEW RECORD", 16 * u, 1) + 28 * u, bx = tx1 - w;
+            c.rrect(bx, y + 38 * u, bx + w, y + 70 * u, 4 * u, GT_AMBER_HI, GT_AMBER_HI);
+            c.layer();
+            c.text("NEW RECORD", bx + w * 0.5f, y + 54 * u, 16 * u, GT_BLACK, GT_BLACK, 0, 1);
         }
-        y += 120 * u;
+        y += 112 * u;
     }
     if (!laps.empty()) {
-        c.text("LAP TIMES", tx, y, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-        y += 30 * u;
-        float rh = std::min(56.0f * u, (y1 - 30 * u - y) / (float)laps.size());
+        c.tracked_text("LAP TIMES", tx, y, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        y += 28 * u;
+        float rh = std::min(54.0f * u, (y1 - 28 * u - y) / (float)laps.size());
         for (const YStr& l : laps) {
             std::string t = time_at(p, l.y);
             bool rec = record_at(p, l.y);
-            c.card(tx, y, tx1, y + rh - 8 * u, false, false, rec ? rgba(40, 110, 255) : RACE);
+            c.card(tx, y, tx1, y + rh - 8 * u, rec, false, rec ? GT_AMBER_HI : GT_AMBER_DIM);
             float my = y + (rh - 8 * u) * 0.5f;
-            c.text("LAP " + l.s, tx + 50 * u, my, 22 * u, SOFT, SOFT, -1, 1);
-            c.text(t, tx + 260 * u, my, 26 * u, WHITE, WHITE, -1, 0);
-            if (rec) c.text("NEW RECORD", tx1 - 30 * u, my, 17 * u, rgba(120, 170, 255), rgba(120, 170, 255), 1, 1);
+            c.layer();
+            c.text("LAP " + l.s, tx + 46 * u, my, 20 * u, rec ? GT_AMBER_HI : GT_SILVER, rec ? GT_AMBER_HI : GT_SILVER, -1, 1);
+            c.text(t, tx + 240 * u, my, 24 * u, rec ? GT_AMBER_HI : WHITE, rec ? GT_AMBER_HI : WHITE, -1, 1);
+            if (rec) c.text("NEW RECORD", tx1 - 24 * u, my, 15 * u, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
             y += rh;
         }
     }
-    // the car turning behind (the game's 3D layer: about (30, 50)-(300, 235) of 320 x 240) and the course
-    float px0 = x1 + 60 * u, px1 = c.X1 - 96 * u;
+    float px0 = x1 + 44 * u, px1 = c.X1 - 88 * u;
     float sx0 = 30, sy0 = 50, sx1 = 300, sy1 = 235;
-    float k = std::min((px1 - px0) / (sx1 - sx0), (y1 - 250 * u - y0) / (sy1 - sy0));
+    float k = std::min((px1 - px0) / (sx1 - sx0), (y1 - 220 * u - y0) / (sy1 - sy0));
     float cx = (px0 + px1) * 0.5f, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k;
     c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, y0, cx + dw * 0.5f, y0 + dh);
     c.layer();
-    float iy = y1 - 200 * u;
-    c.slant(px0, iy, px1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.text("YOUR CAR", px0 + 40 * u, iy + 44 * u, 16 * u, DIM, DIM, -1, 1);
-    c.text(car_name(p.car), px0 + 40 * u, iy + 96 * u, 32 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-    c.text(fe_upper(p.course), px0 + 40 * u, iy + 150 * u, 20 * u, SOFT, SOFT, -1, 1);
+    float iy = y1 - 190 * u;
+    c.rect(px0, iy, px1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, iy, px1, y1, 1.8f * u, GT_AMBER_DIM);
+    c.rect(px0, iy, px0 + 6 * u, y1, GT_AMBER, GT_AMBER);
+    c.tracked_text("CURRENT MACHINE", px0 + 36 * u, iy + 40 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.text(car_name(p.car), px0 + 36 * u, iy + 92 * u, 28 * u, WHITE, WHITE, -1, 1);
+    c.text(fe_upper(p.course), px0 + 36 * u, iy + 142 * u, 19 * u, GT_SILVER, GT_SILVER, -1, 1);
     c.footer({{0, "Continue"}});
 }
 
-// ENTRY LIST: a row per car (position, name; drivetrain, power, weight).
+// ENTRY LIST: authentic GT1 ochre-bordered starting grid table.
 void entry_list(FeCanvas& c, const Pre& p) {
     float u = c.u;
-    frame(c, 0.5f, "SIMULATION MODE  /  GO RACE  /  " + fe_upper(p.course), p.title.empty() ? std::string("ENTRY LIST") : fe_upper(p.title));
-    // the small letters into words per line: a row's line is a few px under its name
+    frame(c, 0.5f, "GO RACE", p.title.empty() ? std::string("ENTRY LIST") : fe_upper(p.title));
     struct Line { int y; std::vector<Letter> l; };
     std::vector<Line> lines;
     for (const Letter& L : p.letters) {
@@ -674,21 +682,25 @@ void entry_list(FeCanvas& c, const Pre& p) {
     std::vector<Entry> es = p.entries;
     std::sort(es.begin(), es.end(), [](const Entry& a, const Entry& b) { return a.y < b.y; });
     std::string mine = p.car;
-    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u, y0 = 236 * u;
-    float rh = std::min(100.0f * u, (660 * u) / std::max<size_t>(1, es.size()));
-    c.slant(x0, y0, x1, 900 * u, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, RACE, RACE_D);
-    float cx_drive = x0 + 900 * u, cx_hp = x0 + 1100 * u, cx_lb = x1 - 60 * u;
-    c.text("DRIVETRAIN", cx_drive, y0 + 40 * u, 15 * u, DIM, DIM, 0, 1);
-    c.text("POWER", cx_hp, y0 + 40 * u, 15 * u, DIM, DIM, 1, 1);
-    c.text("WEIGHT", cx_lb, y0 + 40 * u, 15 * u, DIM, DIM, 1, 1);
-    float ry = y0 + 64 * u;
-    for (size_t i = 0; i < es.size() && i < 8; i++, ry += rh) {
+    float x0 = c.X0 + 180 * u, x1 = c.X1 - 180 * u, y0 = 204 * u, y1 = 896 * u;
+    float cx_drive = x1 - 440 * u, cx_hp = x1 - 240 * u, cx_lb = x1 - 44 * u;
+    c.tracked_text("POS", x0 + 36 * u, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.tracked_text("MACHINE", x0 + 132 * u, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.tracked_text("DRIVETRAIN", cx_drive, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, 0, 1);
+    c.tracked_text("POWER", cx_hp, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
+    c.tracked_text("WEIGHT", cx_lb, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
+
+    const uint32_t OCHRE = rgba(196, 148, 36), SEL_MAROON = rgba(92, 14, 14);
+    size_t rows_n = std::max<size_t>(6, std::min<size_t>(8, es.size()));
+    float rh = (y1 - y0) / (float)rows_n;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    for (size_t i = 0; i < es.size() && i < 8; i++) {
         const Entry& e = es[i];
+        float ry0 = y0 + (float)i * rh, ry1 = ry0 + rh, my = (ry0 + ry1) * 0.5f;
         std::string pos = std::to_string(i + 1), drive, hp, lb;
         for (const Line& ln : lines) {
             int d = ln.y - e.y;
-            if (d >= 2 && d <= 8) {   // the position's line (the name sits a few px above)
+            if (d >= 2 && d <= 8) {
                 for (auto& w : words(ln.l))
                     if (w.first < 50 && isdigit((unsigned char)w.second[0])) pos = w.second.substr(0, w.second.find('.'));
             } else if (d >= 13 && d <= 21) {
@@ -701,15 +713,18 @@ void entry_list(FeCanvas& c, const Pre& p) {
             }
         }
         bool me = e.name == mine;
-        float my = ry + rh * 0.5f - 6 * u;
-        c.card(x0 + 24 * u, ry + 4 * u, x1 - 24 * u, ry + rh - 8 * u, me, false, me ? ACCENT : RACE);
-        uint32_t tc = me ? INK : WHITE, dc = me ? rgba(60, 64, 76) : SOFT;
-        c.text(pos, x0 + 96 * u, my, 34 * u, tc, tc, 0, 0);
-        c.text(car_name(e.name), x0 + 150 * u, my, 28 * u, tc, tc, -1, 0);
-        c.text(drive, cx_drive, my, 22 * u, dc, dc, 0, 1);
-        c.text(hp, cx_hp, my, 22 * u, dc, dc, 1, 1);
-        c.text(lb, cx_lb, my, 22 * u, dc, dc, 1, 1);
+        if (me) c.rect(x0 + 2 * u, ry0 + 1 * u, x1 - 2 * u, ry1 - 1 * u, SEL_MAROON, SEL_MAROON);
+        if (i > 0) c.rect(x0 + 2 * u, ry0 - 0.8f * u, x1 - 2 * u, ry0 + 0.8f * u, rgba(120, 96, 36, 160), rgba(120, 96, 36, 160));
+        c.box_line(x0 + 34 * u, my - 20 * u, x0 + 82 * u, my + 20 * u, 1.8f * u, me ? GT_AMBER_HI : GT_AMBER);
+        uint32_t tc = me ? GT_AMBER_HI : WHITE, dc = me ? GT_AMBER_HI : GT_SILVER;
+        c.layer();
+        c.text(pos, x0 + 58 * u, my, 24 * u, tc, tc, 0, 1);
+        c.text(car_name(e.name), x0 + 132 * u, my, 25 * u, tc, tc, -1, 1);
+        c.text(drive, cx_drive, my, 21 * u, dc, dc, 0, 1);
+        c.text(hp, cx_hp, my, 21 * u, dc, dc, 1, 1);
+        c.text(lb, cx_lb, my, 21 * u, dc, dc, 1, 1);
     }
+    c.box_line(x0, y0, x1, y1, 2.4f * u, OCHRE);
     c.footer({{1, "Back"}});
 }
 }  // namespace
@@ -802,177 +817,180 @@ float fit_cap(FeCanvas& c, const std::string& s, float cap, float room, int font
 // A value and its unit, right-aligned at x.
 void value_unit(FeCanvas& c, const std::string& v, const char* unit, float x, float y, float cap, uint32_t col) {
     float uw = 0;
-    if (unit && *unit) uw = c.text(unit, x, y + cap * 0.18f, cap * 0.5f, DIM, DIM, 1, 1) + 8 * c.u;
-    c.text(v, x - uw, y, cap, col, col, 1, 0);
+    if (unit && *unit) uw = c.text(unit, x, y + cap * 0.16f, cap * 0.48f, GT_SILVER, GT_SILVER, 1, 1) + 8 * c.u;
+    c.text(v, x - uw, y, cap, col, col, 1, 1);
 }
 
 void car_settings_frame(FeCanvas& c, const std::string& title, const std::string& crumb) {
     frame(c, 0.5f, crumb, title);
 }
 
-// The categories down the left (the game's icon column).
+// Left column of GT1 rounded-square amber category tabs (matching mazdaspeed.slt).
 void category_tabs(FeCanvas& c, const PTable& t, float x0, float x1, float y0) {
-    float u = c.u, h = 118 * u, gap = 14 * u;
+    float u = c.u, h = 110 * u, gap = 12 * u;
     for (size_t i = 0; i < t.cats.size(); i++) {
         bool sel = (int)i == t.cat, active = sel && !t.row_mode;
-        float y = y0 + i * (h + gap), sh = sel ? 18 * u : 0;
-        c.card(x0 + sh, y, x1, y + h, active, false, sel ? SET_BLUE : rgba(70, 76, 92));
-        if (sel && t.row_mode) c.rect(x0 + sh, y, x0 + sh + 8 * u, y + h, SET_BLUE, SET_BLUE_D);
-        float ix = x0 + sh + 78 * u, iy = y + h * 0.5f;
-        uint32_t bg = active ? rgba(40, 30, 26) : rgba(24, 27, 35);
-        c.disc(ix, iy, 46 * u, bg, bg);
-        c.image(category_pic(t.cats[i]), ix - 40 * u, iy - 40 * u, ix + 40 * u, iy + 40 * u, sel ? WHITE : rgba(150, 156, 170));
+        float y = y0 + i * (h + gap);
+        c.rect(x0, y, x1, y + h, active ? rgba(74, 20, 12) : (sel ? GT_AMBER_BG : GT_BLACK),
+               active ? rgba(74, 20, 12) : (sel ? GT_AMBER_BG : GT_BLACK));
+        c.box_line(x0, y, x1, y + h, active ? 3.0f * u : (sel ? 2.2f * u : 1.5f * u),
+                   active ? GT_AMBER_HI : (sel ? GT_AMBER : GT_AMBER_DIM));
+        if (sel) c.rect(x0, y, x0 + 6 * u, y + h, GT_AMBER_HI, GT_AMBER_HI);
+
+        float ix = x0 + 58 * u, iy = y + h * 0.5f;
+        c.rrect_line(ix - 36 * u, iy - 36 * u, ix + 36 * u, iy + 36 * u, 8 * u, 2.0f * u, sel ? GT_AMBER_HI : GT_AMBER_DIM);
+        c.image(category_pic(t.cats[i]), ix - 28 * u, iy - 28 * u, ix + 28 * u, iy + 28 * u, sel ? WHITE : rgba(168, 168, 174));
         c.layer();
-        uint32_t tc = active ? INK : sel ? WHITE : DIM;
+        uint32_t tc = active ? GT_AMBER_HI : (sel ? WHITE : GT_SILVER);
         std::string name = fe_upper(t.cats[i]);
-        c.text(name, ix + 64 * u, iy, fit_cap(c, name, 24 * u, x1 - ix - 84 * u), tc, tc, -1, 0);
+        c.text(name, ix + 52 * u, iy, fit_cap(c, name, 22 * u, x1 - ix - 68 * u, 1), tc, tc, -1, 1);
     }
 }
 
-// PARTS SETTINGS / CHANGE PARTS: the categories, the table, the car.
+// PARTS SETTINGS / CHANGE PARTS: GT1 amber category column, ochre-bordered spec table, and circuit/car card.
 void parts_table_screen(FeCanvas& c, const Pre& p) {
     const PTable& t = g_table;
     float u = c.u;
     std::string title = t.screen ? "CHANGE PARTS" : "PARTS SETTINGS";
-    car_settings_frame(c, title, "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS");
-    float lx0 = c.X0 + 96 * u, lx1 = c.X0 + 470 * u, y0 = 236 * u;
-    c.text("CATEGORY", lx0, 214 * u, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    car_settings_frame(c, title, "CAR SETTINGS");
+    float lx0 = c.X0 + 88 * u, lx1 = c.X0 + 460 * u, y0 = 204 * u;
+    c.tracked_text("CATEGORY", lx0, 174 * u, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     category_tabs(c, t, lx0, lx1, y0);
-    // the table
-    float tx0 = lx1 + 40 * u, tx1 = c.X1 - 96 * u - 500 * u, ty1 = 820 * u;
-    c.slant(tx0, y0, tx1, ty1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(tx0, y0, tx1, y0 + 6 * u, SET_BLUE, SET_BLUE_D);
-    float px = tx0 + 40 * u, py = y0 + 54 * u;
-    c.text(fe_upper(t.header), px, py, 30 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+
+    float tx0 = lx1 + 32 * u, tx1 = c.X1 - 88 * u - 484 * u, ty1 = 824 * u;
+    c.rect(tx0, y0, tx1, ty1, GT_BLACK, GT_BLACK);
+    c.box_line(tx0, y0, tx1, ty1, 2.0f * u, GT_AMBER);
+    c.rect(tx0, y0, tx1, y0 + 5 * u, GT_AMBER_HI, GT_AMBER_HI);
+    float px = tx0 + 34 * u, py = y0 + 48 * u;
+    c.tracked_text(fe_upper(t.header), px, py, 26 * u, 1.5f * u, WHITE, WHITE, -1, 1);
     bool two = !t.col[0].empty() || !t.col[1].empty();
-    float c1 = tx1 - 270 * u, c2 = tx1 - 50 * u;   // right edges of the two value columns
+    float c1 = tx1 - 260 * u, c2 = tx1 - 44 * u;
     if (t.screen == 0 && two) {
-        c.text(fe_upper(t.col[0]), c1, py, 16 * u, DIM, DIM, 1, 1);
-        c.text(fe_upper(t.col[1]), c2, py, 16 * u, DIM, DIM, 1, 1);
+        c.tracked_text(fe_upper(t.col[0]), c1, py, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
+        c.tracked_text(fe_upper(t.col[1]), c2, py, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
     } else if (t.screen == 1) {
-        c.text("FITTED", c2, py, 16 * u, DIM, DIM, 1, 1);
+        c.tracked_text("FITTED PART", c2, py, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
     }
-    float ry = y0 + 96 * u, rh = 72 * u;
-    for (size_t i = 0; i < t.rows.size() && ry < ty1 - 40 * u; i++) {
+    c.rect(tx0 + 24 * u, y0 + 80 * u, tx1 - 24 * u, y0 + 81.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
+
+    float ry = y0 + 96 * u, rh = 68 * u;
+    for (size_t i = 0; i < t.rows.size() && ry < ty1 - 36 * u; i++) {
         const PRow& r = t.rows[i];
         bool sel = t.row_mode && (int)i == t.cur;
-        float h = r.type == 2 ? std::max<float>(rh, (float)r.gears.size() * 44 * u + 28 * u) : rh;
-        if (r.type == 2) {   // a tall row: a plain panel (a card's slanted stripe would cross the label)
-            uint32_t bg = sel ? rgba(255, 255, 255, 235) : rgba(255, 255, 255, 14);
-            c.rect(px - 16 * u, ry, tx1 - 24 * u, ry + h - 10 * u, bg, bg);
-            uint32_t st = r.fixed ? rgba(70, 76, 92) : SET_BLUE;
-            c.rect(px - 16 * u, ry, px - 8 * u, ry + h - 10 * u, st, st);
-            c.layer();
-        } else {
-            c.card(px - 16 * u, ry, tx1 - 24 * u, ry + h - 10 * u, sel, false, r.fixed ? rgba(70, 76, 92) : SET_BLUE);
-        }
-        uint32_t lc = sel ? INK : r.fixed ? DIM : WHITE, vc = sel ? INK : r.fixed ? SOFT : WHITE;
-        float my = ry + (rh - 10 * u) * 0.5f;
+        float h = r.type == 2 ? std::max<float>(rh, (float)r.gears.size() * 42 * u + 28 * u) : rh;
+        float rx0 = tx0 + 20 * u, rx1 = tx1 - 20 * u;
+        c.rect(rx0, ry, rx1, ry + h - 8 * u, sel ? rgba(92, 14, 14) : GT_BLACK, sel ? rgba(92, 14, 14) : GT_BLACK);
+        c.box_line(rx0, ry, rx1, ry + h - 8 * u, sel ? 2.4f * u : 1.2f * u, sel ? GT_AMBER_HI : rgba(120, 96, 36, 150));
+        c.layer();
+        uint32_t lc = sel ? GT_AMBER_HI : (r.fixed ? DIM : GT_RULE);
+        uint32_t vc = sel ? GT_AMBER_HI : (r.fixed ? GT_SILVER : WHITE);
+        float my = ry + (rh - 8 * u) * 0.5f;
         std::string lab = fe_upper(r.label);
-        float room = (r.type == 0 ? c1 - 200 * u : r.type == 2 ? c1 - 150 * u : c2 - 260 * u) - px - 30 * u;
-        c.text(lab, px + 30 * u, my, fit_cap(c, lab, 24 * u, room), lc, lc, -1, 1);
+        float room = (r.type == 0 ? c1 - 190 * u : r.type == 2 ? c1 - 140 * u : c2 - 250 * u) - rx0 - 24 * u;
+        c.text(lab, rx0 + 24 * u, my, fit_cap(c, lab, 22 * u, room, 1), lc, lc, -1, 1);
         const char* unit = unit_of(r.label);
         switch (r.type) {
         case 0:
-            value_unit(c, fixed_num(r.v[0], r.dec), unit, c1, my, 32 * u, vc);
-            value_unit(c, fixed_num(r.v[1], r.dec), unit, c2, my, 32 * u, vc);
+            value_unit(c, fixed_num(r.v[0], r.dec), unit, c1, my, 28 * u, vc);
+            value_unit(c, fixed_num(r.v[1], r.dec), unit, c2, my, 28 * u, vc);
             break;
-        case 1: value_unit(c, fixed_num(r.v[0], r.dec), unit, c2, my, 32 * u, vc); break;
+        case 1: value_unit(c, fixed_num(r.v[0], r.dec), unit, c2, my, 28 * u, vc); break;
         case 2: {
-            float gy = ry + 34 * u;
+            float gy = ry + 32 * u;
             for (const auto& g : r.gears) {
-                c.text(fe_upper(g.first), c1 - 120 * u, gy, 20 * u, sel ? rgba(60, 64, 76) : DIM, sel ? rgba(60, 64, 76) : DIM, -1, 1);
-                c.text(fixed_num(g.second, 3), c2, gy, 28 * u, vc, vc, 1, 0);
-                gy += 44 * u;
+                c.text(fe_upper(g.first), c1 - 110 * u, gy, 18 * u, sel ? GT_AMBER_HI : GT_SILVER, sel ? GT_AMBER_HI : GT_SILVER, -1, 1);
+                c.text(fixed_num(g.second, 3), c2, gy, 25 * u, vc, vc, 1, 1);
+                gy += 42 * u;
             }
             break;
         }
         case 3: {
             std::string v = r.text.empty() ? std::string("----") : fe_upper(r.text);
-            uint32_t col = r.text.empty() ? (sel ? rgba(60, 64, 76) : FAINT) : vc;
-            c.text(v, c2, my, fit_cap(c, v, 28 * u, c2 - c1 + 120 * u), col, col, 1, 0);
+            uint32_t col = r.text.empty() ? FAINT : vc;
+            c.text(v, c2, my, fit_cap(c, v, 24 * u, c2 - c1 + 120 * u, 1), col, col, 1, 1);
             break;
         }
         }
         ry += h;
     }
-    // the selected line
     auto it = g_help.find(t.title);
     if (it != g_help.end() && !it->second.empty()) {
-        float hy = ty1 + 40 * u;
-        c.rect(tx0, hy, tx0 + 6 * u, hy + 44 * u, ACCENT, ACCENT_D);
-        c.text(it->second, tx0 + 26 * u, hy + 22 * u, 24 * u, SOFT, SOFT, -1, 1);
+        float hy = ty1 + 26 * u;
+        c.rect(tx0, hy, tx0 + 6 * u, hy + 42 * u, GT_AMBER, GT_AMBER);
+        c.text(it->second, tx0 + 22 * u, hy + 21 * u, 21 * u, GT_SILVER, GT_SILVER, -1, 1);
     }
-    info_panel(c, p, c.X1 - 96 * u - 460 * u, y0, c.X1 - 96 * u, 900 * u);
+    info_panel(c, p, c.X1 - 88 * u - 456 * u, y0, c.X1 - 88 * u, 898 * u);
     if (t.row_mode)
         c.footer({{3, "Choose"}, {0, t.screen ? "Change" : "Adjust"}, {1, "Back"}});
     else
-        c.footer({{3, "Category"}, {2, "Into the table"}, {1, "Back"}});
+        c.footer({{3, "Category"}, {2, "Select Table"}, {1, "Back"}});
 }
 
-// A setting's sliders (SUSPENSION:DAMPER): front / rear, min to max.
+// Precision GT1 rectangular amber tuning sliders (SUSPENSION:DAMPER, etc.).
 void sliders_screen(FeCanvas& c, const Pre& p) {
     const PSliders& ps = g_sliders;
     float u = c.u;
     auto tt = split_title(ps.title);
-    car_settings_frame(c, tt.second.empty() ? tt.first : tt.second, "SIMULATION MODE  /  GO RACE  /  PARTS SETTINGS  /  " + tt.first);
-    float x0 = c.X0 + 96 * u, x1 = c.X1 - 96 * u - 560 * u, y0 = 236 * u;
-    c.text("ADJUST", x0, 214 * u, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-    float rh = 150 * u, y = y0;
+    car_settings_frame(c, tt.second.empty() ? tt.first : tt.second, "PARTS SETTINGS  /  " + tt.first);
+    float x0 = c.X0 + 88 * u, x1 = c.X1 - 88 * u - 548 * u, y0 = 204 * u;
+    c.tracked_text("ADJUST PARAMETER", x0, 174 * u, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    float rh = 144 * u, y = y0;
     std::string unit = unit_of(tt.second);
     for (const PSlider& s : ps.s) {
         bool sel = s.sel;
-        c.slant(x0 + (sel ? 0 : 18 * u), y, x1, y + rh - 18 * u, 0, sel ? rgba(30, 22, 18, 236) : PANEL, sel ? rgba(14, 10, 8, 240) : PANEL_D, 1.5f * u);
-        c.rect(x0 + (sel ? 0 : 18 * u), y, x0 + (sel ? 8 : 26) * u, y + rh - 18 * u, sel ? ACCENT : rgba(70, 76, 92), sel ? ACCENT_D : rgba(70, 76, 92));
-        float lx = x0 + 50 * u, my = y + 50 * u;
-        c.text(fe_upper(s.label), lx, my, 30 * u, sel ? ACCENT : WHITE, sel ? rgba(255, 150, 80) : rgba(210, 218, 234), -1, 0);
-        value_unit(c, fixed_num(s.value - s.off, s.dec), unit.c_str(), lx + 420 * u, my, 46 * u, WHITE);
-        // the bar: min .. max, the value's notch
-        float bx0 = lx + 480 * u, bx1 = x1 - 60 * u, by = my;
+        c.rect(x0, y, x1, y + rh - 16 * u, sel ? rgba(74, 20, 12) : GT_BLACK, sel ? rgba(74, 20, 12) : GT_BLACK);
+        c.box_line(x0, y, x1, y + rh - 16 * u, sel ? 3.0f * u : 1.6f * u, sel ? GT_AMBER_HI : GT_AMBER_DIM);
+        c.rect(x0, y, x0 + 6 * u, y + rh - 16 * u, sel ? GT_AMBER_HI : GT_AMBER_DIM, sel ? GT_AMBER_HI : GT_AMBER_DIM);
+        float lx = x0 + 40 * u, my = y + 48 * u;
+        c.text(fe_upper(s.label), lx, my, 26 * u, sel ? GT_AMBER_HI : GT_RULE, sel ? GT_AMBER_HI : GT_RULE, -1, 1);
+        value_unit(c, fixed_num(s.value - s.off, s.dec), unit.c_str(), lx + 410 * u, my, 42 * u, sel ? GT_AMBER_HI : WHITE);
+
+        float bx0 = lx + 468 * u, bx1 = x1 - 52 * u, by = my;
         int span = s.max - s.min;
         float f = span > 0 ? std::clamp((float)(s.value - s.min) / (float)span, 0.0f, 1.0f) : 0.0f;
-        c.rrect(bx0, by - 6 * u, bx1, by + 6 * u, 6 * u, rgba(255, 255, 255, 30), rgba(255, 255, 255, 30));
-        if (f > 0) c.rrect(bx0, by - 6 * u, bx0 + (bx1 - bx0) * f, by + 6 * u, 6 * u, sel ? ACCENT : SET_BLUE, sel ? ACCENT_D : SET_BLUE_D);
+        c.rect(bx0, by - 5 * u, bx1, by + 5 * u, rgba(48, 34, 8), rgba(48, 34, 8));
+        c.box_line(bx0, by - 5 * u, bx1, by + 5 * u, 1.2f * u, GT_AMBER_DIM);
+        if (f > 0) c.rect(bx0, by - 5 * u, bx0 + (bx1 - bx0) * f, by + 5 * u, sel ? GT_AMBER_HI : GT_AMBER, sel ? GT_AMBER_HI : GT_AMBER);
         if (span > 0 && span <= 30)
             for (int k = 0; k <= span; k++) {
                 float tx = bx0 + (bx1 - bx0) * (float)k / (float)span;
-                c.rect(tx - 1 * u, by + 14 * u, tx + 1 * u, by + 24 * u, rgba(255, 255, 255, 60), rgba(255, 255, 255, 60));
+                c.rect(tx - 1 * u, by + 13 * u, tx + 1 * u, by + 22 * u, rgba(224, 146, 0, 120), rgba(224, 146, 0, 120));
             }
         float nx = bx0 + (bx1 - bx0) * f;
-        c.disc(nx, by, 15 * u, sel ? WHITE : SOFT, sel ? WHITE : SOFT);
+        c.rect(nx - 7 * u, by - 14 * u, nx + 7 * u, by + 14 * u, sel ? WHITE : GT_AMBER_HI, sel ? WHITE : GT_AMBER_HI);
         c.layer();
-        c.text("MIN  " + fixed_num(s.min - s.off, s.dec), bx0, by + 46 * u, 16 * u, DIM, DIM, -1, 1);
-        c.text(fixed_num(s.max - s.off, s.dec) + "  MAX", bx1, by + 46 * u, 16 * u, DIM, DIM, 1, 1);
+        c.text("MIN  " + fixed_num(s.min - s.off, s.dec), bx0, by + 44 * u, 15 * u, GT_SILVER, GT_SILVER, -1, 1);
+        c.text(fixed_num(s.max - s.off, s.dec) + "  MAX", bx1, by + 44 * u, 15 * u, GT_SILVER, GT_SILVER, 1, 1);
         y += rh;
     }
-    // the game's drawing of the car with the part marked (its 2D sprites, about (0, 100)-(320, 180))
-    float dy0 = y + 10 * u, dy1 = 820 * u;
+    float dy0 = y + 8 * u, dy1 = 824 * u;
     if (dy1 - dy0 > 120 * u) {
-        c.rrect(x0, dy0, x1, dy1, 18 * u, rgba(8, 10, 14, 200), rgba(4, 5, 8, 220));
+        c.rect(x0, dy0, x1, dy1, GT_BLACK, GT_BLACK);
+        c.box_line(x0, dy0, x1, dy1, 1.6f * u, GT_AMBER_DIM);
         float k = std::min((x1 - x0 - 40 * u) / 320.0f, (dy1 - dy0 - 30 * u) / 80.0f);
         float cx = (x0 + x1) * 0.5f, cy = (dy0 + dy1) * 0.5f;
         c.sprite(0, 100, 320, 180, cx - 160 * k, cy - 40 * k, cx + 160 * k, cy + 40 * k);
     }
     auto it = g_help.find(ps.title);
     if (it != g_help.end() && !it->second.empty()) {
-        float hy = 850 * u;
-        c.rect(x0, hy, x0 + 6 * u, hy + 44 * u, ACCENT, ACCENT_D);
-        c.text(it->second, x0 + 26 * u, hy + 22 * u, 24 * u, SOFT, SOFT, -1, 1);
+        float hy = 846 * u;
+        c.rect(x0, hy, x0 + 6 * u, hy + 42 * u, GT_AMBER, GT_AMBER);
+        c.text(it->second, x0 + 22 * u, hy + 21 * u, 21 * u, GT_SILVER, GT_SILVER, -1, 1);
     }
-    info_panel(c, p, c.X1 - 96 * u - 520 * u, y0, c.X1 - 96 * u, 900 * u);
-    c.footer({{2, "Adjust"}, {3, "Front / Rear"}, {0, "OK"}, {1, "Cancel"}});
+    info_panel(c, p, c.X1 - 88 * u - 516 * u, y0, c.X1 - 88 * u, 898 * u);
+    c.footer({{2, "Adjust"}, {3, "Select"}, {0, "OK"}, {1, "Cancel"}});
 }
 
-// A part's choices (SUSPENSION:TIRES): the parts you have, the part's picture.
+// Part chooser (CHANGE PARTS): GT1 amber part checkboxes + white-on-black technical blueprint.
 void chooser_screen(FeCanvas& c, const Pre& p) {
     const PChooser& ch = g_chooser;
     float u = c.u;
     auto tt = split_title(ch.title);
-    car_settings_frame(c, tt.second.empty() ? tt.first : tt.second, "SIMULATION MODE  /  GO RACE  /  CHANGE PARTS  /  " + tt.first);
-    float x0 = c.X0 + 96 * u, x1 = c.X0 + 960 * u, y0 = 236 * u;
-    c.text("FIT A PART YOU OWN", x0, 214 * u, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+    car_settings_frame(c, tt.second.empty() ? tt.first : tt.second, "CHANGE PARTS  /  " + tt.first);
+    float x0 = c.X0 + 88 * u, x1 = c.X0 + 960 * u, y0 = 204 * u;
+    c.tracked_text("SELECT OWNED COMPONENT", x0, 174 * u, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     size_t n = ch.items.size();
-    float rh = std::min(78.0f * u, (660 * u) / (float)std::max<size_t>(1, n));
+    float rh = std::min(74.0f * u, (680 * u) / (float)std::max<size_t>(1, n));
     float y = y0;
     std::string sel_label;
     for (size_t i = 0; i < n; i++) {
@@ -980,31 +998,32 @@ void chooser_screen(FeCanvas& c, const Pre& p) {
         bool sel = (int)i == ch.cur;
         if (sel) sel_label = it.label;
         auto lab = choice_label(it.label);
-        float sh = sel ? 22 * u : 0;
-        c.card(x0 + sh, y, x1, y + rh - 10 * u, sel, it.dim, it.dim ? rgba(70, 76, 92) : SET_BLUE);
-        uint32_t tc = it.dim ? FAINT : sel ? INK : WHITE;
+        c.card(x0, y, x1, y + rh - 10 * u, sel, it.dim, it.dim ? DIM : GT_AMBER);
+        uint32_t tc = it.dim ? FAINT : (sel ? GT_AMBER_HI : WHITE);
         float my = y + (rh - 10 * u) * 0.5f;
-        float cap = std::min(28 * u, rh * 0.38f);
-        float tag = it.dim ? c.text_w("NOT OWNED", 15 * u, 1) + 50 * u : 30 * u;
-        float w = c.text(lab.first, x0 + sh + 50 * u, my, cap, tc, tc, -1, 0);
+        float cap = std::min(25 * u, rh * 0.36f);
+        float tag = it.dim ? c.text_w("NOT OWNED", 14 * u, 1) + 46 * u : 28 * u;
+        c.layer();
+        float w = c.text(lab.first, x0 + 50 * u, my, cap, tc, tc, -1, 1);
         if (!lab.second.empty()) {
-            uint32_t sc = it.dim ? FAINT : sel ? rgba(60, 64, 76) : SOFT;
-            float sx = x0 + sh + 50 * u + w + 24 * u;
+            uint32_t sc = it.dim ? FAINT : (sel ? GT_RULE : GT_SILVER);
+            float sx = x0 + 50 * u + w + 22 * u;
             c.text(lab.second, sx, my, fit_cap(c, lab.second, cap * 0.7f, x1 - tag - sx, 1), sc, sc, -1, 1);
         }
-        if (it.dim) c.text("NOT OWNED", x1 - 30 * u, my, 15 * u, FAINT, FAINT, 1, 1);
+        if (it.dim) c.text("NOT OWNED", x1 - 26 * u, my, 14 * u, FAINT, FAINT, 1, 1);
         y += rh;
     }
-    // the part
-    float px0 = x1 + 50 * u, px1 = c.X1 - 96 * u, py1 = 700 * u;
-    c.slant(px0, y0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, y0, px1, y0 + 6 * u, SET_BLUE, SET_BLUE_D);
-    c.text(tt.second.empty() ? tt.first : tt.second, px0 + 40 * u, y0 + 50 * u, 17 * u, ACCENT, rgba(255, 150, 80), -1, 1);
+
+    float px0 = x1 + 40 * u, px1 = c.X1 - 88 * u, py1 = 708 * u;
+    c.rect(px0, y0, px1, py1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, y0, px1, py1, 1.8f * u, GT_AMBER_DIM);
+    c.rect(px0, y0, px1, y0 + 5 * u, GT_AMBER, GT_AMBER);
+    c.tracked_text(tt.second.empty() ? tt.first : tt.second, px0 + 36 * u, y0 + 44 * u, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     auto lab = choice_label(sel_label);
-    c.text(lab.first, px0 + 40 * u, y0 + 100 * u, fit_cap(c, lab.first, 40 * u, px1 - px0 - 80 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-    if (!lab.second.empty()) c.text(lab.second, px0 + 40 * u, y0 + 146 * u, 20 * u, SOFT, SOFT, -1, 1);
+    c.text(lab.first, px0 + 36 * u, y0 + 94 * u, fit_cap(c, lab.first, 34 * u, px1 - px0 - 72 * u, 1), WHITE, WHITE, -1, 1);
+    if (!lab.second.empty()) c.text(lab.second, px0 + 36 * u, y0 + 136 * u, 18 * u, GT_SILVER, GT_SILVER, -1, 1);
     if (const char* pic = part_pic(tt.second, sel_label)) {
-        float bx0 = px0 + 40 * u, bx1 = px1 - 40 * u, by0 = y0 + 180 * u, by1 = py1 - 30 * u;
+        float bx0 = px0 + 36 * u, bx1 = px1 - 36 * u, by0 = y0 + 174 * u, by1 = py1 - 28 * u;
         float cx = (bx0 + bx1) * 0.5f, cy = (by0 + by1) * 0.5f;
         float w = std::min(bx1 - bx0, (by1 - by0) * 2.2f), h = w / 2.2f;
         c.image(pic, cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f);
@@ -1012,16 +1031,16 @@ void chooser_screen(FeCanvas& c, const Pre& p) {
     }
     auto it = g_help.find(ch.title);
     if (it != g_help.end() && !it->second.empty()) {
-        float hy = py1 + 40 * u;
-        c.rect(px0, hy, px0 + 6 * u, hy + 44 * u, ACCENT, ACCENT_D);
-        c.text(it->second, px0 + 26 * u, hy + 22 * u, 24 * u, SOFT, SOFT, -1, 1);
+        float hy = py1 + 28 * u;
+        c.rect(px0, hy, px0 + 6 * u, hy + 42 * u, GT_AMBER, GT_AMBER);
+        c.text(it->second, px0 + 22 * u, hy + 21 * u, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
     }
     std::string car = car_name(g_parts_car.empty() ? p.car : g_parts_car);
     if (!car.empty()) {
-        c.text("YOUR CAR", px0 + 40 * u, 860 * u, 16 * u, DIM, DIM, -1, 1);
-        c.text(car, px0 + 40 * u, 900 * u, 26 * u, WHITE, WHITE, -1, 0);
+        c.tracked_text("CURRENT MACHINE", px0 + 36 * u, 846 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        c.text(car, px0 + 36 * u, 886 * u, 25 * u, WHITE, WHITE, -1, 1);
     }
-    c.footer({{3, "Choose"}, {0, "Fit"}, {1, "Back"}});
+    c.footer({{3, "Choose"}, {0, "Equip"}, {1, "Back"}});
 }
 }  // namespace
 

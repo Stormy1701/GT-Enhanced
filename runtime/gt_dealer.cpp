@@ -825,83 +825,58 @@ using namespace fe;
 
 namespace {
 
-const uint32_t DEALER = rgba(255, 156, 0), DEALER_D = rgba(214, 96, 0), RED_SOFT = rgba(255, 96, 80),
-               GREEN = rgba(80, 210, 120), INK = rgba(16, 18, 24);
+const uint32_t DEALER = GT_AMBER, DEALER_D = GT_AMBER_DIM, RED_SOFT = rgba(232, 72, 68),
+               GREEN = rgba(96, 214, 128);
 
 std::string crumb(const View& v, const char* where = nullptr) {
-    std::string s = "SIMULATION MODE  /  ";
-    s += v.maker ? v.maker->name : "DEALER";
+    std::string s = v.maker ? v.maker->name : "DEALER";
     if (where) s += std::string("  /  ") + where;
     return s;
 }
 
 const char* logo_of(const View& v) { return v.maker ? fe_maker_logo(v.maker->name) : nullptr; }
 
-// A selectable panel: lifted with an orange glow when selected.
-void panel(FeCanvas& c, float x0, float y0, float x1, float y1, bool sel, float r = 18) {
-    float u = c.u;
-    if (sel) {
-        float p = 0.5f + 0.5f * (float)std::sin((double)c.t / 60.0 * 4.0);
-        c.rrect(x0 - 10 * u, y0 - 10 * u, x1 + 10 * u, y1 + 10 * u, (r + 8) * u, rgba(255, 112, 28, (int)(50 + 40 * p)), rgba(255, 112, 28, 20));
-        c.rrect(x0 - 3 * u, y0 - 3 * u, x1 + 3 * u, y1 + 3 * u, (r + 2) * u, ACCENT, ACCENT_D);
-    }
-    c.rrect(x0, y0, x1, y1, r * u, sel ? rgba(24, 27, 36, 246) : PANEL, sel ? rgba(10, 11, 16, 250) : PANEL_D);
-}
-
 // Fit a string into a width by shrinking its cap height.
-float fit(FeCanvas& c, const std::string& s, float cap, float width, int font = 0) {
+float fit(FeCanvas& c, const std::string& s, float cap, float width, int font = 1) {
     float w = c.text_w(s, cap, font);
     return w > width && w > 0 ? cap * width / w : cap;
 }
 
-// ---- icons ----------------------------------------------------------------------------
+// Authentic GT1 hollow amber vector circle button (NEW CAR, USED CAR, SPEC, INFO, BUY, SELL)
+void gt1_circle_btn(FeCanvas& c, float cx, float cy, float r, const std::string& l1, const std::string& l2,
+                    bool sel, bool dim = false) {
+    float u = c.u;
+    uint32_t rim = dim ? rgba(88, 72, 40) : sel ? GT_AMBER_HI : GT_AMBER;
+    uint32_t tc = dim ? GT_GREY : sel ? WHITE : GT_RULE;
+    c.disc(cx, cy, r, sel ? rgba(62, 24, 6, 235) : GT_BLACK, sel ? rgba(36, 12, 2, 240) : GT_BLACK);
+    if (sel) c.ring(cx, cy, r + 6 * u, 2.0f * u, rgba(255, 186, 32, 150));
+    c.ring(cx, cy, r, (sel ? 7.5f : 6.2f) * u, rim);
+    if (l2.empty()) {
+        float cap = fit(c, l1, r * 0.42f, r * 1.56f, 1);
+        c.text(l1, cx, cy, cap, tc, tc, 0, 1);
+    } else {
+        float cap = std::min(fit(c, l1, r * 0.31f, r * 1.56f, 1), fit(c, l2, r * 0.31f, r * 1.56f, 1));
+        c.text(l1, cx, cy - cap * 0.66f, cap, tc, tc, 0, 1);
+        c.text(l2, cx, cy + cap * 0.66f, cap, tc, tc, 0, 1);
+    }
+}
 
-void car_icon(FeCanvas& c, float cx, float cy, float s, uint32_t col, uint32_t hole) {
-    // a coupe in profile: body, cabin, two wheels
-    c.rrect(cx - s, cy - s * 0.12f, cx + s, cy + s * 0.3f, s * 0.14f, col, col);
-    c.quad(cx - s * 0.55f, cy - s * 0.1f, cx - s * 0.28f, cy - s * 0.46f, cx + s * 0.3f, cy - s * 0.46f, cx + s * 0.62f, cy - s * 0.1f, col, col);
-    c.quad(cx - s * 0.42f, cy - s * 0.13f, cx - s * 0.22f, cy - s * 0.38f, cx - s * 0.02f, cy - s * 0.38f, cx - s * 0.02f, cy - s * 0.13f, hole, hole);
-    c.quad(cx + s * 0.06f, cy - s * 0.13f, cx + s * 0.06f, cy - s * 0.38f, cx + s * 0.26f, cy - s * 0.38f, cx + s * 0.48f, cy - s * 0.13f, hole, hole);
-    for (float wx : {-0.55f, 0.58f}) {
-        c.disc(cx + s * wx, cy + s * 0.3f, s * 0.24f, hole, hole);
-        c.disc(cx + s * wx, cy + s * 0.3f, s * 0.17f, col, col);
-        c.disc(cx + s * wx, cy + s * 0.3f, s * 0.07f, hole, hole);
+// Upright GT1 rectangular dialog/action button (maroon-amber highlight + amber border)
+void action(FeCanvas& c, float x0, float y0, float x1, float y1, const char* label, const char* sub, bool sel, bool big) {
+    float u = c.u;
+    uint32_t bg0 = sel ? rgba(78, 22, 12, 245) : big ? rgba(28, 16, 4, 240) : GT_BLACK;
+    uint32_t rim = sel ? GT_AMBER_HI : big ? GT_AMBER : rgba(96, 96, 96);
+    c.rect(x0, y0, x1, y1, bg0, bg0);
+    c.box_line(x0, y0, x1, y1, (sel ? 2.4f : 1.6f) * u, rim);
+    if (sel) c.rect(x0, y0, x0 + 8 * u, y1, GT_AMBER_HI, GT_AMBER_HI);
+    uint32_t tc = sel ? GT_AMBER_HI : WHITE, dc = sel ? GT_RULE : GT_SILVER;
+    float my = (y0 + y1) * 0.5f;
+    if (sub && *sub) {
+        c.text(label, x0 + 28 * u, my - 12 * u, (big ? 28 : 22) * u, tc, tc, -1, 1);
+        c.text(sub, x0 + 28 * u, my + 20 * u, 16 * u, dc, dc, -1, 1);
+    } else {
+        c.text(label, (x0 + x1) * 0.5f, my, (big ? 28 : 22) * u, tc, tc, 0, 1);
     }
-}
-void star(FeCanvas& c, float cx, float cy, float r, uint32_t col) {
-    for (int i = 0; i < 5; i++) {
-        float a = -1.5708f + i * 1.25664f, b = a + 0.62832f, b2 = a - 0.62832f;
-        float ox = cx + std::cos(a) * r, oy = cy + std::sin(a) * r;
-        float ix = cx + std::cos(b) * r * 0.42f, iy = cy + std::sin(b) * r * 0.42f;
-        float jx = cx + std::cos(b2) * r * 0.42f, jy = cy + std::sin(b2) * r * 0.42f;
-        c.quad(cx, cy, jx, jy, ox, oy, ix, iy, col, col);
-    }
-}
-void wrench(FeCanvas& c, float cx, float cy, float s, uint32_t col, uint32_t hole) {
-    float ax = cx - s * 0.62f, ay = cy + s * 0.62f, bx = cx + s * 0.42f, by = cy - s * 0.42f;
-    c.line(ax, ay, bx, by, s * 0.26f, col);
-    c.disc(ax, ay, s * 0.2f, col, col);
-    c.disc(bx, by, s * 0.42f, col, col);
-    // the jaw: a notch toward the top right
-    c.quad(bx, by, bx + s * 0.18f, by - s * 0.46f, bx + s * 0.5f, by - s * 0.5f, bx + s * 0.46f, by - s * 0.18f, hole, hole);
-    c.disc(bx + s * 0.03f, by - s * 0.03f, s * 0.13f, hole, hole);
-}
-void tag(FeCanvas& c, float cx, float cy, float s, uint32_t col, uint32_t hole) {
-    // a price tag, tilted
-    float x0 = cx - s * 0.75f, x1 = cx + s * 0.55f, y0 = cy - s * 0.42f, y1 = cy + s * 0.42f;
-    c.rrect(x0, y0, x1, y1, s * 0.1f, col, col);
-    c.quad(x1 - 1, y0, cx + s * 0.95f, cy, cx + s * 0.95f, cy, x1 - 1, y1, col, col);
-    c.disc(cx + s * 0.6f, cy, s * 0.1f, hole, hole);
-    c.text("Cr", cx - s * 0.12f, cy, s * 0.46f, hole, hole, 0, 0);
-}
-void cart(FeCanvas& c, float cx, float cy, float s, uint32_t col) {   // a coin stack (sell)
-    for (int i = 0; i < 4; i++) {
-        float y = cy + s * 0.5f - i * s * 0.28f;
-        c.rrect(cx - s * 0.6f, y - s * 0.14f, cx + s * 0.6f, y + s * 0.14f, s * 0.14f, col, col);
-        c.rect(cx - s * 0.6f, y + s * 0.02f, cx + s * 0.6f, y + s * 0.05f, rgba(0, 0, 0, 90), rgba(0, 0, 0, 90));
-    }
-    c.disc(cx + s * 0.45f, cy - s * 0.48f, s * 0.36f, col, col);
-    c.text("Cr", cx + s * 0.45f, cy - s * 0.48f, s * 0.34f, INK, INK, 0, 0);
 }
 
 // ---- tuning part pictures -------------------------------------------------------------
@@ -949,70 +924,80 @@ Choice choice_of(const View& v, const std::string& to) {
     return {"", "", "", 0};
 }
 
-void choice_icon(FeCanvas& c, int icon, float cx, float cy, float s, uint32_t col, uint32_t hole) {
-    switch (icon) {
-    case 0: car_icon(c, cx, cy + s * 0.05f, s, col, hole); star(c, cx + s * 0.78f, cy - s * 0.62f, s * 0.3f, col); break;
-    case 1: car_icon(c, cx - s * 0.15f, cy + s * 0.12f, s * 0.82f, col, hole); tag(c, cx + s * 0.55f, cy - s * 0.55f, s * 0.42f, col, hole); break;
-    case 2: star(c, cx, cy, s * 0.95f, col); break;
-    case 3: wrench(c, cx, cy, s * 0.9f, col, hole); break;
-    case 4: cart(c, cx, cy, s * 0.9f, col); break;
-    }
+void split_two_words(const char* s, std::string& l1, std::string& l2) {
+    std::string t = s ? s : "";
+    size_t sp = t.find(' ');
+    if (sp == std::string::npos) { l1 = t; l2.clear(); }
+    else { l1 = t.substr(0, sp); l2 = t.substr(sp + 1); }
 }
 
 void maker_main(FeCanvas& c, const View& v) {
     float u = c.u;
-    gt_frame(c, "fe_dealer", 0.2f, "SIMULATION MODE  /  DEALER", v.maker->name);
+    gt_frame(c, "fe_dealer", 0.0f, v.maker->name, "MAIN");
     int nb = own_links(v), cur = v.sel;
     gt_rail(c, v.rail, true);
-    // the emblem banner
-    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u, by0 = 236 * u, by1 = 500 * u;
-    c.rrect(x0, by0, x1, by1, 18 * u, rgba(14, 16, 22, 200), rgba(6, 7, 10, 220));
-    c.rect(x0 + 18 * u, by0, x1 - 18 * u, by0 + 5 * u, DEALER, DEALER_D);
-    float lx = x0 + 150 * u, ly = (by0 + by1) * 0.5f;
-    c.layer();
-    if (const char* lg = logo_of(v)) c.logo(lg, lx, ly, 168 * u);
-    c.layer();
-    float tx = lx + 160 * u;
-    c.text(std::string("AUTHORIZED DEALER  /  ") + fe_upper(v.maker->country), tx, by0 + 74 * u, 20 * u, DEALER, rgba(255, 196, 90), -1, 1);
-    c.text(v.maker->name, tx - 4 * u, by0 + 140 * u, fit(c, v.maker->name, 76 * u, x1 - tx - 60 * u), WHITE, rgba(206, 214, 230), -1, 0, 0, 4 * u);
-    c.text(nb == 4 ? "New cars, used cars, the maker's own special model and its works tuner."
-                   : "New cars, the maker's tuning parts, and a buyer for the car you no longer need.",
-           tx, by0 + 204 * u, 22 * u, SOFT, SOFT, -1, 1);
-    // the choices
-    float gap = 32 * u, cw = (x1 - x0 - gap * (nb - 1)) / std::max(1, nb), cy0 = 530 * u, cy1 = 920 * u;
+
+    // Authentic GT1 Dealer Hub (dealer_original.jpg): 4 (or 3) large hollow amber vector circles across the upper band
+    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u;
+    float R = 122 * u, cy = 332 * u;
+    float span = x1 - x0 - 2 * R;
+    int shown = -1;
     for (int i = 0; i < nb; i++) {
         Choice ch = choice_of(v, v.page.links[i].to);
         bool sel = cur == i;
-        float a = x0 + i * (cw + gap), lift = sel ? 12 * u : 0, y0 = cy0 - lift, y1 = cy1 - lift;
-        panel(c, a, y0, a + cw, y1, sel);
-        c.rrect(a, y0, a + cw, y0 + 150 * u, 18 * u, sel ? rgba(255, 140, 40, 70) : rgba(255, 255, 255, 14), rgba(255, 255, 255, 0));
-        uint32_t ic = sel ? ACCENT : SOFT;
-        choice_icon(c, ch.icon, a + cw * 0.5f, y0 + 104 * u, 58 * u, ic, sel ? rgba(24, 27, 36) : rgba(14, 16, 22));
+        if (sel) shown = i;
+        float cx = nb <= 1 ? (x0 + x1) * 0.5f : (x0 + R + (float)i * span / (float)(nb - 1));
+        std::string l1, l2;
+        split_two_words(ch.label, l1, l2);
+        gt1_circle_btn(c, cx, cy, R, l1, l2, sel);
+    }
+
+    // Lower band: crisp monochrome/clean maker emblem & wordmark on pure black + GT_AMBER description box
+    float by0 = 560 * u, by1 = 876 * u, mid = x0 + 700 * u;
+    c.rect(x0, by0, mid - 36 * u, by1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, by0, mid - 36 * u, by1, 1.6f * u, rgba(72, 72, 72));
+    if (const char* lg = logo_of(v)) {
         c.layer();
-        c.text(ch.kicker, a + 32 * u, y0 + 206 * u, 16 * u, sel ? ACCENT : DIM, sel ? rgba(255, 150, 80) : DIM, -1, 1);
-        c.text(ch.label, a + 30 * u, y0 + 248 * u, fit(c, ch.label, 36 * u, cw - 60 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-        float ly2 = y0 + 300 * u;
-        for (const std::string& l : fe_wrap(ch.desc, 18 * u, cw - 60 * u)) {
-            c.text(l, a + 32 * u, ly2, 18 * u, sel ? SOFT : DIM, sel ? SOFT : DIM, -1, 1);
-            ly2 += 28 * u;
+        c.logo(lg, x0 + 132 * u, (by0 + by1) * 0.5f, 156 * u);
+        c.layer();
+    }
+    float tx = x0 + 242 * u, mw = (mid - 36 * u) - tx - 32 * u;
+    c.tracked_text(std::string("AUTHORIZED DEALER  ·  ") + fe_upper(v.maker->country), tx, by0 + 88 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+    c.text(v.maker->name, tx, by0 + 154 * u, fit(c, v.maker->name, 52 * u, mw, 1), WHITE, WHITE, -1, 1);
+    c.line(tx, by0 + 194 * u, mid - 72 * u, by0 + 194 * u, 1.5f * u, GT_RULE);
+    c.text(nb == 4 ? "Factory Showroom  ·  Used Cars  ·  Special Model  ·  Works Tuner"
+                   : "Factory Showroom  ·  Tuning Parts  ·  Trade-In",
+           tx, by0 + 232 * u, fit(c, "Factory Showroom  ·  Used Cars  ·  Special Model  ·  Works Tuner", 17 * u, mw, 1), GT_SILVER, GT_SILVER, -1, 1);
+
+    // Right amber-framed info panel for the highlighted circle
+    c.rect(mid, by0, x1, by1, GT_BLACK, GT_BLACK);
+    c.box_line(mid, by0, x1, by1, 1.8f * u, GT_AMBER);
+    c.rect(mid, by0, mid + 6 * u, by1, GT_AMBER, GT_AMBER);
+    if (shown >= 0 && shown < nb) {
+        Choice ch = choice_of(v, v.page.links[shown].to);
+        c.tracked_text(ch.kicker, mid + 36 * u, by0 + 48 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+        c.text(ch.label, mid + 36 * u, by0 + 100 * u, fit(c, ch.label, 36 * u, x1 - mid - 72 * u, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        c.line(mid + 36 * u, by0 + 136 * u, x1 - 36 * u, by0 + 136 * u, 1.4f * u, GT_AMBER_DIM);
+        float ly = by0 + 182 * u;
+        for (const std::string& l : fe_wrap(ch.desc, 22 * u, x1 - mid - 72 * u)) {
+            c.text(l, mid + 36 * u, ly, 22 * u, GT_RULE, GT_RULE, -1, 1);
+            ly += 38 * u;
         }
+    } else {
+        c.tracked_text("DEALER MENU", mid + 36 * u, by0 + 48 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+        c.text("Select a department above, or use the navigation rail on the left.", mid + 36 * u, by0 + 116 * u, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
     }
     c.footer({{2, "Move"}, {0, "Enter"}, {1, "Back"}});
 }
 
-// ---- the new car line-up ----------------------------------------------------------
-
-void car_lines(FeCanvas& c, const FeGtCar& car, float x, float y, float w, float cap, uint32_t c0, uint32_t c1) {
-    c.text(car.name, x, y, fit(c, car.name, cap, w), c0, c1, -1, 0, 0, 2 * c.u);
-}
+// ---- the new car line-up (mazda-new.png) ------------------------------------------
 
 void lineup(FeCanvas& c, const View& v) {
     float u = c.u;
-    gt_frame(c, "fe_dealer", 0.45f, crumb(v), "NEW CAR");
+    gt_frame(c, "fe_dealer", 0.0f, v.maker->name, "NEW CAR");
     int nb = own_links(v), cur = v.sel;
     gt_rail(c, v.rail, true);
     uint32_t credits = mem_r32(CREDITS);
-    // the cars (links CC<code>) and the page link
     struct Slot { int link; FeGtCar car; };
     std::vector<Slot> cars;
     int page_link = -1;
@@ -1024,19 +1009,36 @@ void lineup(FeCanvas& c, const View& v) {
             cars.push_back({i, fe_gt_car(fe_gt_car_id(code))});
         } else if (to.find("-NEW") != std::string::npos) page_link = i;
     }
-    // grid: two columns of four, in the game's order (down the left, then the right)
-    float gx0 = c.X0 + 300 * u, gx1 = c.X0 + 1250 * u, gy0 = 262 * u, gap = 22 * u;
+
+    float gx0 = c.X0 + 276 * u, gx1 = c.X0 + 1296 * u, gy0 = 248 * u, gap = 20 * u;
     bool one_col = cars.size() <= 4;
-    float cw = one_col ? gx1 - gx0 : (gx1 - gx0 - gap) / 2, ch = 138 * u;
-    if (page_link >= 0) {   // the page tabs
+    float cw = one_col ? gx1 - gx0 : (gx1 - gx0 - gap) / 2, ch = 148 * u;
+
+    // Authentic GT1 "LINE UP (1)" header + amber-framed "Next ->" tab (mazda-new.png)
+    float lw = c.tracked_text("LINE  UP", gx0 + 140 * u, 182 * u, 48 * u, 4.0f * u, GT_RULE, GT_RULE, -1, 1);
+    if (page_link >= 0) {
+        float dcx = gx0 + 140 * u + lw + 46 * u, dcy = 182 * u;
+        c.disc(dcx, dcy, 24 * u, GT_RULE, GT_RULE);
+        c.text(v.sub == 1 ? "1" : "2", dcx, dcy, 28 * u, GT_BLACK, GT_BLACK, 0, 1);
+
         bool sel = cur == page_link;
-        float px1 = gx1, px0 = px1 - 260 * u, py0 = 196 * u, py1 = 240 * u;
-        c.text(v.sub == 1 ? "LINE-UP  1 / 2" : "LINE-UP  2 / 2", gx0 + 4 * u, 218 * u, 20 * u, DIM, DIM, -1, 1);
-        if (sel) c.slant(px0 - 6 * u, py0 - 6 * u, px1 + 6 * u, py1 + 6 * u, 10 * u, rgba(255, 112, 28, 70), rgba(255, 112, 28, 30), 8 * u);
-        c.slant(px0, py0, px1, py1, 10 * u, sel ? rgba(250, 251, 255) : PANEL, sel ? rgba(212, 218, 232) : PANEL_D, 1.2f * u);
-        std::string lab = v.sub == 1 ? "NEXT PAGE  >" : "<  PREVIOUS PAGE";
-        c.text(lab, (px0 + px1) * 0.5f, (py0 + py1) * 0.5f, 18 * u, sel ? INK : SOFT, sel ? INK : SOFT, 0, 1);
+        float px1 = gx1, px0 = px1 - 196 * u, py0 = 154 * u, py1 = 210 * u;
+        c.rrect(px0, py0, px1, py1, 8 * u, sel ? rgba(78, 22, 12) : GT_BLACK, sel ? rgba(78, 22, 12) : GT_BLACK);
+        c.rrect_line(px0, py0, px1, py1, 8 * u, (sel ? 2.6f : 1.8f) * u, sel ? GT_AMBER_HI : GT_AMBER);
+        uint32_t tc = sel ? GT_AMBER_HI : GT_AMBER;
+        if (v.sub == 1) {
+            c.text("Next", px0 + 34 * u, 182 * u, 26 * u, tc, tc, -1, 0);
+            float ax = px1 - 36 * u, ay = 182 * u;
+            c.rect(ax - 16 * u, ay - 5 * u, ax, ay + 5 * u, tc, tc);
+            c.quad(ax + 14 * u, ay, ax - 2 * u, ay - 13 * u, ax - 2 * u, ay + 13 * u, ax + 14 * u, ay, tc, tc);
+        } else {
+            c.text("Prev", px1 - 34 * u, 182 * u, 26 * u, tc, tc, 1, 0);
+            float ax = px0 + 36 * u, ay = 182 * u;
+            c.rect(ax, ay - 5 * u, ax + 16 * u, ay + 5 * u, tc, tc);
+            c.quad(ax - 14 * u, ay, ax + 2 * u, ay + 13 * u, ax + 2 * u, ay - 13 * u, ax - 14 * u, ay, tc, tc);
+        }
     }
+
     const FeGtCar* shown = nullptr;
     for (size_t k = 0; k < cars.size(); k++) {
         const Slot& s = cars[k];
@@ -1045,15 +1047,22 @@ void lineup(FeCanvas& c, const View& v) {
         float x0 = gx0 + col * (cw + gap), y0 = gy0 + row * (ch + gap), x1 = x0 + cw, y1 = y0 + ch;
         bool sel = cur == s.link;
         if (sel) shown = &s.car;
-        panel(c, x0, y0, x1, y1, sel, 14);
-        // the car: its HD picture (tools/hd_cars.py, every car from the same angle) in
-        // place of the game's thumbnail; the game's (without its gliding pointer) if unknown
-        float th = ch - 24 * u, tw = th * 1.7f, tx0 = x0 + 12 * u, ty0 = y0 + 12 * u;
-        c.rrect(tx0 - 2 * u, ty0 - 2 * u, tx0 + tw + 2 * u, ty0 + th + 2 * u, 8 * u, rgba(255, 255, 255, 18), rgba(0, 0, 0, 120));
+
+        // Authentic GT1 warm ochre-gold car plate with dark charcoal thumbnail window & black typography
+        uint32_t plate = sel ? rgba(238, 164, 16) : rgba(196, 126, 0);
+        c.rect(x0, y0, x1, y1, plate, plate);
+        if (sel) {
+            c.box_line(x0 - 4 * u, y0 - 4 * u, x1 + 4 * u, y1 + 4 * u, 2.6f * u, WHITE);
+        } else {
+            c.box_line(x0, y0, x1, y1, 1.4f * u, rgba(120, 76, 0));
+        }
+
+        float th = ch - 24 * u, tw = th * 1.48f, tx0 = x0 + 12 * u, ty0 = y0 + 12 * u;
+        c.rect(tx0, ty0, tx0 + tw, ty0 + th, rgba(62, 62, 62), rgba(48, 48, 48));
+        c.box_line(tx0, ty0, tx0 + tw, ty0 + th, 1.5f * u, GT_BLACK);
         if (s.car.ok && s.car.code.size() == 5) {
-            c.disc(tx0 + tw * 0.5f, ty0 + th * 0.8f, tw * 0.42f, rgba(255, 255, 255, sel ? 34 : 18), rgba(255, 255, 255, 0));
             c.layer();
-            float pw = tw - 8 * u, ph = pw * 264.0f / 560.0f, px = tx0 + 4 * u, py = ty0 + th - ph - 2 * u;
+            float pw = tw - 10 * u, ph = pw * 264.0f / 560.0f, px = tx0 + 5 * u, py = ty0 + (th - ph) * 0.5f + 4 * u;
             c.image("car_" + s.car.code, px, py, px + pw, py + ph);
         } else {
             const Link& L = v.page.links[s.link];
@@ -1061,52 +1070,60 @@ void lineup(FeCanvas& c, const View& v) {
             c.sprite((L.x0 + 5) * 0.5f, (L.y0 + 5) * 0.5f, (L.x0 + 63) * 0.5f, (L.y1 - 5) * 0.5f, tx0, ty0, tx0 + tw, ty0 + th, -1, true, skip);
         }
         c.layer();
-        float tx = tx0 + tw + 22 * u, room = x1 - tx - 20 * u;
+        float tx = tx0 + tw + 18 * u, room = x1 - tx - 16 * u;
         if (s.car.ok) {
-            car_lines(c, s.car, tx, y0 + 34 * u, room, 27 * u, sel ? WHITE : WHITE, rgba(210, 218, 234));
-            c.text(s.car.grade, tx, y0 + 70 * u, fit(c, s.car.grade, 19 * u, room, 1), SOFT, SOFT, -1, 1);
+            c.text(s.car.name, tx, y0 + 34 * u, fit(c, s.car.name, 26 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+            c.text(s.car.grade, tx, y0 + 72 * u, fit(c, s.car.grade, 19 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+            // Black 'Cr' coin disc + black tabular price (matching mazda-new.png!)
+            float crx = tx + 15 * u, cry = y0 + 114 * u;
+            c.disc(crx, cry, 15 * u, GT_BLACK, GT_BLACK);
+            c.text("Cr", crx, cry, 15 * u, plate, plate, 0, 0);
             bool can = credits >= s.car.price;
-            c.text(thousands(s.car.price) + " Cr.", tx, y0 + 108 * u, 22 * u, can ? rgba(255, 206, 120) : RED_SOFT, can ? rgba(255, 176, 70) : RED_SOFT, -1, 0);
-            c.text(std::to_string(hp_of(s.car.ps)) + " HP", x1 - 22 * u, y0 + 108 * u, 18 * u, DIM, DIM, 1, 1);
+            uint32_t pc = can ? GT_BLACK : rgba(128, 8, 8);
+            c.text(thousands(s.car.price), crx + 22 * u, cry, 24 * u, pc, pc, -1, 1);
         }
     }
-    // the car under the pointer
-    float px0 = gx1 + 40 * u, px1 = c.X1 - 96 * u, py0 = 262 * u, py1 = 900 * u;
-    c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
+
+    // Right column: pure #000000 GT_AMBER-framed technical spec panel
+    float px0 = gx1 + 36 * u, px1 = c.X1 - 88 * u, py0 = 248 * u, py1 = 900 * u;
+    c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER);
+    float tx = px0 + 32 * u, w = px1 - px0 - 64 * u;
     if (const char* lg = logo_of(v)) {
         c.layer();
-        c.logo(lg, px1 - 86 * u, py0 + 86 * u, 78 * u);
+        c.logo(lg, px1 - 66 * u, py0 + 68 * u, 68 * u);
     }
     c.layer();
-    c.text(v.maker->name, tx, py0 + 60 * u, 18 * u, DEALER, rgba(255, 196, 90), -1, 1);
-    c.text(std::to_string(cars.size()) + (cars.size() == 1 ? " CAR ON THIS PAGE" : " CARS ON THIS PAGE"), tx, py0 + 92 * u, 16 * u, DIM, DIM, -1, 1);
+    c.tracked_text(v.maker->name, tx, py0 + 48 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+    c.text(std::to_string(cars.size()) + (cars.size() == 1 ? " MODEL" : " MODELS"), tx, py0 + 82 * u, 16 * u, GT_SILVER, GT_SILVER, -1, 1);
+    c.line(tx, py0 + 116 * u, px1 - 32 * u, py0 + 116 * u, 1.4f * u, GT_AMBER_DIM);
     if (shown && shown->ok) {
-        float y = py0 + 200 * u;
-        for (const std::string& l : fe_wrap(shown->name, 40 * u, w)) {
-            c.text(l, tx, y, 40 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-            y += 52 * u;
+        static const char* kDrv[4] = {"FR", "FF", "4WD", "MR"};
+        float y = py0 + 168 * u;
+        for (const std::string& l : fe_wrap(shown->name, 32 * u, w)) {
+            c.text(l, tx, y, 32 * u, WHITE, WHITE, -1, 1);
+            y += 42 * u;
         }
-        c.text(shown->grade, tx, y, fit(c, shown->grade, 24 * u, w, 1), SOFT, SOFT, -1, 1);
-        float sy = py1 - 300 * u;
-        c.stat(tx, px1 - 40 * u, sy, "PRICE", thousands(shown->price) + " Cr.", 26 * u);
-        c.stat(tx, px1 - 40 * u, sy + 62 * u, "POWER", std::to_string(hp_of(shown->ps)) + " HP", 26 * u);
-        c.stat(tx, px1 - 40 * u, sy + 124 * u, "WEIGHT", thousands((uint32_t)lb_of(shown->kg)) + " lb", 26 * u);
+        c.text(shown->grade, tx, y + 4 * u, fit(c, shown->grade, 21 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        float sy = py1 - 320 * u;
+        c.stat(tx, px1 - 32 * u, sy, "PRICE", thousands(shown->price) + " Cr.", 24 * u);
+        c.stat(tx, px1 - 32 * u, sy + 56 * u, "DRIVETRAIN", (shown->drive >= 0 && shown->drive < 4) ? kDrv[shown->drive] : "-", 22 * u);
+        c.stat(tx, px1 - 32 * u, sy + 112 * u, "POWER", std::to_string(hp_of(shown->ps)) + " HP", 22 * u);
+        c.stat(tx, px1 - 32 * u, sy + 168 * u, "WEIGHT", thousands((uint32_t)lb_of(shown->kg)) + " lb", 22 * u);
         bool can = credits >= shown->price;
-        c.text(can ? "You can afford this car." : "Not enough credits for this car.", tx, sy + 196 * u, 20 * u,
+        c.text(can ? "AVAILABLE FOR PURCHASE" : "INSUFFICIENT CREDITS", tx, sy + 236 * u, 17 * u,
                can ? GREEN : RED_SOFT, can ? GREEN : RED_SOFT, -1, 1);
     } else {
-        float y = py0 + 200 * u;
-        for (const std::string& l : fe_wrap("Choose a car to see it in the showroom: its colours, specifications and the maker's notes.", 22 * u, w)) {
-            c.text(l, tx, y, 22 * u, SOFT, SOFT, -1, 1);
-            y += 36 * u;
+        float y = py0 + 176 * u;
+        for (const std::string& l : fe_wrap("Select a vehicle plate to inspect specifications, paint colors, and showroom notes.", 20 * u, w)) {
+            c.text(l, tx, y, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
+            y += 34 * u;
         }
     }
-    c.footer({{2, "Move"}, {0, "Look at the car"}, {1, "Back"}});
+    c.footer({{2, "Move"}, {0, "Showroom"}, {1, "Back"}});
 }
 
-// ---- a car: new, used or the special model ----------------------------------------
+// ---- a car: new, used or the special model (used_car_original.jpg) -----------------
 
 struct InfoStrings { std::string colour, price, drive, hp, lb; };
 InfoStrings info_strings() {
@@ -1123,167 +1140,160 @@ InfoStrings info_strings() {
     return r;
 }
 
-void action(FeCanvas& c, float x0, float y0, float x1, float y1, const char* label, const char* sub, bool sel, bool big) {
-    float u = c.u;
-    if (sel) c.slant(x0 - 6 * u, y0 - 6 * u, x1 + 6 * u, y1 + 6 * u, 10 * u, rgba(255, 112, 28, 80), rgba(255, 112, 28, 30), 10 * u);
-    uint32_t a = big ? (sel ? ACCENT : rgba(150, 62, 18, 235)) : (sel ? rgba(250, 251, 255) : PANEL);
-    uint32_t b = big ? (sel ? ACCENT_D : rgba(96, 36, 10, 235)) : (sel ? rgba(212, 218, 232) : PANEL_D);
-    c.slant(x0, y0, x1, y1, 10 * u, a, b, 1.2f * u);
-    uint32_t tc = big ? WHITE : (sel ? INK : WHITE), dc = big ? rgba(255, 226, 206) : (sel ? rgba(60, 64, 76) : DIM);
-    float my = (y0 + y1) * 0.5f;
-    if (sub && *sub) {
-        c.text(label, x0 + 28 * u, my - 12 * u, (big ? 34 : 24) * u, tc, tc, -1, 0, 0, big ? 2 * u : 0);
-        c.text(sub, x0 + 30 * u, my + 22 * u, 16 * u, dc, dc, -1, 1);
-    } else {
-        c.text(label, x0 + 28 * u, my, (big ? 34 : 24) * u, tc, tc, -1, 0);
-    }
-}
-
 void car_info(FeCanvas& c, const View& v) {
     float u = c.u;
-    static const char* kTitle[3] = {"NEW CAR", "USED CAR", "SPECIAL MODEL"};
-    gt_frame(c, "fe_garage", 0.0f, crumb(v, kTitle[v.sub]), kTitle[v.sub]);
-    int nb = own_links(v), cur = v.sel;
+    static const char* kTitle[3] = {"NEW / INFORMATION", "USED / INFORMATION", "SPECIAL MODEL"};
+    gt_frame(c, "fe_garage", 0.0f, v.maker ? v.maker->name : "DEALER", kTitle[v.sub]);
+    int cur = v.sel;
     gt_rail(c, v.rail, true);
     FeGtCar car = fe_gt_car(info_car());
     InfoStrings is = info_strings();
     uint32_t credits = mem_r32(CREDITS);
-    // the car: the game's 3D layer, enlarged (its spot: about x 100..290, y 40..130 of 320 x 240)
-    float sx0 = 96, sy0 = 34, sx1 = 300, sy1 = 132, k = 3.9f * u;
-    float cx = c.X0 + 830 * u, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy0 = 300 * u;
+
+    // Top showroom bar: paint color name + solid GT1 amber CHANGE COLOR button (mazda-new-info.png / used_car_original.jpg)
+    int i_col = link_index(v.page, "CARINFO_COLOR_NEXT");
+    float lx = c.X0 + 286 * u;
+    if (!is.colour.empty()) {
+        c.tracked_text(fe_upper(is.colour), lx, 178 * u, 24 * u, 1.8f * u, GT_RULE, GT_RULE, -1, 1);
+    }
+    if (i_col >= 0) {
+        bool csel = cur == i_col;
+        float bx0 = lx, by0 = 208 * u, bx1 = bx0 + 236 * u, by1 = by0 + 44 * u;
+        c.rrect(bx0, by0, bx1, by1, 5 * u, csel ? GT_AMBER_HI : GT_AMBER, csel ? GT_AMBER_HI : GT_AMBER);
+        if (csel) c.rrect_line(bx0 - 4 * u, by0 - 4 * u, bx1 + 4 * u, by1 + 4 * u, 7 * u, 2.2f * u, WHITE);
+        c.tracked_text("CHANGE COLOR", (bx0 + bx1) * 0.5f, (by0 + by1) * 0.5f, 17 * u, 1.4f * u, GT_BLACK, GT_BLACK, 0, 1);
+    }
+
+    // Car model header on top-right of showroom
+    if (car.ok) {
+        float rx = c.X1 - 96 * u;
+        if (car.logo) {
+            c.layer();
+            c.logo(car.logo, rx - 34 * u, 186 * u, 64 * u);
+            c.layer();
+            rx -= 84 * u;
+        }
+        c.text(car.name, rx, 172 * u, fit(c, car.name, 40 * u, 720 * u, 1), WHITE, WHITE, 1, 1);
+        if (!car.grade.empty()) c.text(car.grade, rx, 214 * u, fit(c, car.grade, 22 * u, 720 * u, 1), GT_AMBER_HI, GT_AMBER_HI, 1, 1);
+    }
+
+    // Pure #000000 3D showroom turntable
+    float sx0 = 96, sy0 = 34, sx1 = 300, sy1 = 132, k = 4.3f * u;
+    float cx = c.X0 + 980 * u, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy0 = 262 * u;
     int i_sel = link_index(v.page, "CAR_SELECT");
-    if (i_sel >= 0 && cur == i_sel) {   // the car itself selected: a ring under it
-        float p = 0.5f + 0.5f * (float)std::sin((double)c.t / 60.0 * 4.0);
-        c.disc(cx, dy0 + dh * 0.86f, dw * 0.42f, rgba(255, 112, 28, (int)(40 + 40 * p)), rgba(255, 112, 28, 0));
+    if (i_sel >= 0 && cur == i_sel) {
+        c.ring(cx, dy0 + dh * 0.78f, dw * 0.36f, 2.0f * u, GT_AMBER_HI);
     }
     c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy0, cx + dw * 0.5f, dy0 + dh);
-    // previous / next (used cars)
-    int i_prev = link_index(v.page, "CARINFO_PREV"), i_next = link_index(v.page, "CARINFO_NEXT");
-    auto arrow = [&](float ax, float ay, int dir, bool sel) {
-        float r = 34 * u;
-        if (sel) c.disc(ax, ay, r * 1.6f, rgba(255, 112, 28, 70), rgba(255, 112, 28, 0));
-        c.disc(ax, ay, r, sel ? rgba(250, 251, 255) : rgba(22, 24, 32, 235), sel ? rgba(212, 218, 232) : rgba(10, 11, 15, 235));
-        uint32_t col = sel ? INK : SOFT;
-        c.quad(ax + dir * 14 * u, ay, ax - dir * 8 * u, ay - 16 * u, ax - dir * 8 * u, ay + 16 * u, ax + dir * 14 * u, ay, col, col);
-    };
-    if (i_prev >= 0) arrow(cx - dw * 0.5f - 10 * u, dy0 + dh * 0.55f, -1, cur == i_prev);
-    if (i_next >= 0) arrow(cx + dw * 0.5f + 10 * u, dy0 + dh * 0.55f, 1, cur == i_next);
-    // the colour, under the car
-    int i_col = link_index(v.page, "CARINFO_COLOR_NEXT");
-    float coly = 800 * u;
-    if (!is.colour.empty() || i_col >= 0) {
-        bool sel = i_col >= 0 && cur == i_col;
-        float w = 120 * u + std::max(c.text_w(is.colour, 22 * u, 1), 120 * u) + (i_col >= 0 ? 190 * u : 40 * u);
-        float x0 = cx - w * 0.5f, x1 = cx + w * 0.5f;
-        if (sel) c.slant(x0 - 6 * u, coly - 6 * u, x1 + 6 * u, coly + 66 * u, 12 * u, rgba(255, 112, 28, 80), rgba(255, 112, 28, 30), 10 * u);
-        c.slant(x0, coly, x1, coly + 60 * u, 12 * u, sel ? rgba(250, 251, 255) : PANEL, sel ? rgba(212, 218, 232) : PANEL_D, 1.2f * u);
-        c.text("COLOR", x0 + 34 * u, coly + 30 * u, 15 * u, sel ? rgba(60, 64, 76) : DIM, sel ? rgba(60, 64, 76) : DIM, -1, 1);
-        c.text(is.colour, x0 + 120 * u, coly + 30 * u, 22 * u, sel ? INK : WHITE, sel ? INK : WHITE, -1, 1);
-        if (i_col >= 0) c.text("CHANGE  >", x1 - 34 * u, coly + 30 * u, 16 * u, sel ? ACCENT_D : ACCENT, sel ? ACCENT_D : ACCENT, 1, 1);
-    }
-    // the panel at the right: name, numbers, actions
-    float px0 = c.X1 - 96 * u - 560 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 900 * u;
-    c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, py0, px1, py0 + 6 * u, v.sub == I_SPECIAL ? rgba(220, 36, 40) : DEALER, v.sub == I_SPECIAL ? rgba(130, 14, 20) : DEALER_D);
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
-    if (car.ok && car.logo) {
-        c.layer();
-        c.logo(car.logo, px1 - 76 * u, py0 + 70 * u, 62 * u);
-    }
     c.layer();
-    c.text(kTitle[v.sub], tx, py0 + 56 * u, 17 * u, v.sub == I_SPECIAL ? RED_SOFT : DEALER, v.sub == I_SPECIAL ? RED_SOFT : rgba(255, 196, 90), -1, 1);
-    if (car.ok) {
-        c.text(car.name, tx, py0 + 128 * u, fit(c, car.name, 40 * u, w - 90 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-        c.text(car.grade, tx, py0 + 172 * u, fit(c, car.grade, 22 * u, w, 1), SOFT, SOFT, -1, 1);
-    }
+
+    // Previous / Next orange GT1 vector triangles (used cars)
+    int i_prev = link_index(v.page, "CARINFO_PREV"), i_next = link_index(v.page, "CARINFO_NEXT");
+    auto tri_btn = [&](float ax, float ay, int dir, bool sel) {
+        float r = 34 * u;
+        c.disc(ax, ay, r, sel ? rgba(78, 22, 12) : GT_BLACK, sel ? rgba(78, 22, 12) : GT_BLACK);
+        c.ring(ax, ay, r, (sel ? 3.2f : 2.2f) * u, sel ? GT_AMBER_HI : GT_AMBER);
+        uint32_t col = sel ? GT_AMBER_HI : rgba(232, 108, 12);
+        c.quad(ax + dir * 13 * u, ay, ax - dir * 8 * u, ay - 15 * u, ax - dir * 8 * u, ay + 15 * u, ax + dir * 13 * u, ay, col, col);
+    };
+    if (i_prev >= 0) tri_btn(cx - dw * 0.5f - 28 * u, dy0 + dh * 0.52f, -1, cur == i_prev);
+    if (i_next >= 0) tri_btn(cx + dw * 0.5f + 28 * u, dy0 + dh * 0.52f, 1, cur == i_next);
+
+    // Bottom-left GT1 showroom telemetry block (used_car_original.jpg: yellow-gold PRICE + bold silver DRIVETRAIN / HP / lb)
     uint32_t price = !is.price.empty() ? (uint32_t)std::strtoul(is.price.c_str(), nullptr, 10) : car.price;
     g_info_price = price;
     std::string hp = !is.hp.empty() ? is.hp : car.ok ? std::to_string(hp_of(car.ps)) : "";
     std::string lb = !is.lb.empty() ? thousands((uint32_t)std::strtoul(is.lb.c_str(), nullptr, 10))
                                     : car.ok ? thousands((uint32_t)lb_of(car.kg)) : "";
-    float sy = py0 + 240 * u;
-    c.stat(tx, px1 - 40 * u, sy, "PRICE", thousands(price) + " Cr.", 28 * u);
-    c.stat(tx, px1 - 40 * u, sy + 54 * u, "DRIVETRAIN", is.drive, 23 * u);
-    c.stat(tx, px1 - 40 * u, sy + 100 * u, "POWER", hp.empty() ? "" : hp + " HP", 23 * u);
-    c.stat(tx, px1 - 40 * u, sy + 146 * u, "WEIGHT", lb.empty() ? "" : lb + " lb", 23 * u);
+    static const char* kDrv[4] = {"FR", "FF", "4WD", "MR"};
+    std::string drv = !is.drive.empty() ? is.drive : (car.ok && car.drive >= 0 && car.drive < 4 ? kDrv[car.drive] : "");
+
     bool can = credits >= price;
-    std::string after = can ? "Credits after: " + thousands(credits - price) + " Cr." : "Not enough credits";
-    // actions
+    float ty = 708 * u;
+    c.tracked_text("PRICE:", lx, ty, 26 * u, 1.8f * u, GT_CREDITS, GT_CREDITS, -1, 1);
+    c.tracked_text(thousands(price), lx + 148 * u, ty, 30 * u, 1.8f * u, can ? GT_CREDITS : RED_SOFT, can ? GT_CREDITS : RED_SOFT, -1, 1);
+    c.text("DRIVETRAIN  " + drv, lx, ty + 56 * u, 32 * u, GT_RULE, GT_RULE, -1, 1);
+    if (!hp.empty()) c.text(hp + "HP", lx, ty + 106 * u, 32 * u, GT_RULE, GT_RULE, -1, 1);
+    if (!lb.empty()) c.text(lb + "lb", lx, ty + 156 * u, 32 * u, GT_RULE, GT_RULE, -1, 1);
+
+    // Bottom-right authentic GT1 hollow amber vector circles: SPEC, INFO, and larger BUY (used_car_original.jpg!)
     int i_buy = button_link(v, "CARINFO_BUY"), i_spec = button_link(v, "CARINFO_SPEC"), i_more = button_link(v, "CARINFO_MORE");
-    float ay0 = py1 - 236 * u, ah = 76 * u, half = (w - 18 * u) * 0.5f;
-    if (i_spec >= 0) action(c, tx, ay0, i_more >= 0 ? tx + half : px1 - 40 * u, ay0 + ah, "SPEC", "Specifications", cur == i_spec, false);
-    if (i_more >= 0) action(c, tx + half + 18 * u, ay0, px1 - 40 * u, ay0 + ah, "INFO", "About this car", cur == i_more, false);
-    if (i_buy >= 0) action(c, tx, py1 - 130 * u, px1 - 40 * u, py1 - 34 * u, "BUY", after.c_str(), cur == i_buy, true);
-    if (gt_testdrive_open()) gt_testdrive_draw(c);   // the course choice (gt_garage.cpp)
-    else if (car.ok) c.footer({{2, "Move"}, {0, "Select"}, {5, "Test drive"}, {1, "Back"}});
+    float buy_cx = c.X1 - 196 * u, buy_cy = 812 * u, buy_r = 92 * u;
+    float sub_r = 66 * u, info_cx = buy_cx - buy_r - sub_r - 32 * u, spec_cx = info_cx - 2 * sub_r - 28 * u, sub_cy = 832 * u;
+    if (i_more < 0) spec_cx = info_cx;
+    if (i_spec >= 0) gt1_circle_btn(c, spec_cx, sub_cy, sub_r, "SPEC", "", cur == i_spec);
+    if (i_more >= 0) gt1_circle_btn(c, info_cx, sub_cy, sub_r, "INFO", "", cur == i_more);
+    if (i_buy >= 0) {
+        gt1_circle_btn(c, buy_cx, buy_cy, buy_r, "BUY", "", cur == i_buy, !can);
+        std::string note = can ? ("AFTER: " + thousands(credits - price) + " Cr.") : "INSUFFICIENT CREDITS";
+        c.text(note, buy_cx, buy_cy - buy_r - 24 * u, 16 * u, can ? GT_SILVER : RED_SOFT, can ? GT_SILVER : RED_SOFT, 0, 1);
+    }
+
+    if (gt_testdrive_open()) gt_testdrive_draw(c);
+    else if (car.ok) c.footer({{2, "Move"}, {0, "Select"}, {5, "Test Drive"}, {1, "Back"}});
     else c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
 
 // ---- a car's description (INFO) -----------------------------------------------------
-//
-// The game's page: the car's name as a picture, the 3D car turning (about x 120..250,
-// y 40..105 of 320 x 240), the text baked into the page's picture. Here: the 3D car,
-// the car's numbers, and the text (hd/carinfo.txt) in two columns.
+
 void car_desc(FeCanvas& c, const View& v) {
     float u = c.u;
     const CarText* t = car_text(v.page.name);
     FeGtCar car = fe_gt_car(info_car());
-    std::string title = t && !t->title.empty() ? t->title : car.ok ? car.name : "ABOUT THIS CAR";
-    gt_frame(c, "fe_garage", 0.3f, crumb(v, "ABOUT THIS CAR"), fe_upper(title));
+    std::string title = t && !t->title.empty() ? t->title : car.ok ? car.name : "INFORMATION";
+    gt_frame(c, "fe_garage", 0.0f, crumb(v, "INFORMATION"), fe_upper(title));
     gt_rail(c, 0, false);
-    // the car
+
     float sx0 = 110, sy0 = 36, sx1 = 260, sy1 = 108, k = 3.6f * u;
-    float dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, cx = c.X0 + 700 * u, dy0 = 214 * u;
-    c.disc(cx, dy0 + dh * 0.8f, dw * 0.46f, rgba(255, 255, 255, 14), rgba(255, 255, 255, 0));
+    float dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, cx = c.X0 + 680 * u, dy0 = 186 * u;
     c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy0, cx + dw * 0.5f, dy0 + dh);
-    // the car's panel at the right
-    float px0 = c.X0 + 1240 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 560 * u;
-    c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
-    float tx = px0 + 36 * u, w = px1 - px0 - 72 * u;
+    c.layer();
+
+    float px0 = c.X0 + 1180 * u, px1 = c.X1 - 88 * u, py0 = 166 * u, py1 = 468 * u;
+    c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER);
+    float tx = px0 + 32 * u, w = px1 - px0 - 64 * u;
     if (car.ok && car.logo) {
         c.layer();
-        c.logo(car.logo, px1 - 70 * u, py0 + 66 * u, 58 * u);
+        c.logo(car.logo, px1 - 62 * u, py0 + 58 * u, 56 * u);
     }
     c.layer();
-    c.text(v.maker ? v.maker->name : "ABOUT THIS CAR", tx, py0 + 50 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
+    c.tracked_text(v.maker ? v.maker->name : "SPECIFICATIONS", tx, py0 + 38 * u, 15 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
     if (car.ok) {
-        c.text(car.name, tx, py0 + 108 * u, fit(c, car.name, 34 * u, w - 80 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-        c.text(car.grade, tx, py0 + 148 * u, fit(c, car.grade, 20 * u, w, 1), SOFT, SOFT, -1, 1);
-        c.stat(tx, px1 - 36 * u, py0 + 206 * u, "POWER", std::to_string(hp_of(car.ps)) + " HP", 22 * u);
-        c.stat(tx, px1 - 36 * u, py0 + 248 * u, "WEIGHT", thousands((uint32_t)lb_of(car.kg)) + " lb", 22 * u);
-        c.stat(tx, px1 - 36 * u, py0 + 290 * u, "NEW PRICE", thousands(car.price) + " Cr.", 22 * u);
+        c.text(car.name, tx, py0 + 84 * u, fit(c, car.name, 30 * u, w - 76 * u, 1), WHITE, WHITE, -1, 1);
+        c.text(car.grade, tx, py0 + 120 * u, fit(c, car.grade, 19 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        c.stat(tx, px1 - 32 * u, py0 + 170 * u, "POWER", std::to_string(hp_of(car.ps)) + " HP", 20 * u);
+        c.stat(tx, px1 - 32 * u, py0 + 214 * u, "WEIGHT", thousands((uint32_t)lb_of(car.kg)) + " lb", 20 * u);
+        c.stat(tx, px1 - 32 * u, py0 + 258 * u, "NEW PRICE", thousands(car.price) + " Cr.", 20 * u);
     }
-    // the description
-    float bx0 = c.X0 + 300 * u, bx1 = c.X1 - 96 * u, by0 = 590 * u, by1 = 960 * u;
-    c.slant(bx0, by0, bx1, by1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(bx0, by0, bx1, by0 + 6 * u, DEALER, DEALER_D);
-    float ty0 = by0 + 44 * u;
+
+    // Two-column editorial notes box framed in GT_AMBER (above bottom status rule y=954*u)
+    float bx0 = c.X0 + 286 * u, bx1 = c.X1 - 88 * u, by0 = 492 * u, by1 = 924 * u;
+    c.rect(bx0, by0, bx1, by1, GT_BLACK, GT_BLACK);
+    c.box_line(bx0, by0, bx1, by1, 1.8f * u, GT_AMBER);
+    float ty0 = by0 + 36 * u;
     if (t) {
         for (const std::string& s : t->sub) {
-            c.text(s, bx0 + 44 * u, ty0, 22 * u, rgba(255, 206, 120), rgba(255, 176, 70), -1, 1);
-            ty0 += 36 * u;
+            c.text(s, bx0 + 36 * u, ty0, 21 * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+            ty0 += 32 * u;
         }
-        // two columns, the paragraphs flowing from the first into the second; the text is
-        // made smaller until it fits
-        float gap = 56 * u, colw = (bx1 - bx0 - 88 * u - gap) / 2, room = by1 - 30 * u - ty0;
-        std::vector<std::pair<std::string, bool>> lines;   // a line, the last of its paragraph
-        float cap = 22 * u, lh = 0;
-        for (; cap > 14 * u; cap -= 1 * u) {
+        float gap = 52 * u, colw = (bx1 - bx0 - 72 * u - gap) / 2, room = by1 - 26 * u - ty0;
+        std::vector<std::pair<std::string, bool>> lines;
+        float cap = 21 * u, lh = 0;
+        for (; cap > 13 * u; cap -= 1 * u) {
             lines.clear();
             for (const std::string& p : t->paras) {
                 std::vector<std::string> ws = fe_wrap(p, cap, colw);
                 for (size_t i = 0; i < ws.size(); i++) lines.push_back({ws[i], i + 1 == ws.size()});
             }
-            lh = cap * 1.6f;
+            lh = cap * 1.56f;
             float h = 0;
-            for (const auto& l : lines) h += lh + (l.second ? lh * 0.4f : 0);
+            for (const auto& l : lines) h += lh + (l.second ? lh * 0.38f : 0);
             if (h / 2 + lh <= room) break;
         }
-        // split near the middle, at a line
         float total = 0;
-        for (const auto& l : lines) total += lh + (l.second ? lh * 0.4f : 0);
-        float y = ty0 + cap * 0.5f, x = bx0 + 44 * u, acc = 0;
+        for (const auto& l : lines) total += lh + (l.second ? lh * 0.38f : 0);
+        float y = ty0 + cap * 0.5f, x = bx0 + 36 * u, acc = 0;
         bool second = false;
         for (const auto& l : lines) {
             if (!second && acc >= total / 2 - lh * 0.5f) {
@@ -1291,13 +1301,13 @@ void car_desc(FeCanvas& c, const View& v) {
                 x += colw + gap;
                 y = ty0 + cap * 0.5f;
             }
-            c.text(l.first, x, y, cap, SOFT, SOFT, -1, 1);
-            float step = lh + (l.second ? lh * 0.4f : 0);
+            c.text(l.first, x, y, cap, GT_RULE, GT_RULE, -1, 1);
+            float step = lh + (l.second ? lh * 0.38f : 0);
             y += step;
             acc += step;
         }
-        float gx = bx0 + 44 * u + colw + gap * 0.5f;
-        c.rect(gx, ty0 - 10 * u, gx + 1.5f * u, by1 - 40 * u, rgba(255, 255, 255, 24), rgba(255, 255, 255, 24));
+        float gx = bx0 + 36 * u + colw + gap * 0.5f;
+        c.line(gx, ty0 - 6 * u, gx, by1 - 28 * u, 1.2f * u, GT_AMBER_DIM);
     }
     c.footer({{1, "Back"}});
 }
@@ -1306,50 +1316,52 @@ void car_desc(FeCanvas& c, const View& v) {
 
 void used_hub(FeCanvas& c, const View& v) {
     float u = c.u;
-    gt_frame(c, "fe_dealer", 0.35f, crumb(v), "USED CAR");
+    gt_frame(c, "fe_dealer", 0.0f, v.maker ? v.maker->name : "DEALER", "USED CAR");
     int nb = own_links(v), cur = v.sel;
     gt_rail(c, v.rail, true);
-    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u, gap = 48 * u, cw = (x1 - x0 - gap) / 2, y0 = 268 * u, y1 = 820 * u;
-    struct { const char* label; const char* kicker; const char* desc; int icon; } kItems[2] = {
-        {"BUY", "USED CARS", "Look through this week's used cars. The list changes from day to day.", 1},
-        {"SELL", "TRADE IN", "Sell one of the cars in your garage to the dealer.", 4}};
+
+    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u, mid = (x0 + x1) * 0.5f;
+    struct { const char* label; const char* kicker; const char* desc; } kItems[2] = {
+        {"BUY", "PRE-OWNED LINE UP", "Browse this week's pre-owned inventory. Stock and mileage rotate every 10 days."},
+        {"SELL", "TRADE-IN VALUATION", "Have the dealer appraise and buy the car you are currently driving."}};
+
+    float R = 132 * u, cy = 368 * u;
     for (int i = 0; i < nb && i < 2; i++) {
-        bool sel = cur == i;
-        float a = x0 + i * (cw + gap), lift = sel ? 12 * u : 0;
-        panel(c, a, y0 - lift, a + cw, y1 - lift, sel);
-        choice_icon(c, kItems[i].icon, a + cw * 0.5f, y0 - lift + 170 * u, 100 * u, sel ? ACCENT : SOFT, sel ? rgba(24, 27, 36) : rgba(14, 16, 22));
-        c.layer();
-        c.text(kItems[i].kicker, a + 48 * u, y0 - lift + 340 * u, 18 * u, sel ? ACCENT : DIM, sel ? rgba(255, 150, 80) : DIM, -1, 1);
-        c.text(kItems[i].label, a + 44 * u, y0 - lift + 400 * u, 64 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 3 * u);
-        float ly = y0 - lift + 470 * u;
-        for (const std::string& l : fe_wrap(kItems[i].desc, 22 * u, cw - 96 * u)) {
-            c.text(l, a + 48 * u, ly, 22 * u, sel ? SOFT : DIM, sel ? SOFT : DIM, -1, 1);
-            ly += 36 * u;
-        }
+        float cx = mid + (i == 0 ? -220 * u : 220 * u);
+        gt1_circle_btn(c, cx, cy, R, kItems[i].label, "", cur == i);
+    }
+
+    float bx0 = mid - 460 * u, bx1 = mid + 460 * u, by0 = 592 * u, by1 = 848 * u;
+    c.rect(bx0, by0, bx1, by1, GT_BLACK, GT_BLACK);
+    c.box_line(bx0, by0, bx1, by1, 1.8f * u, GT_AMBER);
+    c.rect(bx0, by0, bx0 + 6 * u, by1, GT_AMBER, GT_AMBER);
+    int idx = (cur >= 0 && cur < 2) ? cur : 0;
+    c.tracked_text(kItems[idx].kicker, bx0 + 40 * u, by0 + 48 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+    c.text(std::string(kItems[idx].label) + " USED CAR", bx0 + 40 * u, by0 + 98 * u, 34 * u, WHITE, WHITE, -1, 1);
+    c.line(bx0 + 40 * u, by0 + 134 * u, bx1 - 40 * u, by0 + 134 * u, 1.4f * u, GT_AMBER_DIM);
+    float ly = by0 + 178 * u;
+    for (const std::string& l : fe_wrap(kItems[idx].desc, 22 * u, bx1 - bx0 - 80 * u)) {
+        c.text(l, bx0 + 40 * u, ly, 22 * u, GT_RULE, GT_RULE, -1, 1);
+        ly += 36 * u;
     }
     c.footer({{2, "Move"}, {0, "Enter"}, {1, "Back"}});
 }
 
-// ---- the used car list ---------------------------------------------------------------
-//
-// The game's list widget prints one row per car (name, then the price at
-// the right, about 30 px apart) and marks the row under its cursor with a
-// box; rows are read from those strings, the cursor from that box.
+// ---- the used car list (used_car_list_original.jpg) ---------------------------------
+
 void used_list(FeCanvas& c, const View& v) {
     float u = c.u;
-    gt_frame(c, "fe_dealer", 0.55f, crumb(v, "USED CAR"), "USED CAR LIST");
-    int nb = own_links(v), cur = v.sel;
+    gt_frame(c, "fe_dealer", 0.0f, v.maker ? v.maker->name : "DEALER", "USED LINE UP");
+    int cur = v.sel;
     gt_rail(c, v.rail, true);
     uint32_t credits = mem_r32(CREDITS);
     struct Car { float y; std::string name, price; };
     std::vector<Car> rows;
-    // rows scrolled out of the list are still drawn (clipped by the game): only those in its view
     for (const TextRow& t : text_rows(-1e9f, 0, 1e9f, 392)) {
         std::string name = row_text(t, -1e9f, 440), price = digits(row_text(t, 440, 1e9f));
         if (name.empty() || price.empty() || name == "Day") continue;
         rows.push_back({t.y, name, price});
     }
-    // the cursor's box: the widest box behind a row
     int hl = -1;
     float best = 0;
     for (const FeBox& b : fe_boxes()) {
@@ -1359,45 +1371,63 @@ void used_list(FeCanvas& c, const View& v) {
             if (std::fabs(rows[i].y - my) < 10 && w > best) { best = w; hl = (int)i; }
     }
     bool on_list = cur == 0;
-    float x0 = c.X0 + 300 * u, x1 = c.X0 + 1250 * u, y0 = 236 * u;
-    float rh = std::min(50 * u, (590 * u) / std::max<size_t>(1, rows.size()) - 4 * u);
-    c.slant(x0, y0, x1, 900 * u, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, DEALER, DEALER_D);
-    c.text("CAR", x0 + 40 * u, y0 + 40 * u, 16 * u, DIM, DIM, -1, 1);
-    c.text("PRICE", x1 - 40 * u, y0 + 40 * u, 16 * u, DIM, DIM, 1, 1);
-    float ry = y0 + 70 * u;
-    for (size_t i = 0; i < rows.size() && i < 16; i++, ry += rh + 4 * u) {
+
+    // Authentic GT1 "LINE UP" wide-tracked silver header + ochre-bordered table + deep crimson-maroon selection bar
+    float x0 = c.X0 + 276 * u, x1 = c.X0 + 1296 * u, y0 = 224 * u, y1 = 900 * u;
+    c.tracked_text("LINE  UP", (x0 + x1) * 0.5f, 174 * u, 48 * u, 4.5f * u, GT_RULE, GT_RULE, 0, 1);
+
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    size_t nr = std::min<size_t>(rows.size(), 14);
+    float rh = nr > 0 ? std::min(58 * u, (y1 - y0) / (float)nr) : 54 * u;
+    float table_y1 = nr > 0 ? y0 + rh * (float)nr : y0 + 120 * u;
+
+    for (size_t i = 0; i < nr; i++) {
+        float ry0 = y0 + (float)i * rh, ry1 = ry0 + rh;
         bool sel = (int)i == hl;
-        c.card(x0 + 20 * u + (sel ? 14 * u : 0), ry, x1 - 20 * u, ry + rh, sel && on_list, false, DEALER);
-        uint32_t tc = sel && on_list ? INK : WHITE;
-        uint32_t pc = (uint32_t)std::strtoul(rows[i].price.c_str(), nullptr, 10) > credits ? RED_SOFT
-                      : sel && on_list ? INK : rgba(255, 206, 120);
-        float my = ry + rh * 0.5f;
-        c.text(rows[i].name, x0 + 70 * u + (sel ? 14 * u : 0), my, 22 * u, tc, tc, -1, 1);
-        c.text(thousands((uint32_t)std::strtoul(rows[i].price.c_str(), nullptr, 10)) + " Cr.", x1 - 50 * u, my, 22 * u, pc, pc, 1, 1);
+        if (sel) {
+            uint32_t bg = on_list ? rgba(92, 14, 14) : rgba(48, 12, 12);
+            c.rect(x0, ry0, x1, ry1, bg, bg);
+        }
+        if (i > 0) c.line(x0, ry0, x1, ry0, 1.3f * u, rgba(118, 118, 118));
+        if (sel && on_list) c.box_line(x0 + 1 * u, ry0 + 1 * u, x1 - 1 * u, ry1 - 1 * u, 2.0f * u, GT_AMBER_HI);
+
+        uint32_t pval = (uint32_t)std::strtoul(rows[i].price.c_str(), nullptr, 10);
+        uint32_t tc = sel && on_list ? WHITE : GT_RULE;
+        uint32_t pc = pval > credits ? RED_SOFT : (sel && on_list ? GT_CREDITS : GT_RULE);
+        float my = (ry0 + ry1) * 0.5f;
+        c.text(rows[i].name, x0 + 26 * u, my, 25 * u, tc, tc, -1, 1);
+        c.tracked_text(thousands(pval), x1 - 26 * u, my, 25 * u, 1.5f * u, pc, pc, 1, 1);
     }
-    if (rows.empty()) c.text("No used cars today.", x0 + 40 * u, y0 + 120 * u, 24 * u, SOFT, SOFT, -1, 1);
-    // the row under the cursor
-    float px0 = x1 + 40 * u, px1 = c.X1 - 96 * u, py0 = 236 * u;
-    c.slant(px0, py0, px1, 900 * u, 0, PANEL, PANEL_D, 1.5f * u);
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
+    c.box_line(x0, y0, x1, table_y1, 2.2f * u, rgba(168, 138, 28));
+    if (rows.empty()) c.text("No pre-owned vehicles in stock today.", x0 + 36 * u, y0 + 60 * u, 23 * u, GT_SILVER, GT_SILVER, -1, 1);
+
+    // Right column: pure #000000 GT_AMBER-framed summary card
+    float px0 = x1 + 36 * u, px1 = c.X1 - 88 * u, py0 = 224 * u, py1 = 900 * u;
+    c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER);
+    float tx = px0 + 32 * u, w = px1 - px0 - 64 * u;
     if (const char* lg = logo_of(v)) {
         c.layer();
-        c.logo(lg, (px0 + px1) * 0.5f, py0 + 150 * u, 150 * u);
+        c.logo(lg, (px0 + px1) * 0.5f, py0 + 112 * u, 128 * u);
     }
     c.layer();
-    c.text("USED CARS", tx, py0 + 300 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
-    c.text("THIS WEEK'S CARS", tx, py0 + 330 * u, 15 * u, DIM, DIM, -1, 1);
-    if (hl >= 0) {
-        float y = py0 + 400 * u;
-        for (const std::string& l : fe_wrap(rows[hl].name, 30 * u, w)) {
-            c.text(l, tx, y, 30 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-            y += 42 * u;
+    c.tracked_text("PRE-OWNED LOT", tx, py0 + 224 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+    c.text(std::to_string(rows.size()) + " IN STOCK", tx, py0 + 258 * u, 16 * u, GT_SILVER, GT_SILVER, -1, 1);
+    c.line(tx, py0 + 288 * u, px1 - 32 * u, py0 + 288 * u, 1.4f * u, GT_AMBER_DIM);
+    if (hl >= 0 && hl < (int)rows.size()) {
+        uint32_t pval = (uint32_t)std::strtoul(rows[hl].price.c_str(), nullptr, 10);
+        float y = py0 + 338 * u;
+        for (const std::string& l : fe_wrap(rows[hl].name, 28 * u, w)) {
+            c.text(l, tx, y, 28 * u, WHITE, WHITE, -1, 1);
+            y += 38 * u;
         }
-        c.stat(tx, px1 - 40 * u, 760 * u, "PRICE", thousands((uint32_t)std::strtoul(rows[hl].price.c_str(), nullptr, 10)) + " Cr.", 26 * u);
+        c.stat(tx, px1 - 32 * u, py1 - 190 * u, "PRICE", thousands(pval) + " Cr.", 24 * u);
+        bool can = credits >= pval;
+        c.text(can ? "AVAILABLE FOR PURCHASE" : "INSUFFICIENT CREDITS", tx, py1 - 54 * u, 17 * u,
+               can ? GREEN : RED_SOFT, can ? GREEN : RED_SOFT, -1, 1);
     }
-    c.stat(tx, px1 - 40 * u, 830 * u, "YOUR CREDITS", thousands(credits) + " Cr.", 22 * u);
-    c.footer({{3, "Choose"}, {0, "Look at the car"}, {1, "Back"}});
+    c.stat(tx, px1 - 32 * u, py1 - 122 * u, "YOUR CREDITS", thousands(credits) + " Cr.", 21 * u);
+    c.footer({{3, "Choose"}, {0, "Inspect Car"}, {1, "Back"}});
 }
 
 // ---- specifications --------------------------------------------------------------------
@@ -1405,8 +1435,8 @@ void used_list(FeCanvas& c, const View& v) {
 void car_spec(FeCanvas& c, const View& v) {
     float u = c.u;
     FeGtCar car = fe_gt_car(info_car());
-    gt_frame(c, "fe_garage", 0.6f, crumb(v, "SPECIFICATIONS"), car.ok ? car.name : "SPECIFICATIONS");
-    int nb = own_links(v), cur = v.sel;
+    gt_frame(c, "fe_garage", 0.0f, crumb(v, "SPECIFICATIONS"), car.ok ? car.name : "SPECIFICATIONS");
+    int cur = v.sel;
     gt_rail(c, v.rail, true);
     struct Row { std::string label, value; };
     std::vector<Row> rows;
@@ -1415,117 +1445,125 @@ void car_spec(FeCanvas& c, const View& v) {
         if (l.empty() && val.empty()) continue;
         rows.push_back({l, val});
     }
-    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u, y0 = 236 * u;
-    c.slant(x0, y0, x1, 900 * u, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, DEALER, DEALER_D);
+    float x0 = c.X0 + 286 * u, x1 = c.X1 - 88 * u, y0 = 186 * u, y1 = 900 * u;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 1.8f * u, GT_AMBER);
     if (car.ok) {
         if (car.logo) {
             c.layer();
-            c.logo(car.logo, x0 + 90 * u, y0 + 86 * u, 72 * u);
+            c.logo(car.logo, x0 + 78 * u, y0 + 72 * u, 68 * u);
             c.layer();
         }
-        c.text(car.name, x0 + 160 * u, y0 + 70 * u, 34 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-        c.text(car.grade, x0 + 162 * u, y0 + 112 * u, 22 * u, SOFT, SOFT, -1, 1);
+        c.text(car.name, x0 + 136 * u, y0 + 56 * u, 32 * u, WHITE, WHITE, -1, 1);
+        c.text(car.grade, x0 + 138 * u, y0 + 96 * u, 20 * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     }
-    // two columns of rows
-    float ty = y0 + 176 * u, rh = 40 * u, colw = (x1 - x0 - 120 * u) / 2;
+    c.line(x0 + 36 * u, y0 + 134 * u, x1 - 36 * u, y0 + 134 * u, 1.5f * u, GT_AMBER_DIM);
+
+    float ty = y0 + 176 * u, rh = 42 * u, colw = (x1 - x0 - 116 * u) / 2;
     size_t half = (rows.size() + 1) / 2;
     for (size_t i = 0; i < rows.size(); i++) {
-        float cx0 = x0 + 40 * u + (i >= half ? colw + 40 * u : 0), y = ty + (float)(i % half) * rh;
-        c.text(rows[i].label, cx0, y, 18 * u, DIM, DIM, -1, 1);
-        c.text(rows[i].value, cx0 + colw, y, 22 * u, WHITE, SOFT, 1, 1);
-        c.rect(cx0, y + 20 * u, cx0 + colw, y + 21.5f * u, rgba(255, 255, 255, 26), rgba(255, 255, 255, 26));
+        float cx0 = x0 + 36 * u + (i >= half ? colw + 44 * u : 0), y = ty + (float)(i % half) * rh;
+        c.text(rows[i].label, cx0, y, 18 * u, GT_SILVER, GT_SILVER, -1, 1);
+        c.text(rows[i].value, cx0 + colw, y, 21 * u, WHITE, WHITE, 1, 1);
+        c.line(cx0, y + 21 * u, cx0 + colw, y + 21 * u, 1.0f * u, rgba(64, 64, 64));
     }
     int i_page = button_link(v, v.sub == 1 ? "CARSPEC_2" : "CARSPEC_1");
     if (i_page >= 0) {
         bool sel = cur == i_page;
-        float bx1 = x1 - 40 * u, bx0 = bx1 - 280 * u, by0 = 840 * u - 36 * u, by1 = 840 * u + 20 * u;
+        float bx1 = x1 - 36 * u, bx0 = bx1 - 260 * u, by0 = y1 - 82 * u, by1 = y1 - 26 * u;
         action(c, bx0, by0, bx1, by1, v.sub == 1 ? "NEXT PAGE  >" : "<  FIRST PAGE", "", sel, false);
     }
-    if (i_page >= 0 || v.sub == 2) c.text(v.sub == 1 ? "PAGE 1 / 2" : "PAGE 2 / 2", x0 + 40 * u, 840 * u - 8 * u, 18 * u, DIM, DIM, -1, 1);
+    if (i_page >= 0 || v.sub == 2)
+        c.tracked_text(v.sub == 1 ? "PAGE 1 / 2" : "PAGE 2 / 2", x0 + 36 * u, y1 - 54 * u, 17 * u, 1.8f * u, GT_AMBER, GT_AMBER, -1, 1);
     c.footer({{0, "Select"}, {1, "Back"}});
 }
 
-// ---- buying -----------------------------------------------------------------------------
+// ---- buying (buy-confirm.png) -----------------------------------------------------------
 
 void buy_dialog(FeCanvas& c, const View& v, bool bought, bool poor = false) {
     float u = c.u;
     FeGtCar car = fe_gt_car(info_car());
-    gt_frame(c, "fe_dealer", 0.6f, crumb(v), poor ? "NOT ENOUGH CREDITS" : bought ? "YOU HAVE BOUGHT" : "BUY THIS CAR?");
+    gt_frame(c, "fe_dealer", 0.0f, crumb(v), poor ? "INSUFFICIENT CREDITS" : bought ? "PURCHASE COMPLETE" : "PURCHASE CONFIRMATION");
     int cur = v.sel;
     uint32_t credits = mem_r32(CREDITS);
-    float x0 = c.X0 + 420 * u, x1 = c.X1 - 420 * u, y0 = 330 * u, y1 = 820 * u;
-    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, poor ? rgba(220, 36, 40) : bought ? GREEN : DEALER, poor ? rgba(130, 14, 20) : bought ? rgba(40, 150, 80) : DEALER_D);
-    float lx = x0 + 150 * u, ly = y0 + 170 * u;
+    float x0 = c.X0 + 400 * u, x1 = c.X1 - 400 * u, y0 = 280 * u, y1 = 816 * u;
+    uint32_t rim = poor ? RED_SOFT : GT_AMBER;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 2.2f * u, rim);
+    c.rect(x0, y0, x0 + 6 * u, y1, rim, rim);
+
+    float lx = x0 + 132 * u, ly = y0 + 132 * u;
     if (car.logo) {
         c.layer();
-        c.logo(car.logo, lx, ly, 150 * u);
+        c.logo(car.logo, lx, ly, 132 * u);
         c.layer();
     }
-    float tx = lx + 150 * u, w = x1 - tx - 60 * u;
-    c.text(poor ? "YOU CANNOT AFFORD IT YET" : bought ? "WELCOME TO YOUR GARAGE" : "WILL YOU BUY?", tx, y0 + 82 * u, 18 * u,
-           poor ? RED_SOFT : bought ? GREEN : DEALER, poor ? RED_SOFT : bought ? GREEN : rgba(255, 196, 90), -1, 1);
-    c.text(car.name, tx, y0 + 140 * u, fit(c, car.name, 44 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-    c.text(car.grade, tx, y0 + 188 * u, fit(c, car.grade, 24 * u, w, 1), SOFT, SOFT, -1, 1);
+    float tx = lx + 128 * u, w = x1 - tx - 56 * u;
+    c.tracked_text(poor ? "NOT ENOUGH CREDITS" : bought ? "DELIVERED TO GARAGE" : "WILL YOU BUY THIS CAR?", tx, y0 + 64 * u, 17 * u, 2.0f * u,
+                   poor ? RED_SOFT : bought ? GREEN : GT_AMBER, poor ? RED_SOFT : bought ? GREEN : GT_AMBER, -1, 1);
+    c.text(car.name, tx, y0 + 118 * u, fit(c, car.name, 40 * u, w, 1), WHITE, WHITE, -1, 1);
+    c.text(car.grade, tx, y0 + 164 * u, fit(c, car.grade, 22 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.line(x0 + 48 * u, y0 + 214 * u, x1 - 48 * u, y0 + 214 * u, 1.4f * u, GT_AMBER_DIM);
+
     if (poor) {
         uint32_t price = g_info_price ? g_info_price : car.price;
-        c.stat(tx, x1 - 60 * u, y0 + 262 * u, "PRICE", thousands(price) + " Cr.", 26 * u);
-        c.stat(tx, x1 - 60 * u, y0 + 318 * u, "YOUR CREDITS", thousands(credits) + " Cr.", 22 * u);
-        c.text("Win prize money in the races, then come back for it.", tx, y0 + 372 * u, 19 * u, SOFT, SOFT, -1, 1);
+        c.stat(tx, x1 - 56 * u, y0 + 266 * u, "PRICE", thousands(price) + " Cr.", 25 * u);
+        c.stat(tx, x1 - 56 * u, y0 + 322 * u, "YOUR CREDITS", thousands(credits) + " Cr.", 22 * u);
+        c.text("Earn more prize money in race events to afford this vehicle.", tx, y0 + 378 * u, 19 * u, GT_SILVER, GT_SILVER, -1, 1);
     } else if (!bought) {
-        uint32_t price = g_info_price ? g_info_price : car.price;   // the info page's (a used car's own price)
-        c.stat(tx, x1 - 60 * u, y0 + 262 * u, "PRICE", thousands(price) + " Cr.", 26 * u);
-        c.stat(tx, x1 - 60 * u, y0 + 318 * u, credits >= price ? "CREDITS AFTER" : "YOUR CREDITS",
+        uint32_t price = g_info_price ? g_info_price : car.price;
+        c.stat(tx, x1 - 56 * u, y0 + 266 * u, "PRICE", thousands(price) + " Cr.", 25 * u);
+        c.stat(tx, x1 - 56 * u, y0 + 322 * u, credits >= price ? "CREDITS AFTER" : "YOUR CREDITS",
                thousands(credits >= price ? credits - price : credits) + " Cr.", 22 * u);
     } else {
-        c.stat(tx, x1 - 60 * u, y0 + 270 * u, "CREDITS LEFT", thousands(credits) + " Cr.", 26 * u);
-        c.text("It is now the car you drive. Find it under My Home  /  Garage.", tx, y0 + 330 * u, 19 * u, SOFT, SOFT, -1, 1);
+        c.stat(tx, x1 - 56 * u, y0 + 272 * u, "CREDITS REMAINING", thousands(credits) + " Cr.", 25 * u);
+        c.text("It is now your active car. Find it under My Home  /  Garage.", tx, y0 + 336 * u, 19 * u, GT_RULE, GT_RULE, -1, 1);
     }
-    float by0 = y1 - 130 * u, by1 = y1 - 40 * u;
+    float by0 = y1 - 118 * u, by1 = y1 - 36 * u;
     if (bought || poor) {
         int i_ok = link_index(v.page, poor ? "POOR_OK" : "OK");
-        action(c, x1 - 360 * u, by0, x1 - 60 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
+        action(c, x1 - 336 * u, by0, x1 - 56 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
     } else {
         int i_yes = link_index(v.page, "BUY_OK"), i_no = link_index(v.page, "CANCEL");
-        float bw = 300 * u;
-        action(c, x1 - 60 * u - 2 * bw - 30 * u, by0, x1 - 60 * u - bw - 30 * u, by1, "YES", "Buy it", i_yes >= 0 && cur == i_yes, true);
-        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "NO", "Not now", i_no >= 0 && cur == i_no, false);
+        float bw = 280 * u;
+        action(c, x1 - 56 * u - 2 * bw - 24 * u, by0, x1 - 56 * u - bw - 24 * u, by1, "YES", "Purchase", i_yes >= 0 && cur == i_yes, true);
+        action(c, x1 - 56 * u - bw, by0, x1 - 56 * u, by1, "NO", "Cancel", i_no >= 0 && cur == i_no, false);
     }
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
 
-// A car bought while another is in use: "get into it now?" (BUY-CAR-CONF), then CHANGE.
 void getin_dialog(FeCanvas& c, const View& v) {
     float u = c.u;
     bool done = v.kind == K_GOTIN;
     FeGtCar car = done ? fe_gt_current_car() : fe_gt_car(info_car());
-    gt_frame(c, "fe_dealer", 0.6f, crumb(v), done ? "YOUR NEW CAR" : "YOU HAVE BOUGHT");
+    gt_frame(c, "fe_dealer", 0.0f, crumb(v), done ? "ACTIVE CAR CHANGED" : "PURCHASE COMPLETE");
     int cur = v.sel;
-    float x0 = c.X0 + 420 * u, x1 = c.X1 - 420 * u, y0 = 330 * u, y1 = 820 * u;
-    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, GREEN, rgba(40, 150, 80));
-    float lx = x0 + 150 * u, ly = y0 + 170 * u;
+    float x0 = c.X0 + 400 * u, x1 = c.X1 - 400 * u, y0 = 280 * u, y1 = 816 * u;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 2.2f * u, GT_AMBER);
+    c.rect(x0, y0, x0 + 6 * u, y1, GT_AMBER, GT_AMBER);
+    float lx = x0 + 132 * u, ly = y0 + 132 * u;
     if (car.logo) {
         c.layer();
-        c.logo(car.logo, lx, ly, 150 * u);
+        c.logo(car.logo, lx, ly, 132 * u);
         c.layer();
     }
-    float tx = lx + 150 * u, w = x1 - tx - 60 * u;
-    c.text(done ? "YOU HAVE GOTTEN INTO" : "HAS BEEN PURCHASED", tx, y0 + 82 * u, 18 * u, GREEN, GREEN, -1, 1);
-    c.text(car.name, tx, y0 + 140 * u, fit(c, car.name, 44 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-    c.text(car.grade, tx, y0 + 188 * u, fit(c, car.grade, 24 * u, w, 1), SOFT, SOFT, -1, 1);
-    c.stat(tx, x1 - 60 * u, y0 + 270 * u, "CREDITS LEFT", thousands(mem_r32(CREDITS)) + " Cr.", 26 * u);
-    c.text(done ? "It is now the car you drive." : "Will you get into the car now?", tx, y0 + 330 * u, 19 * u,
-           done ? SOFT : rgba(255, 196, 90), done ? SOFT : rgba(255, 196, 90), -1, 1);
-    float by0 = y1 - 130 * u, by1 = y1 - 40 * u, bw = 300 * u;
+    float tx = lx + 128 * u, w = x1 - tx - 56 * u;
+    c.tracked_text(done ? "ACTIVE CAR SELECTED" : "DELIVERED TO GARAGE", tx, y0 + 64 * u, 17 * u, 2.0f * u, GREEN, GREEN, -1, 1);
+    c.text(car.name, tx, y0 + 118 * u, fit(c, car.name, 40 * u, w, 1), WHITE, WHITE, -1, 1);
+    c.text(car.grade, tx, y0 + 164 * u, fit(c, car.grade, 22 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.line(x0 + 48 * u, y0 + 214 * u, x1 - 48 * u, y0 + 214 * u, 1.4f * u, GT_AMBER_DIM);
+    c.stat(tx, x1 - 56 * u, y0 + 266 * u, "CREDITS REMAINING", thousands(mem_r32(CREDITS)) + " Cr.", 25 * u);
+    c.text(done ? "You are now driving this car." : "Change into this car now?", tx, y0 + 332 * u, 20 * u,
+           done ? GT_RULE : GT_AMBER_HI, done ? GT_RULE : GT_AMBER_HI, -1, 1);
+    float by0 = y1 - 118 * u, by1 = y1 - 36 * u, bw = 280 * u;
     if (done) {
         int i_ok = link_index(v.page, "OK");
-        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
+        action(c, x1 - 56 * u - bw, by0, x1 - 56 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
     } else {
         int i_yes = link_index(v.page, "BUY_CHANGE_OK"), i_no = link_index(v.page, "CANCEL");
-        action(c, x1 - 60 * u - 2 * bw - 30 * u, by0, x1 - 60 * u - bw - 30 * u, by1, "YES", "Drive it now", i_yes >= 0 && cur == i_yes, true);
-        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "NO", "Keep my car", i_no >= 0 && cur == i_no, false);
+        action(c, x1 - 56 * u - 2 * bw - 24 * u, by0, x1 - 56 * u - bw - 24 * u, by1, "YES", "Drive it now", i_yes >= 0 && cur == i_yes, true);
+        action(c, x1 - 56 * u - bw, by0, x1 - 56 * u, by1, "NO", "Keep current car", i_no >= 0 && cur == i_no, false);
     }
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
@@ -1544,39 +1582,52 @@ std::string shop_crumb(const View& v, const char* where = nullptr) {
     return s;
 }
 
-// The car the parts are for: the car in use.
+// The car the parts are for: purist GT1 amber-wireframe machine fitment block.
 void your_car(FeCanvas& c, float x0, float y0, float x1, float y1) {
     float u = c.u;
     FeGtCar car = fe_gt_current_car();
-    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x0 + 8 * u, y1, ACCENT, ACCENT_D);
-    c.text("FOR YOUR CAR", x0 + 36 * u, y0 + 34 * u, 15 * u, DIM, DIM, -1, 1);
-    float my = (y0 + y1) * 0.5f + 14 * u, tx = x0 + 36 * u;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 1.8f * u, GT_AMBER_DIM);
+    c.rect(x0, y0, x0 + 6 * u, y1, GT_AMBER, GT_AMBER);
+    c.tracked_text("CURRENT MACHINE", x0 + 32 * u, y0 + 36 * u, 15 * u, 2.2f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.rect(x0 + 32 * u, y0 + 58 * u, x1 - 30 * u, y0 + 59.5f * u, rgba(224, 146, 0, 85), rgba(224, 146, 0, 85));
+
+    float my = y0 + (y1 - y0 + 58 * u) * 0.5f, tx = x0 + 32 * u;
     if (car.ok && car.logo) {
         c.layer();
-        c.logo(car.logo, tx + 30 * u, my, 48 * u);
+        c.logo(car.logo, tx + 28 * u, my, 50 * u);
         c.layer();
-        tx += 78 * u;
+        tx += 76 * u;
     }
     if (car.ok) {
-        c.text(car.name, tx, my - 10 * u, fit(c, car.name, 28 * u, x1 - tx - 30 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-        c.text(car.grade, tx, my + 22 * u, fit(c, car.grade, 17 * u, x1 - tx - 30 * u, 1), SOFT, SOFT, -1, 1);
+        std::string nm = fe_upper(car.name);
+        c.text(nm, tx, my - 14 * u, fit(c, nm, 25 * u, x1 - tx - 28 * u, 1), WHITE, WHITE, -1, 1);
+        c.text(fe_upper(car.grade), tx, my + 20 * u, fit(c, fe_upper(car.grade), 17 * u, x1 - tx - 28 * u, 1), GT_SILVER, GT_SILVER, -1, 1);
     } else {
-        c.text("No car: buy one to fit parts.", tx, my, 22 * u, SOFT, SOFT, -1, 1);
+        c.text("NO CAR IN GARAGE", tx, my, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
     }
 }
 
+// Purist High-Res GT1 Tune Shop Hub (mazdaspeed.slt):
+// pure black canvas, custom oblique works-tuner logotype + wide-tracked PARTS LINE UP,
+// 4x2 grid of crisp amber-outlined rounded squares on pure black with upright bold
+// Helvetica category labels below each frame, and a clean right-hand technical spec frame.
 void shop_hub(FeCanvas& c, const View& v) {
     float u = c.u;
     bool tuner = v.shop != v.maker->key;
-    gt_frame(c, "fe_workshop", 0.25f, crumb(v), tuner ? shop_name(v) : "TUNE UP");
+    std::string sname = tuner ? shop_name(v) : "TUNE UP";
+    gt_frame(c, "fe_workshop", 0.25f, crumb(v), sname);
     int cur = v.sel;
     gt_rail(c, v.rail, true);
-    c.text(tuner ? std::string("Works tuning parts from ") + shop_name(v) + ", fitted to the car you drive."
-                 : std::string("The maker's own tuning parts, fitted to the car you drive."),
-           c.X0 + 96 * u, 176 * u, 22 * u, SOFT, SOFT, -1, 1);
-    float x0 = c.X0 + 300 * u, x1 = c.X1 - 96 * u - 470 * u, gap = 22 * u, y0 = 236 * u;
-    float cw = (x1 - x0 - 3 * gap) / 4, ch = 312 * u;
+
+    float gx0 = c.X0 + 256 * u, gx1 = c.X0 + 1284 * u;
+    // Top logotype header matching mazdaspeed.slt: bold oblique works-tuner mark + wide-tracked PARTS LINE UP
+    c.tracked_text(fe_upper(sname), gx0, 158 * u, 50 * u, 2.5f * u, GT_RULE, rgba(192, 192, 196), -1, 0);
+    float plw = c.tracked_text("PARTS LINE UP", gx0, 214 * u, 21 * u, 6.5f * u, GT_SILVER, GT_SILVER, -1, 1);
+    c.rect(gx0 + plw + 24 * u, 213 * u, gx1, 215 * u, GT_AMBER_DIM, GT_AMBER_DIM);
+
+    float gap_x = 36 * u, cw = (gx1 - gx0 - 3 * gap_x) / 4.0f;   // 230 * u square vector frames
+    float y0 = 254 * u, row_step = cw + 92 * u;
     int shown = -1;
     for (int i = 0; i < own_links(v); i++) {
         std::string t = v.page.links[i].to;
@@ -1584,101 +1635,141 @@ void shop_hub(FeCanvas& c, const View& v) {
         if (t.compare(0, v.shop.size() + 1, v.shop + "-") != 0) continue;
         int cat = category_of(t.substr(v.shop.size() + 1));
         if (cat < 0) continue;
-        // the game's order: muffler, brake, engine, transmission / turbo, suspension, tire, others
-        int slot = cat < 4 ? cat : cat;
-        int col = slot % 4, row = slot / 4;
-        float a = x0 + col * (cw + gap), b = y0 + row * (ch + gap);
+        int col = cat % 4, row = cat / 4;
+        float a = gx0 + col * (cw + gap_x), b = y0 + row * row_step;
         bool sel = cur == i;
         if (sel) shown = cat;
-        panel(c, a, b - (sel ? 8 * u : 0), a + cw, b + ch - (sel ? 8 * u : 0), sel, 16);
-        float lift = sel ? 8 * u : 0;
-        float ix = a + cw * 0.5f, iy = b - lift + 118 * u;
-        uint32_t bg = sel ? rgba(46, 34, 30) : rgba(24, 27, 35);
-        c.disc(ix, iy, 96 * u, sel ? rgba(255, 140, 40, 70) : rgba(255, 255, 255, 18), rgba(255, 255, 255, 0));
-        c.disc(ix, iy, 84 * u, bg, bg);
-        c.image(category_tile(cat), ix - 74 * u, iy - 74 * u, ix + 74 * u, iy + 74 * u, sel ? WHITE : rgba(196, 200, 212));
+
+        float rad = 22 * u;
+        if (sel) {
+            c.rrect(a, b, a + cw, b + cw, rad, GT_AMBER_BG, rgba(16, 9, 0, 235));
+            c.rrect_line(a - 5 * u, b - 5 * u, a + cw + 5 * u, b + cw + 5 * u, rad + 4 * u, 1.6f * u, rgba(255, 186, 32, 130));
+            c.rrect_line(a, b, a + cw, b + cw, rad, 5.0f * u, GT_AMBER_HI);
+        } else {
+            c.rrect(a, b, a + cw, b + cw, rad, GT_BLACK, GT_BLACK);
+            c.rrect_line(a, b, a + cw, b + cw, rad, 3.8f * u, GT_AMBER);
+        }
+
+        // High-res vector part illustration centred directly on pure black (no grey circle!)
+        float ix = a + cw * 0.5f, iy = b + cw * 0.5f, pad = 22 * u;
+        c.image(category_tile(cat), a + pad, b + pad, a + cw - pad, b + cw - pad, sel ? WHITE : rgba(214, 216, 220));
         c.layer();
-        c.text(kCats[cat].name, a + cw * 0.5f, b - lift + 252 * u, fit(c, kCats[cat].name, 26 * u, cw - 30 * u), WHITE, rgba(210, 218, 234), 0, 0, 0, 2 * u);
+
+        // Upright bold Helvetica label centred directly below the amber square
+        uint32_t lc = sel ? GT_AMBER_HI : GT_RULE;
+        c.text(kCats[cat].name, ix, b + cw + 32 * u, fit(c, kCats[cat].name, 22 * u, cw + 16 * u, 1), lc, lc, 0, 1);
     }
-    // the category under the pointer, and the car
-    float px0 = x1 + 40 * u, px1 = c.X1 - 96 * u;
-    c.slant(px0, y0, px1, 700 * u, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, y0, px1, y0 + 6 * u, DEALER, DEALER_D);
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
-    c.text(tuner ? "WORKS TUNER" : "TUNING PARTS", tx, y0 + 52 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
-    c.text(tuner ? shop_name(v) : v.maker->name, tx, y0 + 104 * u, fit(c, tuner ? shop_name(v) : v.maker->name, 44 * u, w), WHITE,
-           rgba(210, 218, 234), -1, 0, 0, 3 * u);
+
+    // Right column: purist GT1 amber-wireframe technical specification & machine fitment boxes
+    float px0 = gx1 + 48 * u, px1 = c.X1 - 88 * u, py0 = 254 * u, py1 = 636 * u;
+    c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER_DIM);
+    c.rect(px0, py0, px0 + 6 * u, py1, GT_AMBER, GT_AMBER);
+
+    float tx = px0 + 34 * u, w = px1 - px0 - 68 * u;
+    c.tracked_text(tuner ? "WORKS TUNER" : "TUNING PARTS", tx, py0 + 40 * u, 15 * u, 2.2f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.text(fe_upper(sname), tx, py0 + 88 * u, fit(c, fe_upper(sname), 34 * u, w, 0), GT_RULE, GT_RULE, -1, 0);
+    c.rect(tx, py0 + 124 * u, px1 - 30 * u, py0 + 126 * u, GT_AMBER, GT_AMBER);
+
     if (shown >= 0) {
-        c.text(kCats[shown].name, tx, y0 + 196 * u, 28 * u, ACCENT, rgba(255, 150, 80), -1, 0);
-        float y = y0 + 246 * u;
-        for (const std::string& l : fe_wrap(kCats[shown].desc, 21 * u, w)) {
-            c.text(l, tx, y, 21 * u, SOFT, SOFT, -1, 1);
-            y += 34 * u;
+        c.text(kCats[shown].name, tx, py0 + 168 * u, 26 * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        float y = py0 + 216 * u;
+        for (const std::string& l : fe_wrap(kCats[shown].desc, 20 * u, w)) {
+            c.text(l, tx, y, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
+            y += 33 * u;
         }
     } else {
-        float y = y0 + 196 * u;
-        for (const std::string& l : fe_wrap("Choose a category of parts.", 21 * u, w)) {
-            c.text(l, tx, y, 21 * u, SOFT, SOFT, -1, 1);
-            y += 34 * u;
+        float y = py0 + 174 * u;
+        for (const std::string& l : fe_wrap("Select a parts category to inspect and fit components.", 20 * u, w)) {
+            c.text(l, tx, y, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
+            y += 33 * u;
         }
     }
-    your_car(c, px0, 730 * u, px1, 880 * u);
+
+    your_car(c, px0, 668 * u, px1, 884 * u);
     c.footer({{2, "Move"}, {0, "Enter"}, {1, "Back"}});
 }
 
+// Authentic GT1 category parts page (mazdaspeed-brake.png):
+// top rounded-square amber category badge + oblique works-tuner logotype + PARTS LINE UP,
+// faint dark watermark of the category part behind hollow amber rounded-square checkboxes.
 void shop_category(FeCanvas& c, const View& v) {
     float u = c.u;
     const Category& cat = kCats[v.sub];
-    gt_frame(c, "fe_workshop", 0.4f, shop_crumb(v), cat.name);
+    gt_frame(c, "fe_workshop", 0.0f, v.maker ? v.maker->name : "DEALER", std::string(shop_name(v)) + " / " + cat.name);
     int cur = v.sel;
     gt_rail(c, v.rail, true);
-    float x0 = c.X0 + 300 * u, x1 = c.X0 + 1110 * u, y0 = 236 * u;
+
+    float x0 = c.X0 + 276 * u, x1 = c.X0 + 1236 * u;
+    // Top category icon badge + oblique tuner logotype + PARTS LINE UP
+    float ibx = x0, iby = 136 * u, ibs = 124 * u;
+    c.rrect(ibx, iby, ibx + ibs, iby + ibs, 16 * u, GT_BLACK, GT_BLACK);
+    c.rrect_line(ibx, iby, ibx + ibs, iby + ibs, 16 * u, 3.2f * u, GT_AMBER);
+    c.image(category_tile(v.sub), ibx + 14 * u, iby + 14 * u, ibx + ibs - 14 * u, iby + ibs - 14 * u, GT_RULE);
+    c.layer();
+    c.text(cat.name, ibx + ibs * 0.5f, iby + ibs + 22 * u, fit(c, cat.name, 18 * u, ibs + 24 * u, 1), GT_RULE, GT_RULE, 0, 1);
+
+    float hx = ibx + ibs + 34 * u;
+    c.tracked_text(fe_upper(shop_name(v)), hx, 184 * u, 50 * u, 2.5f * u, GT_RULE, rgba(192, 192, 196), -1, 0);
+    float plw = c.tracked_text("PARTS LINE UP", hx, 240 * u, 21 * u, 6.0f * u, GT_SILVER, GT_SILVER, -1, 1);
+    c.rect(hx + plw + 24 * u, 239 * u, x1, 241 * u, GT_AMBER_DIM, GT_AMBER_DIM);
+
+    // Subtle dark watermark of the category component behind the list (mazdaspeed-brake.png)
+    float wcx = (x0 + x1) * 0.5f, wcy = 600 * u, wr = 220 * u;
+    c.image(category_tile(v.sub), wcx - wr, wcy - wr, wcx + wr, wcy + wr, rgba(255, 255, 255, 34));
+    c.layer();
+
     int shown = -1;
     std::vector<std::pair<int, const Part*>> items;
     for (int i = 0; i < own_links(v); i++) {
         std::string id = part_target(v.shop, v.page.links[i].to);
         if (!id.empty()) items.push_back({i, part_of(id)});
     }
-    float rh = 104 * u, gap = 18 * u, y = y0;
+    float rh = items.size() > 4 ? 86 * u : 102 * u, gap = 16 * u, y = 322 * u;
     for (auto& it : items) {
         bool sel = cur == it.first;
         if (sel) shown = (int)(&it - &items[0]);
-        c.card(x0 + (sel ? 18 * u : 0), y, x1, y + rh, sel, false, DEALER);
-        uint32_t tc = sel ? INK : WHITE, dc = sel ? rgba(60, 64, 76) : DIM;
-        c.text(it.second->name, x0 + 60 * u + (sel ? 18 * u : 0), y + 40 * u, 30 * u, tc, tc, -1, 0);
-        std::string kind = *it.second->variant ? std::string("Choose from ") +
-                               (it.second->variant[0] == 'S' && it.second->variant[1] == 't' ? "stages" : "several versions")
-                                               : "One version";
-        c.text(kind, x0 + 62 * u + (sel ? 18 * u : 0), y + 76 * u, 17 * u, dc, dc, -1, 1);
+        if (sel) {
+            c.rect(x0, y, x1, y + rh, rgba(64, 20, 10, 220), rgba(40, 12, 6, 220));
+            c.box_line(x0, y, x1, y + rh, 2.0f * u, GT_AMBER_HI);
+        } else {
+            c.rect(x0, y, x1, y + rh, rgba(0, 0, 0, 175), rgba(0, 0, 0, 175));
+            c.box_line(x0, y, x1, y + rh, 1.2f * u, rgba(72, 72, 72));
+        }
+        // Authentic GT1 hollow amber rounded-square checkbox (mazdaspeed-brake.png)
+        float sq = 38 * u, sx = x0 + 24 * u, sy = y + (rh - sq) * 0.5f;
+        if (sel) c.rrect(sx + 6 * u, sy + 6 * u, sx + sq - 6 * u, sy + sq - 6 * u, 3 * u, GT_AMBER_HI, GT_AMBER_HI);
+        c.rrect_line(sx, sy, sx + sq, sy + sq, 6 * u, (sel ? 3.8f : 3.2f) * u, sel ? GT_AMBER_HI : GT_AMBER);
+
+        uint32_t tc = sel ? GT_AMBER_HI : GT_RULE;
+        c.tracked_text(fe_upper(it.second->name), sx + sq + 24 * u, y + rh * 0.38f, 26 * u, 1.2f * u, tc, tc, -1, 1);
+        std::string kind = *it.second->variant
+                               ? (it.second->variant[0] == 'S' && it.second->variant[1] == 't' ? "MULTI-STAGE TUNING" : "MULTIPLE COMPOUNDS / SPECS")
+                               : "SINGLE SPECIFICATION";
+        c.tracked_text(kind, sx + sq + 26 * u, y + rh * 0.72f, 14 * u, 1.8f * u, sel ? GT_RULE : GT_GREY, sel ? GT_RULE : GT_GREY, -1, 1);
         y += rh + gap;
     }
-    // the category: the game's emblem for it, and the part under the pointer
-    float px0 = x1 + 40 * u, px1 = c.X1 - 96 * u;
-    c.slant(px0, y0, px1, 700 * u, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, y0, px1, y0 + 6 * u, DEALER, DEALER_D);
-    {
-        float ix = px1 - 93 * u, iy = y0 + 83 * u;
-        uint32_t bg = rgba(24, 27, 35);
-        c.disc(ix, iy, 58 * u, bg, bg);
-        c.image(category_tile(v.sub), ix - 44 * u, iy - 44 * u, ix + 44 * u, iy + 44 * u);
-    }
-    c.layer();
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
-    c.text(shop_name(v), tx, y0 + 56 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
-    c.text(cat.name, tx, y0 + 104 * u, fit(c, cat.name, 40 * u, w - 140 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+
+    // Right column: pure #000000 GT_AMBER-framed technical notes + your_car
+    float px0 = x1 + 40 * u, px1 = c.X1 - 88 * u, py0 = 254 * u, py1 = 640 * u;
+    c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER_DIM);
+    c.rect(px0, py0, px0 + 6 * u, py1, GT_AMBER, GT_AMBER);
+    float tx = px0 + 34 * u, w = px1 - px0 - 68 * u;
+    c.tracked_text(cat.name, tx, py0 + 40 * u, 15 * u, 2.2f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    const char* ptitle = shown >= 0 ? items[shown].second->name : cat.name;
+    c.text(ptitle, tx, py0 + 88 * u, fit(c, ptitle, 28 * u, w, 1), WHITE, WHITE, -1, 1);
+    c.line(tx, py0 + 124 * u, px1 - 30 * u, py0 + 124 * u, 1.4f * u, GT_AMBER_DIM);
     const char* desc = shown >= 0 ? items[shown].second->desc : cat.desc;
-    if (shown >= 0) c.text(items[shown].second->name, tx, y0 + 200 * u, fit(c, items[shown].second->name, 26 * u, w), ACCENT, rgba(255, 150, 80), -1, 0);
-    float ty = y0 + 250 * u;
+    float ty = py0 + 168 * u;
     for (const std::string& l : fe_wrap(desc, 20 * u, w)) {
-        c.text(l, tx, ty, 20 * u, SOFT, SOFT, -1, 1);
-        ty += 32 * u;
+        c.text(l, tx, ty, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
+        ty += 33 * u;
     }
-    your_car(c, px0, 730 * u, px1, 880 * u);
-    c.footer({{3, "Choose"}, {0, "Look at the part"}, {1, "Back"}});
+    your_car(c, px0, 668 * u, px1, 884 * u);
+    c.footer({{3, "Choose"}, {0, "Inspect Part"}, {1, "Back"}});
 }
 
-// What the part page prints in its value box (x 440..525): the price (or "Purchased"),
-// then current and new power.
 struct PartValues { std::string price, now, after; bool owned = false; };
 PartValues part_values() {
     PartValues r;
@@ -1694,83 +1785,118 @@ PartValues part_values() {
     return r;
 }
 
+// Authentic GT1 Part Blueprint & Purchase Screen (mazdaspeed-brake1.png):
+// upper-left white-on-black technical line blueprint, upper-right upright title & technical notes,
+// lower-left amber-checkbox variant selector + active car, lower-right "| Price _____" L-bracket + hollow amber BUY circle.
 void shop_part(FeCanvas& c, const View& v) {
     float u = c.u;
     const Part* p = part_of(v.part);
     const Category& cat = kCats[v.sub];
-    gt_frame(c, "fe_workshop", 0.4f, shop_crumb(v, cat.name), p->name);
+    gt_frame(c, "fe_workshop", 0.0f, v.maker ? v.maker->name : "DEALER", std::string(shop_name(v)) + " / " + cat.name);
     int cur = v.sel;
     gt_rail(c, v.rail, true);
     uint32_t credits = mem_r32(CREDITS);
     PartValues pv = part_values();
     uint32_t price = pv.price.empty() ? 0 : (uint32_t)std::strtoul(pv.price.c_str(), nullptr, 10);
     g_part_price = price;
-    // the part: the game's drawing of it (its racing modification is the 3D car)
-    float ix0 = c.X0 + 300 * u, ix1 = c.X0 + 1090 * u, iy0 = 236 * u, iy1 = 590 * u;
-    c.rrect(ix0, iy0, ix1, iy1, 18 * u, rgba(10, 12, 16, 200), rgba(4, 5, 8, 220));
+
+    // Upper-left: white-on-black technical blueprint (or 3D car for Racing Modification)
+    float ix0 = c.X0 + 276 * u, ix1 = c.X0 + 1040 * u, iy0 = 152 * u, iy1 = 524 * u;
+    c.rect(ix0, iy0, ix1, iy1, GT_BLACK, GT_BLACK);
     if (v.part == "OTHERS1") {
-        float sw = 214 * 2.6f * u, sh = 121 * 2.6f * u, cx = (ix0 + ix1) * 0.5f, cy = (iy0 + iy1) * 0.5f;
+        float sw = 214 * 2.7f * u, sh = 121 * 2.7f * u, cx = (ix0 + ix1) * 0.5f, cy = (iy0 + iy1) * 0.5f;
         c.game(92, 27, 306, 148, cx - sw * 0.5f, cy - sh * 0.5f, cx + sw * 0.5f, cy + sh * 0.5f);
-    } else if (const char* pic = part_picture(v.part)) {   // the HD remake of the game's drawing of it
-        // 2.2 : 1 pictures (tools/hd_parts.py ASPECT), fitted into the box
+    } else if (const char* pic = part_picture(v.part)) {
         float cx = (ix0 + ix1) * 0.5f, cy = (iy0 + iy1) * 0.5f;
-        float w = std::min(ix1 - ix0 - 24 * u, (iy1 - iy0 - 24 * u) * 2.2f), h = w / 2.2f;
+        float w = std::min(ix1 - ix0 - 16 * u, (iy1 - iy0 - 16 * u) * 2.2f), h = w / 2.2f;
         c.image(pic, cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f);
     }
     c.layer();
-    // the variants: the page's links to its siblings (tires: type circles, compound boxes;
-    // stabilizers: a row per side)
-    float cy = 618 * u;
-    for (const ChipRow& row : part_chip_rows(v)) {
-        float cx = ix0;
-        if (!row.label.empty()) {
-            std::string l = row.label;
-            for (char& ch : l) ch = (char)std::toupper((unsigned char)ch);
-            c.text(l, cx, cy + 26 * u, 16 * u, DIM, DIM, -1, 1);
-            cx += 84 * u;
+
+    // Upper-right: upright Helvetica part title, variant, and technical description (mazdaspeed-brake1.png)
+    float rx0 = ix1 + 36 * u, rx1 = c.X1 - 88 * u, rw = rx1 - rx0;
+    c.text(p->name, rx0, 178 * u, fit(c, p->name, 38 * u, rw, 1), GT_RULE, GT_RULE, -1, 1);
+    float dy = 226 * u;
+    if (*p->variant) {
+        c.tracked_text(fe_upper(p->variant), rx0, 224 * u, 20 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        dy = 268 * u;
+    }
+    c.line(rx0, dy - 14 * u, rx1, dy - 14 * u, 1.4f * u, GT_AMBER_DIM);
+    float ty = dy + 16 * u;
+    for (const std::string& l : fe_wrap(p->desc, 22 * u, rw)) {
+        c.text(l, rx0, ty, 22 * u, GT_SILVER, GT_SILVER, -1, 1);
+        ty += 36 * u;
+    }
+
+    // Lower-left: variant checkboxes (GT1 hollow amber rounded-square boxes) + your_car
+    std::vector<ChipRow> crows = part_chip_rows(v);
+    float cy = 548 * u;
+    if (crows.empty()) {
+        // Static GT1 checkbox badge naming the single part (matching mazdaspeed-brake1.png "[ ] SPORTS BRAKE KIT")
+        float sq = 42 * u;
+        c.rrect_line(ix0 + 16 * u, cy, ix0 + 16 * u + sq, cy + sq, 6 * u, 3.6f * u, GT_AMBER);
+        c.tracked_text(fe_upper(p->name), ix0 + 16 * u + sq + 22 * u, cy + sq * 0.5f, 26 * u, 1.4f * u, GT_RULE, GT_RULE, -1, 1);
+        cy += 72 * u;
+    } else {
+        for (const ChipRow& row : crows) {
+            float cx = ix0;
+            if (!row.label.empty()) {
+                c.tracked_text(fe_upper(row.label), cx, cy + 24 * u, 16 * u, 1.6f * u, GT_AMBER, GT_AMBER, -1, 1);
+                cx += 92 * u;
+            }
+            bool any = !row.chips.empty();
+            for (const Chip& ch : row.chips) {
+                bool sel = cur == ch.link;
+                float tw = c.text_w(ch.label, 19 * u, 1) + 74 * u, bx1 = cx + tw;
+                c.rect(cx, cy, bx1, cy + 50 * u, sel ? rgba(74, 20, 12) : GT_BLACK, sel ? rgba(74, 20, 12) : GT_BLACK);
+                c.box_line(cx, cy, bx1, cy + 50 * u, (sel ? 2.2f : 1.3f) * u,
+                           sel ? GT_AMBER_HI : ch.active ? GT_AMBER : rgba(82, 82, 82));
+                float sq = 24 * u, sx = cx + 14 * u, sy = cy + 13 * u;
+                if (ch.active) c.rrect(sx + 4 * u, sy + 4 * u, sx + sq - 4 * u, sy + sq - 4 * u, 2 * u, GT_AMBER_HI, GT_AMBER_HI);
+                c.rrect_line(sx, sy, sx + sq, sy + sq, 4 * u, 2.4f * u, sel ? GT_AMBER_HI : GT_AMBER);
+                uint32_t tc = sel ? GT_AMBER_HI : ch.active ? WHITE : GT_SILVER;
+                c.text(ch.label, sx + sq + 14 * u, cy + 25 * u, 19 * u, tc, tc, -1, 1);
+                cx = bx1 + 12 * u;
+            }
+            if (any) cy += 62 * u;
         }
-        bool any = !row.chips.empty();
-        for (const Chip& ch : row.chips) {
-            bool sel = cur == ch.link;
-            float w = c.text_w(ch.label, 20 * u, 1) + 56 * u, x1 = cx + w;
-            if (sel) c.slant(cx - 6 * u, cy - 6 * u, x1 + 6 * u, cy + 58 * u, 10 * u, rgba(255, 112, 28, 80), rgba(255, 112, 28, 30), 10 * u);
-            uint32_t a = sel ? rgba(250, 251, 255) : ch.active ? rgba(150, 62, 18, 240) : PANEL;
-            uint32_t b = sel ? rgba(212, 218, 232) : ch.active ? rgba(96, 36, 10, 240) : PANEL_D;
-            c.slant(cx, cy, x1, cy + 52 * u, 10 * u, a, b, 1.2f * u);
-            if (ch.active) c.rect(cx + 8 * u, cy + 46 * u, x1 - 4 * u, cy + 52 * u, ACCENT, ACCENT_D);
-            c.text(ch.label, cx + 28 * u, cy + 26 * u, 20 * u, sel ? INK : WHITE, sel ? INK : WHITE, -1, 1);
-            cx = x1 + 14 * u;
-        }
-        if (any) cy += 68 * u;
     }
-    // the part: name, description, price, power, BUY
-    float px0 = ix1 + 40 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 900 * u;
-    c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
-    c.text(std::string(shop_name(v)) + "  /  " + cat.name, tx, py0 + 50 * u, 16 * u, DEALER, rgba(255, 196, 90), -1, 1);
-    c.text(p->name, tx, py0 + 100 * u, fit(c, p->name, 36 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-    if (*p->variant) c.text(p->variant, tx, py0 + 144 * u, 22 * u, ACCENT, rgba(255, 150, 80), -1, 1);
-    float ty = py0 + 194 * u;
-    for (const std::string& l : fe_wrap(p->desc, 19 * u, w)) {
-        c.text(l, tx, ty, 19 * u, SOFT, SOFT, -1, 1);
-        ty += 30 * u;
-    }
-    float sy = py1 - 290 * u;
-    bool have_car = fe_gt_current_car().ok;
-    std::string ps = pv.owned ? "Purchased" : price ? thousands(price) + " Cr." : have_car ? "Not for this car" : "No car";
-    c.stat(tx, px1 - 40 * u, sy, "PRICE", ps, 26 * u);
-    if (!pv.now.empty()) {
-        c.stat(tx, px1 - 40 * u, sy + 50 * u, "POWER NOW", pv.now + " HP", 22 * u);
-        int gain = pv.after.empty() ? 0 : atoi(pv.after.c_str()) - atoi(pv.now.c_str());
-        c.stat(tx, px1 - 40 * u, sy + 94 * u, "WITH THIS PART", pv.after.empty() ? "" : pv.after + " HP  (+" + std::to_string(gain) + ")", 22 * u);
-    }
+    your_car(c, ix0, 756 * u, ix1, 904 * u);
+
+    // Lower-right: authentic GT1 amber L-bracket "| Price ________" + hollow amber BUY circle (mazdaspeed-brake1.png!)
     int i_buy = button_link(v, "BUY");
+    bool have_car = fe_gt_current_car().ok;
     bool can = price && credits >= price && !pv.owned;
-    std::string sub = pv.owned ? "Already fitted" : !price ? (have_car ? "Does not fit your car" : "You have no car to fit it to") : can ? "Credits after: " + thousands(credits - price) + " Cr."
-                                                                                       : "Not enough credits";
-    if (i_buy >= 0) action(c, tx, py1 - 120 * u, px1 - 40 * u, py1 - 30 * u, "BUY", sub.c_str(), cur == i_buy, true);
-    your_car(c, ix0, 770 * u, ix1, 900 * u);
+    float buy_r = 92 * u, buy_cx = rx1 - buy_r - 8 * u, buy_cy = 804 * u;
+    float lx0 = rx0, lx1 = buy_cx - buy_r - 36 * u;
+
+    if (!pv.now.empty()) {
+        int gain = pv.after.empty() ? 0 : atoi(pv.after.c_str()) - atoi(pv.now.c_str());
+        c.text("POWER", lx0, 694 * u, 16 * u, GT_SILVER, GT_SILVER, -1, 1);
+        std::string pwr = pv.now + " HP  ->  " + (pv.after.empty() ? pv.now : pv.after) + " HP";
+        if (gain > 0) pwr += "  (+" + std::to_string(gain) + ")";
+        c.text(pwr, lx1, 694 * u, 21 * u, gain > 0 ? GREEN : WHITE, gain > 0 ? GREEN : WHITE, 1, 1);
+        c.line(lx0, 718 * u, lx1, 718 * u, 1.2f * u, rgba(72, 72, 72));
+    }
+
+    // Thick GT1 amber L-bracket framing Price
+    float py_top = 762 * u, py_bot = 820 * u;
+    c.rect(lx0, py_top, lx0 + 10 * u, py_bot, GT_AMBER, GT_AMBER);
+    c.rect(lx0, py_bot - 3.5f * u, lx1, py_bot, GT_AMBER, GT_AMBER);
+    c.text("Price", lx0 + 22 * u, 792 * u, 26 * u, GT_RULE, GT_RULE, -1, 1);
+    std::string ps = pv.owned ? "PURCHASED" : price ? thousands(price) : have_car ? "N/A" : "NO CAR";
+    uint32_t pcol = pv.owned ? GREEN : !price ? GT_GREY : can ? GT_CREDITS : RED_SOFT;
+    c.tracked_text(ps, lx1 - 6 * u, 792 * u, 28 * u, 1.5f * u, pcol, pcol, 1, 1);
+
+    std::string sub = pv.owned ? "Already fitted to your car"
+                    : !price ? (have_car ? "Not compatible with current car" : "No active car")
+                    : can ? ("Credits after: " + thousands(credits - price) + " Cr.")
+                          : "Insufficient credits";
+    c.text(sub, lx0, 852 * u, 17 * u, can ? GT_SILVER : (pv.owned ? GREEN : RED_SOFT), can ? GT_SILVER : (pv.owned ? GREEN : RED_SOFT), -1, 1);
+
+    if (i_buy >= 0) {
+        gt1_circle_btn(c, buy_cx, buy_cy, buy_r, "BUY", "", cur == i_buy, !can);
+    }
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
 
@@ -1780,26 +1906,29 @@ void part_dialog(FeCanvas& c, const View& v) {
     const Part* p = part_of(v.part);
     bool fitted = v.kind == K_PUTON || v.kind == K_PUTON2;
     bool need = v.kind == K_PARTNEED;
-    const char* title = fitted ? "PART FITTED" : v.kind == K_PARTFIT ? "FIT IT NOW?" : v.kind == K_PARTPOOR ? "NOT ENOUGH CREDITS"
-                      : v.kind == K_PARTDO ? "BUY AND FIT?" : need ? "NOT YET" : "BUY THIS PART?";
-    gt_frame(c, "fe_workshop", 0.6f, shop_crumb(v, v.sub >= 0 ? kCats[v.sub].name : nullptr), title);
+    const char* title = fitted ? "PART INSTALLED" : v.kind == K_PARTFIT ? "INSTALL PART?" : v.kind == K_PARTPOOR ? "INSUFFICIENT CREDITS"
+                      : v.kind == K_PARTDO ? "BUY AND INSTALL?" : need ? "PREREQUISITE REQUIRED" : "PURCHASE PART?";
+    gt_frame(c, "fe_workshop", 0.0f, shop_crumb(v, v.sub >= 0 ? kCats[v.sub].name : nullptr), title);
     int cur = v.sel;
     uint32_t credits = mem_r32(CREDITS);
     FeGtCar car = fe_gt_current_car();
-    float x0 = c.X0 + 420 * u, x1 = c.X1 - 420 * u, y0 = 330 * u, y1 = 820 * u;
-    uint32_t top = fitted ? GREEN : v.kind == K_PARTPOOR || need ? rgba(220, 36, 40) : DEALER;
-    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, top, top);
-    float tx = x0 + 60 * u, w = x1 - x0 - 120 * u;
-    const char* kicker = fitted ? "INSTALLED SUCCESSFULLY" : v.kind == K_PARTFIT ? "PURCHASED" : v.kind == K_PARTPOOR ? "YOU CANNOT AFFORD IT YET"
-                       : v.kind == K_PARTDO ? "WILL YOU BUY? IT IS FITTED STRAIGHT AWAY" : need ? "ONE STAGE AT A TIME" : "WILL YOU BUY?";
-    c.text(kicker, tx, y0 + 70 * u, 18 * u, top, top, -1, 1);
-    c.text(p->name, tx, y0 + 128 * u, fit(c, p->name, 44 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
+    float x0 = c.X0 + 400 * u, x1 = c.X1 - 400 * u, y0 = 280 * u, y1 = 816 * u;
+    uint32_t rim = (v.kind == K_PARTPOOR || need) ? RED_SOFT : GT_AMBER;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 2.2f * u, rim);
+    c.rect(x0, y0, x0 + 6 * u, y1, rim, rim);
+    float tx = x0 + 56 * u, w = x1 - x0 - 112 * u;
+    const char* kicker = fitted ? "INSTALLED SUCCESSFULLY" : v.kind == K_PARTFIT ? "PART PURCHASED" : v.kind == K_PARTPOOR ? "NOT ENOUGH CREDITS"
+                       : v.kind == K_PARTDO ? "PERMANENT MODIFICATION" : need ? "STAGE REQUIREMENT" : "CONFIRM PURCHASE";
+    uint32_t kc = fitted ? GREEN : (v.kind == K_PARTPOOR || need) ? RED_SOFT : GT_AMBER;
+    c.tracked_text(kicker, tx, y0 + 58 * u, 17 * u, 2.0f * u, kc, kc, -1, 1);
+    c.text(p->name, tx, y0 + 114 * u, fit(c, p->name, 40 * u, w, 1), WHITE, WHITE, -1, 1);
     std::string line = *p->variant ? std::string(p->variant) : "";
-    if (car.ok) line += (line.empty() ? "" : "  /  ") + std::string("for ") + car.name;
-    c.text(line, tx, y0 + 178 * u, 22 * u, SOFT, SOFT, -1, 1);
+    if (car.ok) line += (line.empty() ? "" : "  ·  ") + car.name;
+    c.text(line, tx, y0 + 162 * u, 21 * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.line(tx, y0 + 202 * u, x1 - 56 * u, y0 + 202 * u, 1.4f * u, GT_AMBER_DIM);
+
     if (fitted) {
-        // before and after, as the game prints them: two "nnnHP" strings (weight reduction: kg)
         std::vector<std::string> vals;
         std::string unit;
         for (const char* un : {"HP", "kg", "KG", "lb"}) {
@@ -1822,46 +1951,46 @@ void part_dialog(FeCanvas& c, const View& v) {
         if (unit == "KG") unit = "kg";
         if (vals.size() >= 2) {
             std::string a = thousands((uint32_t)atoi(vals[0].c_str())) + " " + unit, b = thousands((uint32_t)atoi(vals[1].c_str())) + " " + unit;
-            c.text(a, tx, y0 + 270 * u, 40 * u, DIM, DIM, -1, 0);
-            float wa = c.text_w(a, 40 * u, 0);
-            c.quad(tx + wa + 30 * u, y0 + 258 * u, tx + wa + 60 * u, y0 + 270 * u, tx + wa + 30 * u, y0 + 282 * u, tx + wa + 30 * u, y0 + 258 * u, ACCENT, ACCENT);
-            c.text(b, tx + wa + 90 * u, y0 + 270 * u, 40 * u, GREEN, GREEN, -1, 0, 0, 2 * u);
+            c.text(a, tx, y0 + 282 * u, 38 * u, GT_SILVER, GT_SILVER, -1, 1);
+            float wa = c.text_w(a, 38 * u, 1);
+            c.quad(tx + wa + 28 * u, y0 + 268 * u, tx + wa + 54 * u, y0 + 282 * u, tx + wa + 28 * u, y0 + 296 * u, tx + wa + 28 * u, y0 + 268 * u, GT_AMBER_HI, GT_AMBER_HI);
+            c.text(b, tx + wa + 82 * u, y0 + 282 * u, 38 * u, GREEN, GREEN, -1, 1);
         } else {
-            c.text("Fitted to your car.", tx, y0 + 270 * u, 22 * u, SOFT, SOFT, -1, 1);
+            c.text("Installed on your active vehicle.", tx, y0 + 276 * u, 22 * u, GT_RULE, GT_RULE, -1, 1);
         }
     } else if (v.kind == K_PARTFIT) {
-        c.text("It is in your garage. Fit it to your car now?", tx, y0 + 260 * u, 22 * u, SOFT, SOFT, -1, 1);
+        c.text("Part added to your inventory. Install it on your car now?", tx, y0 + 272 * u, 22 * u, GT_RULE, GT_RULE, -1, 1);
     } else if (need) {
-        // the game's message ("Stage 1 weight reduction required"), else one from the page name
         std::string msg;
         for (const TextRow& t : text_rows(0, 0, 640, 400)) {
             std::string s = row_text(t);
             if (s.find("required") != std::string::npos) msg = s;
         }
         if (msg.empty()) msg = "Stage " + v.page.name.substr(6) + " must be fitted first.";
-        float y = y0 + 260 * u;
-        for (const std::string& l : fe_wrap(msg, 26 * u, w)) {
-            c.text(l, tx, y, 26 * u, WHITE, WHITE, -1, 1);
-            y += 40 * u;
+        float y = y0 + 268 * u;
+        for (const std::string& l : fe_wrap(msg, 24 * u, w)) {
+            c.text(l, tx, y, 24 * u, WHITE, WHITE, -1, 1);
+            y += 38 * u;
         }
     } else {
-        c.stat(tx, x1 - 60 * u, y0 + 262 * u, "PRICE", thousands(g_part_price) + " Cr.", 26 * u);
+        c.stat(tx, x1 - 56 * u, y0 + 262 * u, "PRICE", thousands(g_part_price) + " Cr.", 25 * u);
         bool can = credits >= g_part_price;
-        c.stat(tx, x1 - 60 * u, y0 + 318 * u, can && v.kind != K_PARTPOOR ? "CREDITS AFTER" : "YOUR CREDITS",
+        c.stat(tx, x1 - 56 * u, y0 + 318 * u, can && v.kind != K_PARTPOOR ? "CREDITS AFTER" : "YOUR CREDITS",
                thousands(can && v.kind != K_PARTPOOR ? credits - g_part_price : credits) + " Cr.", 22 * u);
     }
-    float by0 = y1 - 130 * u, by1 = y1 - 40 * u, bw = 300 * u;
+    float by0 = y1 - 118 * u, by1 = y1 - 36 * u, bw = 280 * u;
     int i_yes = -1, i_no = link_index(v.page, "CANCEL");
     for (const char* k : {"BUY_OK", "BUY_PUTON_OK", "DO_OK"})
         if (i_yes < 0) i_yes = link_index(v.page, k);
     if (fitted || v.kind == K_PARTPOOR || need) {
         int i_ok = link_index(v.page, v.kind == K_PARTPOOR ? "POOR_OK" : "OK");
         if (i_ok < 0 && v.page.links.size() == 1) i_ok = 0;
-        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
+        action(c, x1 - 56 * u - bw, by0, x1 - 56 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
     } else {
-        action(c, x1 - 60 * u - 2 * bw - 30 * u, by0, x1 - 60 * u - bw - 30 * u, by1, "YES", v.kind == K_PARTFIT ? "Fit it now" : v.kind == K_PARTDO ? "Buy and fit" : "Buy it",
+        action(c, x1 - 56 * u - 2 * bw - 24 * u, by0, x1 - 56 * u - bw - 24 * u, by1, "YES",
+               v.kind == K_PARTFIT ? "Install now" : v.kind == K_PARTDO ? "Buy & install" : "Purchase",
                i_yes >= 0 && cur == i_yes, true);
-        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "NO", v.kind == K_PARTFIT ? "Keep it for later" : "Not now", i_no >= 0 && cur == i_no, false);
+        action(c, x1 - 56 * u - bw, by0, x1 - 56 * u, by1, "NO", v.kind == K_PARTFIT ? "Install later" : "Cancel", i_no >= 0 && cur == i_no, false);
     }
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
@@ -1870,85 +1999,91 @@ void part_dialog(FeCanvas& c, const View& v) {
 
 void sell_page(FeCanvas& c, const View& v) {
     float u = c.u;
-    gt_frame(c, "fe_garage", 0.0f, crumb(v, "USED CAR"), "SELL CAR");
+    gt_frame(c, "fe_garage", 0.0f, v.maker ? v.maker->name : "DEALER", "SELL CAR");
     int cur = v.sel;
     gt_rail(c, v.rail, true);
     const FeGtCar& car = g_sell_car;
-    // the price offered, as the game prints it (x 400.., y 335..380)
     std::string offer;
     for (const TextRow& t : text_rows(380, 320, 640, 395)) offer += digits(row_text(t));
     if (!offer.empty()) g_sell_price = (uint32_t)std::strtoul(offer.c_str(), nullptr, 10);
-    float px0 = c.X1 - 96 * u - 560 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 900 * u;
-    float tx = px0 + 40 * u, w = px1 - px0 - 80 * u;
+
+    float px0 = c.X1 - 88 * u - 560 * u, px1 = c.X1 - 88 * u, py0 = 224 * u, py1 = 900 * u;
+    float tx = px0 + 36 * u, w = px1 - px0 - 72 * u;
     int i_sell = button_link(v, "USED_SELL");
-    if (!car.ok) {   // no car in use: the game shows an empty spot and an offer of 0
-        c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
-        c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
-        c.layer();
-        c.text("TRADE IN", tx, py0 + 56 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
-        c.text("NO CAR IN USE", tx, py0 + 128 * u, fit(c, "NO CAR IN USE", 40 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-        c.text(car.count ? "Choose a car in your garage to sell it." : "Your garage is empty.", tx, py0 + 172 * u,
-               fit(c, "Choose a car in your garage to sell it.", 20 * u, w, 1), SOFT, SOFT, -1, 1);
-        c.stat(tx, px1 - 40 * u, py0 + 270 * u, "YOUR CREDITS", thousands(mem_r32(CREDITS)) + " Cr.", 22 * u);
-        if (i_sell >= 0) action(c, tx, py1 - 120 * u, px1 - 40 * u, py1 - 30 * u, "SELL", "No car to sell", cur == i_sell, false);
+    if (!car.ok) {
+        c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
+        c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER);
+        c.tracked_text("TRADE-IN VALUATION", tx, py0 + 48 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+        c.text("NO ACTIVE CAR", tx, py0 + 108 * u, 34 * u, WHITE, WHITE, -1, 1);
+        c.text(car.count ? "Select a car in My Home / Garage first." : "Your garage is empty.", tx, py0 + 156 * u,
+               fit(c, "Select a car in My Home / Garage first.", 20 * u, w, 1), GT_SILVER, GT_SILVER, -1, 1);
+        c.stat(tx, px1 - 36 * u, py0 + 250 * u, "YOUR CREDITS", thousands(mem_r32(CREDITS)) + " Cr.", 22 * u);
+        if (i_sell >= 0) gt1_circle_btn(c, (px0 + px1) * 0.5f, py1 - 128 * u, 86 * u, "SELL", "", cur == i_sell, true);
         c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
         return;
     }
-    // the car: the game's 3D layer (its spot: x 108..305, y 33..163 of 320 x 240)
-    float sx0 = 108, sy0 = 40, sx1 = 306, sy1 = 160, k = 3.4f * u;
-    float cx = c.X0 + 830 * u, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy0 = 290 * u;
+
+    float sx0 = 108, sy0 = 40, sx1 = 306, sy1 = 160, k = 3.7f * u;
+    float cx = c.X0 + 780 * u, dw = (sx1 - sx0) * k, dh = (sy1 - sy0) * k, dy0 = 266 * u;
     c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy0, cx + dw * 0.5f, dy0 + dh);
-    c.slant(px0, py0, px1, py1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(px0, py0, px1, py0 + 6 * u, DEALER, DEALER_D);
+    c.layer();
+
+    c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
+    c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER);
     if (car.logo) {
         c.layer();
-        c.logo(car.logo, px1 - 76 * u, py0 + 70 * u, 62 * u);
+        c.logo(car.logo, px1 - 68 * u, py0 + 66 * u, 60 * u);
     }
     c.layer();
-    c.text("TRADE IN", tx, py0 + 56 * u, 17 * u, DEALER, rgba(255, 196, 90), -1, 1);
-    c.text(car.name, tx, py0 + 128 * u, fit(c, car.name, 40 * u, w - 90 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-    c.text(car.grade, tx, py0 + 172 * u, fit(c, car.grade, 22 * u, w, 1), SOFT, SOFT, -1, 1);
-    c.text("PRICE OFFERED FOR YOUR CAR", tx, py0 + 270 * u, 16 * u, DIM, DIM, -1, 1);
-    c.text(g_sell_price ? thousands(g_sell_price) + " Cr." : "", tx, py0 + 330 * u, 52 * u, rgba(255, 206, 120), rgba(255, 176, 70), -1, 0, 0, 3 * u);
+    c.tracked_text("TRADE-IN VALUATION", tx, py0 + 48 * u, 16 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+    c.text(car.name, tx, py0 + 104 * u, fit(c, car.name, 34 * u, w - 84 * u, 1), WHITE, WHITE, -1, 1);
+    c.text(car.grade, tx, py0 + 148 * u, fit(c, car.grade, 21 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.line(tx, py0 + 186 * u, px1 - 36 * u, py0 + 186 * u, 1.4f * u, GT_AMBER_DIM);
+
+    c.tracked_text("OFFERED VALUATION", tx, py0 + 236 * u, 15 * u, 1.8f * u, GT_SILVER, GT_SILVER, -1, 1);
+    c.text(g_sell_price ? thousands(g_sell_price) + " Cr." : "-", tx, py0 + 292 * u, 44 * u, GT_CREDITS, GT_CREDITS, -1, 1);
     uint32_t credits = mem_r32(CREDITS);
-    c.stat(tx, px1 - 40 * u, py0 + 410 * u, "CREDITS AFTER", thousands(credits + g_sell_price) + " Cr.", 22 * u);
-    if (i_sell >= 0) action(c, tx, py1 - 120 * u, px1 - 40 * u, py1 - 30 * u, "SELL", "Sell this car to the dealer", cur == i_sell, true);
+    c.stat(tx, px1 - 36 * u, py0 + 372 * u, "CREDITS AFTER SALE", thousands(credits + g_sell_price) + " Cr.", 22 * u);
+    if (i_sell >= 0) gt1_circle_btn(c, (px0 + px1) * 0.5f, py1 - 128 * u, 88 * u, "SELL", "", cur == i_sell);
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }
 
 void sell_dialog(FeCanvas& c, const View& v) {
     float u = c.u;
     bool sold = v.kind == K_SOLD;
-    gt_frame(c, "fe_dealer", 0.6f, crumb(v, "USED CAR"), sold ? "SOLD" : "SELL THIS CAR?");
+    gt_frame(c, "fe_dealer", 0.0f, crumb(v, "USED CAR"), sold ? "VEHICLE SOLD" : "CONFIRM SALE");
     int cur = v.sel;
     const FeGtCar& car = g_sell_car;
-    float x0 = c.X0 + 420 * u, x1 = c.X1 - 420 * u, y0 = 330 * u, y1 = 820 * u;
-    c.slant(x0, y0, x1, y1, 0, PANEL, PANEL_D, 1.5f * u);
-    c.rect(x0, y0, x1, y0 + 6 * u, sold ? GREEN : DEALER, sold ? rgba(40, 150, 80) : DEALER_D);
-    float lx = x0 + 150 * u, ly = y0 + 170 * u;
+    float x0 = c.X0 + 400 * u, x1 = c.X1 - 400 * u, y0 = 280 * u, y1 = 816 * u;
+    c.rect(x0, y0, x1, y1, GT_BLACK, GT_BLACK);
+    c.box_line(x0, y0, x1, y1, 2.2f * u, GT_AMBER);
+    c.rect(x0, y0, x0 + 6 * u, y1, GT_AMBER, GT_AMBER);
+    float lx = x0 + 132 * u, ly = y0 + 132 * u;
     if (car.logo) {
         c.layer();
-        c.logo(car.logo, lx, ly, 150 * u);
+        c.logo(car.logo, lx, ly, 132 * u);
         c.layer();
     }
-    float tx = lx + 150 * u, w = x1 - tx - 60 * u;
-    c.text(sold ? "HAS BEEN SOLD" : "DO YOU WANT TO SELL?", tx, y0 + 82 * u, 18 * u, sold ? GREEN : DEALER, sold ? GREEN : rgba(255, 196, 90), -1, 1);
-    c.text(car.name, tx, y0 + 140 * u, fit(c, car.name, 44 * u, w), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
-    c.text(car.grade, tx, y0 + 188 * u, fit(c, car.grade, 24 * u, w, 1), SOFT, SOFT, -1, 1);
+    float tx = lx + 128 * u, w = x1 - tx - 56 * u;
+    c.tracked_text(sold ? "SALE COMPLETED" : "DO YOU WANT TO SELL THIS CAR?", tx, y0 + 64 * u, 17 * u, 2.0f * u,
+                   sold ? GREEN : GT_AMBER, sold ? GREEN : GT_AMBER, -1, 1);
+    c.text(car.name, tx, y0 + 118 * u, fit(c, car.name, 40 * u, w, 1), WHITE, WHITE, -1, 1);
+    c.text(car.grade, tx, y0 + 164 * u, fit(c, car.grade, 22 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.line(x0 + 48 * u, y0 + 214 * u, x1 - 48 * u, y0 + 214 * u, 1.4f * u, GT_AMBER_DIM);
     uint32_t credits = mem_r32(CREDITS);
-    if (sold) c.stat(tx, x1 - 60 * u, y0 + 270 * u, "YOUR CREDITS", thousands(credits) + " Cr.", 26 * u);
+    if (sold) c.stat(tx, x1 - 56 * u, y0 + 272 * u, "YOUR CREDITS", thousands(credits) + " Cr.", 25 * u);
     else {
-        c.stat(tx, x1 - 60 * u, y0 + 262 * u, "PRICE OFFERED", thousands(g_sell_price) + " Cr.", 26 * u);
-        c.stat(tx, x1 - 60 * u, y0 + 318 * u, "CREDITS AFTER", thousands(credits + g_sell_price) + " Cr.", 22 * u);
+        c.stat(tx, x1 - 56 * u, y0 + 266 * u, "OFFERED VALUATION", thousands(g_sell_price) + " Cr.", 25 * u);
+        c.stat(tx, x1 - 56 * u, y0 + 322 * u, "CREDITS AFTER SALE", thousands(credits + g_sell_price) + " Cr.", 22 * u);
     }
-    float by0 = y1 - 130 * u, by1 = y1 - 40 * u, bw = 300 * u;
+    float by0 = y1 - 118 * u, by1 = y1 - 36 * u, bw = 280 * u;
     if (sold) {
         int i_ok = link_index(v.page, "OK");
-        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
+        action(c, x1 - 56 * u - bw, by0, x1 - 56 * u, by1, "OK", "", i_ok >= 0 && cur == i_ok, true);
     } else {
         int i_yes = link_index(v.page, "SELL_OK"), i_no = link_index(v.page, "CANCEL");
-        action(c, x1 - 60 * u - 2 * bw - 30 * u, by0, x1 - 60 * u - bw - 30 * u, by1, "YES", "Sell it", i_yes >= 0 && cur == i_yes, true);
-        action(c, x1 - 60 * u - bw, by0, x1 - 60 * u, by1, "NO", "Keep it", i_no >= 0 && cur == i_no, false);
+        action(c, x1 - 56 * u - 2 * bw - 24 * u, by0, x1 - 56 * u - bw - 24 * u, by1, "YES", "Sell car", i_yes >= 0 && cur == i_yes, true);
+        action(c, x1 - 56 * u - bw, by0, x1 - 56 * u, by1, "NO", "Keep car", i_no >= 0 && cur == i_no, false);
     }
     c.footer({{2, "Move"}, {0, "Select"}, {1, "Back"}});
 }

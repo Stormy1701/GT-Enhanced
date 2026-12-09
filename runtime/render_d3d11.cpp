@@ -9,7 +9,9 @@
 #include <dxgi1_2.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include "gameplay.h"
@@ -2673,7 +2675,7 @@ public:
         if (!g_ui.empty()) {
             D3D11_RECT full{0, 0, out_w, out_h};
             ctx->RSSetScissorRects(1, &full);
-            overlay.draw_ui(ctx, g_ui, out_w, out_h);
+            (race_font_ok ? race_font : overlay).draw_ui(ctx, g_ui, out_w, out_h);
         }
         if (!again) record_frame();
         if (!g_gameshot_path.empty()) {

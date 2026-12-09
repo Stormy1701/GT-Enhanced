@@ -77,16 +77,15 @@ bool fe_course_map(FeCanvas& c, const std::string& course, float x0, float y0, f
     st.align = 1;   // closed
     st.pts.resize(2 * n);
     for (size_t i = 0; i < n; i++) { st.pts[2 * i] = X(i); st.pts[2 * i + 1] = Y(i); }
-    float feather = 1.5f * u;
-    int a = dim ? 110 : 255;
-    // soft shadow, dark verge, the road, a thin centre line
-    st.r = 22 * u; st.outline = 14 * u; st.c0 = rgba(0, 0, 0, dim ? 50 : 90); st.c1 = rgba(0, 0, 0, 0);
+    float feather = 1.4f * u;
+    int a = dim ? 105 : 255;
+    // GT1 pure vector track outline: dark outer casing + bright GT1 yellow-gold ribbon
+    uint32_t gold = rgba(236, 216, 24, a), gold_hi = rgba(255, 242, 120, a * 180 / 255);
+    st.r = 14.0f * u; st.outline = feather; st.c0 = rgba(0, 0, 0, a); st.c1 = rgba(0, 0, 0, 0);
     c.shape(st);
-    st.r = 13 * u; st.outline = feather; st.c0 = rgba(10, 11, 15, a * 240 / 255); st.c1 = rgba(10, 11, 15, 0);
+    st.r = 8.5f * u; st.outline = feather; st.c0 = gold; st.c1 = gold & 0x00FFFFFFu;
     c.shape(st);
-    st.r = 8.5f * u; st.c0 = rgba(236, 240, 248, a); st.c1 = rgba(236, 240, 248, 0);
-    c.shape(st);
-    st.r = 1.2f * u; st.c0 = rgba(150, 158, 174, a * 140 / 255); st.c1 = rgba(150, 158, 174, 0);
+    st.r = 2.2f * u; st.outline = 1.0f * u; st.c0 = gold_hi; st.c1 = gold_hi & 0x00FFFFFFu;
     c.shape(st);
 
     // direction at the start: forward along the lap (backward on "rev_")
@@ -97,12 +96,12 @@ bool fe_course_map(FeCanvas& c, const std::string& course, float x0, float y0, f
         float l = std::max(1e-3f, std::hypot(dx, dy));
         dx /= l; dy /= l;
     };
-    // a light running round the lap (one lap in 7 s) with a fading tail
+    // subtle warm gold pulse running round the lap (one lap in 7 s)
     if (!dim) {
         double ph = std::fmod((double)c.t / (60.0 * 7.0), 1.0);
         size_t head = (size_t)(ph * (double)n) % n;
         if (rev) head = (n - head) % n;
-        const int tail = (int)std::min<size_t>(n / 6, 90);
+        const int tail = (int)std::min<size_t>(n / 7, 75);
         UiItem tr;
         tr.kind = UiItem::STROKE;
         for (int k = tail; k >= 0; k--) {
@@ -110,36 +109,32 @@ bool fe_course_map(FeCanvas& c, const std::string& course, float x0, float y0, f
             tr.pts.push_back(X(i));
             tr.pts.push_back(Y(i));
         }
-        tr.r = 4.5f * u; tr.outline = 4 * u; tr.c0 = rgba(255, 112, 28, 150); tr.c1 = rgba(255, 112, 28, 0);
+        tr.r = 4.5f * u; tr.outline = 2.5f * u; tr.c0 = rgba(255, 250, 190, 170); tr.c1 = rgba(255, 218, 40, 0);
         c.shape(tr);
-        c.disc(X(head), Y(head), 10 * u, rgba(255, 150, 80, 200), rgba(255, 112, 28, 0));
-        c.disc(X(head), Y(head), 5.5f * u, rgba(255, 240, 225), rgba(255, 150, 80));
+        c.disc(X(head), Y(head), 6.5f * u, rgba(255, 255, 240), rgba(236, 216, 24, 0));
     }
-    // start / finish: a chequered bar across the road (a white bar, dark
-    // squares on it), and arrows on the road just after it along the lap
+    // start / finish: crisp GT1 chequered box across the road + white L-arrow pointing along lap direction
     float dx, dy;
     dir_at(0, dx, dy);
-    float nx = -dy, ny = dx, hw = 18 * u, sq = 8.5f * u, cx = X(0), cy = Y(0);
+    float nx = -dy, ny = dx, hw = 16 * u, sq = 8.0f * u, cx = X(0), cy = Y(0);
     auto box = [&](float a0, float a1, float b0, float b1, uint32_t col) {
         c.quad(cx + nx * a0 + dx * b0, cy + ny * a0 + dy * b0, cx + nx * a1 + dx * b0, cy + ny * a1 + dy * b0,
                cx + nx * a1 + dx * b1, cy + ny * a1 + dy * b1, cx + nx * a0 + dx * b1, cy + ny * a0 + dy * b1, col, col);
     };
-    box(-hw - 2 * u, hw + 2 * u, -sq - 2 * u, sq + 2 * u, rgba(10, 11, 15, a));
+    box(-hw - 2 * u, hw + 2 * u, -sq - 2 * u, sq + 2 * u, rgba(0, 0, 0, a));
     box(-hw, hw, -sq, sq, rgba(255, 255, 255, a));
     for (int r = 0; r < 2; r++)
         for (int k = 0; k < 4; k++)
-            if ((r + k) & 1) box(-hw + k * hw * 0.5f, -hw + (k + 1) * hw * 0.5f, (r - 1) * sq, r * sq, rgba(16, 16, 20, a));
-    for (int k = 0; k < 2; k++) {   // two chevrons on the road
-        size_t i = (rev ? n - n / 40 - (size_t)k * n / 70 : n / 40 + (size_t)k * n / 70) % n;
-        float ex, ey;
-        dir_at(i, ex, ey);
-        float qx = -ey, qy = ex, ax = X(i), ay = Y(i), L = 6 * u, Wd = 7 * u, T = 4 * u;
-        uint32_t col = dim ? rgba(255, 112, 28, 110) : ACCENT;
-        // a chevron as two bars meeting at the tip
-        c.quad(ax + ex * L, ay + ey * L, ax + ex * (L - T), ay + ey * (L - T), ax - ex * L + qx * Wd - ex * T,
-               ay - ey * L + qy * Wd - ey * T, ax - ex * L + qx * Wd, ay - ey * L + qy * Wd, col, col, 0.8f * u);
-        c.quad(ax + ex * L, ay + ey * L, ax - ex * L - qx * Wd, ay - ey * L - qy * Wd, ax - ex * L - qx * Wd - ex * T,
-               ay - ey * L - qy * Wd - ey * T, ax + ex * (L - T), ay + ey * (L - T), col, col, 0.8f * u);
-    }
+            if ((r + k) & 1) box(-hw + k * hw * 0.5f, -hw + (k + 1) * hw * 0.5f, (r - 1) * sq, r * sq, rgba(0, 0, 0, a));
+    // GT1 white directional stem + arrowhead offset outside the start/finish box
+    float out_sign = ((cx - (x0 + x1) * 0.5f) * nx + (cy - (y0 + y1) * 0.5f) * ny) >= 0 ? 1.0f : -1.0f;
+    float sx0 = cx + nx * out_sign * (hw + 4 * u), sy0 = cy + ny * out_sign * (hw + 4 * u);
+    float sx1 = cx + nx * out_sign * (hw + 24 * u), sy1 = cy + ny * out_sign * (hw + 24 * u);
+    float tx1 = sx1 + dx * 26 * u, ty1 = sy1 + dy * 26 * u;
+    uint32_t acol = rgba(242, 242, 242, a);
+    c.stroke({sx0, sy0, sx1, sy1, tx1, ty1}, false, 3.0f * u, acol, 0.9f);
+    float ah = 8.5f * u, aw = 6.5f * u;
+    c.quad(tx1 + dx * ah, ty1 + dy * ah, tx1 - dx * 2 * u + nx * aw, ty1 - dy * 2 * u + ny * aw,
+           tx1 - dx * 2 * u - nx * aw, ty1 - dy * 2 * u - ny * aw, tx1 + dx * ah, ty1 + dy * ah, acol, acol, 0.8f * u);
     return true;
 }

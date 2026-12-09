@@ -94,9 +94,15 @@ struct FeCanvas {
     void slant(float x0, float y0, float x1, float y1, float lean, uint32_t c0, uint32_t c1, float feather = 0);
     void line(float x0, float y0, float x1, float y1, float w, uint32_t c);
     void disc(float x, float y, float r, uint32_t c0, uint32_t c1);
+    void stroke(const std::vector<float>& pts, bool closed, float w, uint32_t c, float feather = 1.1f);
+    void ring(float cx, float cy, float r, float w, uint32_t c);
+    void rrect_line(float x0, float y0, float x1, float y1, float r, float w, uint32_t c);
+    void box_line(float x0, float y0, float x1, float y1, float w, uint32_t c);
     // align -1 left, 0 centre, 1 right; y = centre of the cap height. Returns the width.
     float text(const std::string& s, float x, float y, float cap, uint32_t c0, uint32_t c1, int align = -1,
                int font = 0, float outline = 0, float shadow = 0);
+    float tracked_text(const std::string& s, float x, float y, float cap, float track, uint32_t c0, uint32_t c1,
+                       int align = -1, int font = 1);
     float text_w(const std::string& s, float cap, int font = 0) const;
     void image(const std::string& name, float x0, float y0, float x1, float y1, uint32_t tint = 0xFFFFFFFF,
                float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
@@ -128,8 +134,12 @@ constexpr uint32_t rgba(int r, int g, int b, int a = 255) {
     return (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
 }
 constexpr uint32_t WHITE = rgba(255, 255, 255), SOFT = rgba(214, 220, 232), DIM = rgba(150, 158, 174),
-                   FAINT = rgba(96, 102, 118), ACCENT = rgba(255, 112, 28), ACCENT_D = rgba(214, 64, 10),
-                   PANEL = rgba(14, 16, 22, 214), PANEL_D = rgba(6, 7, 10, 228);
+                   FAINT = rgba(96, 102, 118), ACCENT = rgba(224, 146, 0), ACCENT_D = rgba(172, 108, 0),
+                   PANEL = rgba(8, 8, 8, 240), PANEL_D = rgba(0, 0, 0, 250),
+                   GT_BLACK = rgba(0, 0, 0), GT_AMBER = rgba(224, 146, 0), GT_AMBER_HI = rgba(255, 186, 32),
+                   GT_AMBER_DIM = rgba(142, 92, 0), GT_AMBER_BG = rgba(38, 22, 0, 235),
+                   GT_RULE = rgba(216, 216, 216), GT_SILVER = rgba(186, 186, 186), GT_GREY = rgba(126, 126, 126),
+                   GT_CREDITS = rgba(238, 218, 24);
 }
 
 // Custom Race in the redrawn style (custom_race.cpp): its screens, and the
@@ -289,7 +299,7 @@ struct FeTextPanel {
     float k = 1, cx = 0, u = 1;               // output px per native px, centre x
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;     // the panel, output px
     float X(float x) const { return cx + (x - 160.0f) * k; }
-    float Y(float y) const { return 230 * u + (y - 44.0f) * k; }
+    float Y(float y) const { return 200 * u + (y - 44.0f) * k; }
 };
 FeTextPanel fe_text_panel(FeCanvas& c, const std::vector<FeString>& strs, const std::vector<FeBox>& boxes, const char* crumb,
                           const char* art, const std::string& fallback_title);

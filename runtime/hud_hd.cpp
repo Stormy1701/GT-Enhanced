@@ -453,17 +453,37 @@ struct HudOverlay::Impl {
         HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
         if (!bmp) { DeleteDC(dc); return false; }
         HGDIOBJ old_bmp = SelectObject(dc, bmp);
+        static bool fonts_registered = false;
+        if (!fonts_registered) {
+            fonts_registered = true;
+            auto reg_dir = [](const std::string& dir) {
+                AddFontResourceExA((dir + "ui_font_bold.otf").c_str(), FR_PRIVATE, nullptr);
+                AddFontResourceExA((dir + "ui_font_italic.otf").c_str(), FR_PRIVATE, nullptr);
+                AddFontResourceExA((dir + "ui_font_bold.ttf").c_str(), FR_PRIVATE, nullptr);
+                AddFontResourceExA((dir + "ui_font_italic.ttf").c_str(), FR_PRIVATE, nullptr);
+            };
+            reg_dir("hd/");
+            char mod_path[MAX_PATH];
+            if (GetModuleFileNameA(nullptr, mod_path, MAX_PATH)) {
+                std::string p = mod_path;
+                size_t sl = p.find_last_of("\\/");
+                if (sl != std::string::npos) reg_dir(p.substr(0, sl + 1) + "hd\\");
+            }
+        }
         HFONT font = nullptr;
-        static const char* const italic_faces[] = {"Bahnschrift", "Segoe UI", "Arial", nullptr};
-        static const char* const narrow_faces[] = {"Bahnschrift", "Arial", nullptr};   // upright
+        static const char* const italic_faces[] = {"Helvetica", "Nimbus Sans", "Liberation Sans", "Arial", "Bahnschrift", nullptr};
+        static const char* const narrow_faces[] = {"Helvetica", "Nimbus Sans", "Liberation Sans", "Arial", "Bahnschrift", nullptr};
         for (const char* const* fp = style ? narrow_faces : italic_faces; *fp; fp++) {
             const char* face = *fp;
             font = CreateFontA(-EM, 0, 0, 0, FW_BOLD, style ? FALSE : TRUE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
+                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FF_SWISS | DEFAULT_PITCH, face);
             HGDIOBJ o = SelectObject(dc, font);
             char got[64] = {};
             GetTextFaceA(dc, sizeof got, got);
-            if (_stricmp(got, face) == 0) { rt_log(LOG_GPU, "HD HUD font: %s", face); break; }
+            TEXTMETRICA check_tm{};
+            GetTextMetricsA(dc, &check_tm);
+            bool is_serif = (check_tm.tmPitchAndFamily & 0xF0) == FF_ROMAN;
+            if (!is_serif && _stricmp(got, face) == 0) { rt_log(LOG_GPU, "HD HUD font (%d): %s", style, face); break; }
             SelectObject(dc, o);
             DeleteObject(font);
             font = nullptr;

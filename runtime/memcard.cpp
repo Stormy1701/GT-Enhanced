@@ -1,5 +1,6 @@
 // Memory card: standard 128 KB raw image (compatible with common emulators'
 // .mcd files) and the BIOS "bu00:" file layer on top of it.
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>

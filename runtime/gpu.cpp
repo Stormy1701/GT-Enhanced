@@ -2,6 +2,8 @@
 #include "gt_hud.h"
 #include "rt.h"
 #include "gt_sky.h"
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <string>
 #include "render.h"

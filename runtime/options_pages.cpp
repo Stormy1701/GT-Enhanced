@@ -1199,17 +1199,15 @@ void options_pages_draw(FeCanvas& c) {
     c.layer();
     // the value being changed between arrows
     if (arr.on) c.arrows(m.X(arr.x + arr.w * 0.5f), m.Y(arr.y), (arr.w * 0.5f) * m.k + 16 * u, 9 * u, true);
-    // more rows above / below
     int window = LINES - p.pinned, rest = (int)p.rows.size() - p.pinned;
     if (rest > window && !g_slide.on) {
-        float x = m.x1 - 46 * u;
-        uint32_t on = rgba(255, 255, 255, 200), off = rgba(255, 255, 255, 40);
+        float x = m.x1 - 36 * u;
+        uint32_t on = GT_AMBER_HI, off = rgba(68, 68, 68);
         float ya = m.Y(LINE0 + LINE_H * p.pinned) + 4 * u, yb = m.Y(LINE0 + LINE_H * LINES) - 4 * u;
         uint32_t ca = g_top > 0 ? on : off, cb = g_top + window < rest ? on : off;
-        c.quad(x - 12 * u, ya + 12 * u, x, ya, x, ya, x + 12 * u, ya + 12 * u, ca, ca, 1.2f * u);
-        c.quad(x - 12 * u, yb - 12 * u, x + 12 * u, yb - 12 * u, x, yb, x, yb, cb, cb, 1.2f * u);
+        c.quad(x - 10 * u, ya + 12 * u, x, ya, x, ya, x + 10 * u, ya + 12 * u, ca, ca, 0.9f * u);
+        c.quad(x - 10 * u, yb - 12 * u, x + 10 * u, yb - 12 * u, x, yb, x, yb, cb, cb, 0.9f * u);
     }
-    // the help strip: the row's help while editing, the page's blurb while choosing
     std::string help;
     if (cap.act >= 0) {
         help = std::string("Press the ") + (cap.col == 0 ? "controller input" : cap.col == 1 ? "key" : "wheel input") +
@@ -1225,9 +1223,8 @@ void options_pages_draw(FeCanvas& c) {
     } else {
         help = p.blurb_fn ? p.blurb_fn() : p.blurb;
     }
-    float hy = std::max(m.y1 + 36 * u, 0.0f);
-    hy = std::min(hy, c.H - 122 * u);
-    c.text(help, m.cx, hy, 24 * u, SOFT, SOFT, 0, 1, 0, 2 * u);
+    float hy = std::min(std::max(m.y1 + 32 * u, 0.0f), 922 * u);
+    c.text(help, m.cx, hy, 21 * u, GT_SILVER, GT_SILVER, 0, 1);
     if (cap.act >= 0) c.footer({});
     else if (!g_edit) c.footer({{2, "Page"}, {0, "Select"}, {1, "Back"}});
     else if (g_row >= 0 && p.rows[(size_t)g_row].kind == BIND) c.footer({{3, "Choose"}, {0, "Set"}, {5, "Clear"}, {1, "Back"}});

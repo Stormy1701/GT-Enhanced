@@ -308,8 +308,8 @@ The game's own bumper view is still there: R1 goes cockpit, bumper, then the two
 ### Redrawn screens
 
 The title, the Arcade menus (difficulty, maker, car, colour, transmission, course), Custom Race,
-two-player battle, Replay Theater, memory card screens and the Options screen get new 16:9
-layouts over backdrops drawn from scratch. The game still runs every screen: cursors, cars and
+two-player battle, Replay Theater, memory card screens and the Options screen get crisp 16:9
+vector layouts faithful to the original game's pitch-black, ochre-amber and silver art direction. The game still runs every screen: cursors, cars and
 records are read from it each frame, and its 3D cars are kept. Every string is drawn with an HD
 font. Course maps are redrawn as vector lines from each course's own track data, and the course
 preview videos were remade from the recompiled game. Loading becomes an animated screen with
@@ -343,8 +343,8 @@ day, cars, times and the button under the pointer) from the game.
 | Car page | ![Enhanced car page](docs/screenshots/used_car.jpg) | ![Original car page](docs/screenshots/used_car_original.jpg) |
 | Licence center | ![Enhanced licence center](docs/screenshots/licence.jpg) | ![Original licence center](docs/screenshots/licence_original.jpg) |
 
-- **Town map:** a night town with the sixteen places as new icons, a panel for the place under
-  the arrow, and your credits, day and car.
+- **Town map:** the original town map and sixteen destination badges redrawn as high-resolution
+  vector art, a panel for the place under the arrow, and your credits, day and car.
 - **Dealers:** each maker's front page, the new and used car line-ups, every car's page with the
   game's 3D car enlarged, specifications, descriptions and the buy dialogs.
 - **Tuning shops:** each category's parts, with new drawings of every part, its variants, price,
