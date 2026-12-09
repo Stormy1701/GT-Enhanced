@@ -27,6 +27,9 @@
 #include <cstdlib>
 #include <cstring>
 
+bool gtmain_from_arcade();          // hooks.cpp
+std::string gt_prerace_course();   // gt_prerace.cpp
+
 namespace {
 constexpr uint32_t LOC_TABLE = 0x800A7600, LOC_COUNT = 0x800A75F4, LOC_CUR = 0x800A75FC, ARROW_X = 0x800A75F0,
                    ARROW_Y = 0x800A75F8, CREDITS = 0x8009B8F4, DAYS = 0x8009B8F8, SCR_ID = 0x800A7854,
@@ -581,7 +584,9 @@ bool kb_replay() { return seen_at(g_card_seen) > std::max(seen_at(g_prize_seen),
 }  // namespace
 
 bool gt_files_active() { return g_files_seen != ~0ull && frame_no() - g_files_seen <= 4 && (licence_flow() || settings_flow()); }
-bool gt_keyboard_active() { return g_kb_seen != ~0ull && frame_no() - g_kb_seen <= 4 && (licence_flow() || settings_flow()); }
+// (any name entry: the licence record, saved settings / replays, and a race
+// record, Arcade or GT Mode, which showed the game's own keys)
+bool gt_keyboard_active() { return g_kb_seen != ~0ull && frame_no() - g_kb_seen <= 4; }
 
 extern "C" void hook_card_files(CPU* c, RecompFunc orig) {
     files_frame();
@@ -2142,10 +2147,14 @@ void card_files(FeCanvas& c) {
 void card_keyboard(FeCanvas& c) {
     float u = c.u;
     const Keyboard& k = g_kb;
-    c.brand = "GRAN TURISMO  SIMULATION";
-    bool replay = settings_flow() || kb_replay();
-    c.backdrop(settings_flow() ? "fe_race" : "fe_licence", 0.66f);
-    c.header(settings_flow() ? "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS" : "SIMULATION MODE  /  LICENSE TEST",
+    bool settings = settings_flow(), licence = !settings && licence_flow(), arcade = !settings && !licence && gtmain_from_arcade();
+    c.brand = arcade ? "GRAN TURISMO  ARCADE" : "GRAN TURISMO  SIMULATION";
+    bool replay = settings || kb_replay();
+    c.backdrop(licence ? "fe_licence" : "fe_race", 0.66f);
+    c.header(settings  ? "SIMULATION MODE  /  GO RACE  /  CAR SETTINGS"
+             : licence ? "SIMULATION MODE  /  LICENSE TEST"
+             : (arcade ? std::string("ARCADE") : std::string("SIMULATION MODE  /  GO RACE")) +
+                   (gt_prerace_course().empty() ? std::string() : "  /  " + fe_upper(gt_prerace_course())),
              replay ? card_title() : std::string("NEW RECORD"));
     float x0 = c.X0 + 230 * u, x1 = c.X1 - 230 * u;
     // the name

@@ -71,6 +71,7 @@ HOOKS = {
         0x8006D2A4: "hook_wheel_lod",       # (view, ?, wheel detail 0-4) draw one wheel
         0x80026E78: "hook_object_xform",    # (view, object) load the GTE transform for one scenery object
         0x800267B4: "hook_lamp_flares",     # (view, objects, count) a section's street-lamp flares (gt_lamps.cpp)
+        0x8002EB6C: "hook_object_flares",   # (view, objects, count) course objects' light flares, same packets (gt_lamps.cpp)
         0x8001A0E0: "hook_sky_fill",        # (view) sky fills; the rear-view mirror calls only this (gt_sky.cpp)
         0x8001C108: "hook_sky",             # (view, ot, model) race sky: dome + mountain ring (gt_sky.cpp)
         0x800275C0: "hook_arcade_course_file",  # (course) -> COURSE.DAT index of "arcade_" + name

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <csetjmp>
+#include <cstring>
 #include <vector>
 
 bool g_in_race;
@@ -80,8 +81,15 @@ static const char* module_at_entry() {
     return name ? name : "?";
 }
 
+// GTMAIN was started from the Arcade menus (GTOS), not GT Mode (GTMENU):
+// its shared screens (results, name entry) say which. GTMAIN restarting
+// itself keeps it.
+static bool g_gtmain_arcade = false;
+bool gtmain_from_arcade() { return g_gtmain_arcade; }
+
 // a0 = buffer holding a PS-X EXE file, a1 = initial stack pointer.
 [[noreturn]] void exec_trampoline(CPU* c) {
+    const char* from = module_at_entry();
     uint32_t buf = c->r[4], stack = c->r[5];
     if (mem_r32(buf) != 0x582D5350u)   // "PS-X"
         rt_fatal("exec: buffer %08x holds no PS-X EXE", buf);
@@ -107,6 +115,7 @@ static const char* module_at_entry() {
     gt_restart_exec();
     void custom_race_exec(const char* mod);
     custom_race_exec(module_at_entry());
+    if (!strcmp(module_at_entry(), "gtmain") && strcmp(from, "gtmain")) g_gtmain_arcade = !strcmp(from, "gtos");
     rt_log(LOG_BIOS, "exec: %08x+%x stub %08x -> %s entry %08x (%x bytes) gp=%08x sp=%08x", taddr, tsize, pc,
            module_at_entry(), entry, size, gp, g_exec.sp);
     if (!g_exec_armed) rt_fatal("exec outside the top-level loop");
@@ -151,15 +160,17 @@ static int course_sections(uint32_t tab) {
 //
 // Y points up. A section the game never lists for the current one is
 // skipped when it lies wholly behind the camera, or when it lies wholly
-// below the camera, straddles the camera plane and is within NEAR_SKIP of
-// the camera in plan view: a lower level of the course passing under this
-// spot (SSR11's pit straight is a bridge over a later part of the lap,
-// whose lamp tops end 13 cm under its deck). Such polygons reach behind the
-// camera, average to a small depth and get sorted in front of the road the
-// car is on, so the road at the bottom of the picture vanished under street
-// lights from below. The game's own lists never hold such sections; a level
-// above the camera (driving under the bridge) is kept.
-constexpr double NEAR_SKIP = 64.0 * 65536.0;
+// below the camera (or its floor LOWER_LEVEL under it) and is within
+// NEAR_SKIP of the camera in plan view: a
+// lower level of the course passing under this spot (SSR11's pit straight is
+// a bridge over a later part of the lap, whose lamp tops end 13 cm under its
+// deck). Its polygons average to depths near the deck's own, so they get
+// sorted in front of the road the car is on: street lights straddling the
+// camera plane hid the bottom of the picture, and the sections just ahead
+// (wholly in front of the camera) put their supports and kerbs on the deck.
+// The game's own lists never hold such sections; a level above the camera
+// (driving under the bridge) is kept.
+constexpr double NEAR_SKIP = 64.0 * 65536.0, LOWER_LEVEL = 8.0 * 65536.0;
 
 static bool extra_section_hidden(uint32_t view, uint32_t sec, bool mirror) {
     uint32_t b = sec + (mirror ? 108 : 68);
@@ -176,9 +187,72 @@ static bool extra_section_hidden(uint32_t view, uint32_t sec, bool mirror) {
         z0 = std::min(z0, z); z1 = std::max(z1, z);
     }
     if (back == 8) return true;
-    if (back == 0 || (int32_t)mem_r32(b + 36) >= cy) return false;
+    // below: its top under the camera, or its floor far under it (the lower
+    // road's lamps reach to just under the deck, above a bumper camera)
+    if ((int32_t)mem_r32(b + 36) >= cy && (int32_t)mem_r32(b + 32) >= cy - LOWER_LEVEL) return false;
     double dx = std::max({0.0, x0 - cx, cx - x1}), dz = std::max({0.0, z0 - cz, cz - z1});
     return dx * dx + dz * dz < NEAR_SKIP * NEAR_SKIP;
+}
+
+// draw_sections sorts the listed sections into three lists of 64 (in view,
+// crossing the view's edges, far) and drops whatever does not fit. With the
+// whole course listed the in-view list fills wherever the view is long or
+// wide (SSR11's city: ~75 sections in view), and which far sections missed
+// out changed as the camera moved: buildings across the track popped in and
+// out. After it returns, the sections it dropped are drawn here with its own
+// test (0x8006EB94 on the box's eight corners, as it sets them up) and its
+// own drawers: 0x80010154 in view, 0x80011DA0 crossing the edges. The GTE
+// still holds its view set-up. The packets go on from the view's pointer
+// (+952), which it has just copied to the arena's bump pointer.
+extern "C" void gtmain_8006eb94(CPU* c);
+extern "C" void gtmain_80010154(CPU* c);
+extern "C" void gtmain_80011da0(CPU* c);
+constexpr uint32_t PKT_BUMP = 0x800BFE7Cu;
+
+static int section_class(CPU* c, uint32_t view, uint32_t sec, bool mirror) {
+    uint32_t b = sec + (mirror ? 108 : 68);
+    int32_t cx = (int32_t)mem_r32(view + 44), cy = (int32_t)mem_r32(view + 48), cz = (int32_t)mem_r32(view + 52);
+    for (uint32_t i = 0; i < 8; i++) {
+        int32_t v[3] = {(int32_t)mem_r32(b + 8 * (i & 3)) - cx, (int32_t)mem_r32(b + ((i & 4) ? 36 : 32)) - cy,
+                        (int32_t)mem_r32(b + 8 * (i & 3) + 4) - cz};
+        uint32_t m = 0;
+        for (int32_t x : v) m |= (uint32_t)(x < 0 ? -x : x);
+        int lz = 0;
+        while (lz < 32 && !(m & (0x80000000u >> lz))) lz++;
+        int sh = 19 - lz;
+        for (int k = 0; k < 3; k++) {
+            int32_t x = sh >= 0 ? v[k] >> sh : (int32_t)((uint32_t)v[k] << -sh);
+            mem_w16(view + 184 + 8 * i + 2 * (uint32_t)k, (uint16_t)x);
+        }
+    }
+    c->r[4] = view; c->r[5] = view + 184; c->r[6] = 8; c->r[31] = 0x8002530Cu;
+    gtmain_8006eb94(c);
+    uint32_t r = c->r[2];
+    return (r & 0x1F) ? 2 : ((r >> 16) & 0x3F) ? 1 : 0;   // 0 in view, 1 crossing, 2 out
+}
+
+static void draw_overflow(CPU* c, uint32_t view, bool mirror, const std::vector<uint16_t>& ents) {
+    static const bool off = dev_env("GT_NOOVERFLOW") != nullptr;   // debug: the game's 64-section cap
+    if (off) return;
+    uint32_t tab = mem_r32(COURSE_TABLE);
+    int n = course_sections(tab);
+    int count[2] = {0, 0};
+    std::vector<std::pair<int, uint32_t>> late;
+    for (uint16_t e : ents) {
+        if ((e & 0x3FFF) >= (uint32_t)n || (e >> 14) == 3) continue;
+        uint32_t sec = mem_r32(tab + 12 + 4 * (uint32_t)(e & 0x3FFF));
+        int k = section_class(c, view, sec, mirror);
+        if (k < 2 && ++count[k] > 64) late.push_back({k, sec});
+    }
+    for (auto& [k, sec] : late) {
+        c->r[4] = view; c->r[5] = sec; c->r[6] = mirror ? 1u : 0u;
+        c->r[31] = k ? 0x800254D8u : 0x8002550Cu;
+        if (k) gtmain_80011da0(c); else gtmain_80010154(c);
+    }
+    if (!late.empty()) mem_w32(PKT_BUMP, mem_r32(view + 952));
+    static const bool log = dev_env("GT_SECSTATS") != nullptr;
+    static int worst = 0;
+    if (log && (int)late.size() > worst) rt_log(0, "secstats: overflow %d (in view %d, crossing %d)", worst = (int)late.size(), count[0], count[1]);
 }
 
 // Vblank of the last track draw: the race (or its replay) is on screen.
@@ -240,6 +314,9 @@ extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
     if (stats) mem_w8(0x8008FC28, 1);
     g_gte_far = true;
     orig(c);
+    uint32_t flags = c->r[2];
+    draw_overflow(c, view, mirror, ents);
+    c->r[2] = flags;   // (the sections' object flags: the course objects drawn next)
     g_gte_far = false;
     static unsigned stat_n;
     if (stats && ++stat_n % 20 == 0) {

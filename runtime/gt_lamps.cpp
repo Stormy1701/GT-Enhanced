@@ -2,8 +2,9 @@
 //
 // GTMAIN 0x800267B4 (view, objects, count) draws a section's lamp flares (the
 // only courses with any are the night ones: Special Stage Route 5 / 11,
-// Clubman Stage Route 5). For every lamp in view it projects the lamp and
-// writes 392 bytes into the packet arena (view +952, advanced as it goes):
+// Clubman Stage Route 5), and 0x8002EB6C the same for course objects' lights.
+// For every lamp in view it projects the lamp and writes 392 bytes into the
+// packet arena (view +952, objects +928, advanced as it goes):
 //   +0    draw mode packet (E1: additive)
 //   +8    6 Gouraud quads, 36 bytes each {tag, 0x3B|colour, xy, colour, xy, colour, xy, colour, xy}
 //   +224  6 Gouraud triangles, 28 bytes each {tag, 0x33|colour, xy, colour, xy, colour, xy}
@@ -17,20 +18,22 @@
 // Radius: from the game's own glow quads (their furthest vertex), steadied
 // per lamp; widened back by the widescreen squeeze so it is round on screen.
 #include "rt.h"
+#include "pgxp.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
 #include <vector>
 
-double pgxp_ws_scale();
-
 namespace {
 
 constexpr uint32_t GROUP = 392, QUADS = 8, TRIS = 224;
 
-// packets rewritten this game frame and last (24-bit ranges), for the GPU
-std::vector<std::pair<uint32_t, uint32_t>> g_building, g_shown;
+// A rewritten glow: its packets (24-bit range) and the lamp's projection,
+// taken when the game wrote it (by the GPU the pixel may hold other points).
+struct Glow { uint32_t lo, hi; float cx, cy, rx, ry; PgxpVert c; bool has; };
+// rewritten this game frame and last, for the GPU
+std::vector<Glow> g_building, g_shown;
 
 struct XY { float x, y; };
 XY xy_of(uint32_t w) { return {(float)(int16_t)(w & 0xFFFF), (float)(int16_t)(w >> 16)}; }
@@ -40,7 +43,21 @@ uint32_t pack_xy(float x, float y) {
 }
 int luma(uint32_t c) { return (int)(c & 0xFF) + (int)((c >> 8) & 0xFF) + (int)((c >> 16) & 0xFF); }
 
-void rewrite(uint32_t g) {
+// The lamp's projection: the packet word the game stored it into, else the
+// latest point projected onto its pixel (the game has just projected it).
+bool lamp_projection(uint32_t g, uint32_t cxy, PgxpVert* out) {
+    for (uint32_t q = 0; q < 6; q++)
+        for (uint32_t k = 0; k < 4; k++) {
+            uint32_t a = g + QUADS + 36 * q + 8 + 8 * k;
+            if (mem_r32(a) == cxy && pgxp_addr_lookup(a, cxy, out) && out->valid) return true;
+        }
+    PgxpVert v = pgxp_lookup_value(cxy);
+    float x = (float)(int16_t)(cxy & 0xFFFF), y = (float)(int16_t)(cxy >> 16);
+    if (v.gte && v.valid && std::fabs(v.x - x) < v.tol && std::fabs(v.y - y) < v.tol) { *out = v; return true; }
+    return false;
+}
+
+bool rewrite(uint32_t g, Glow& out) {
     // the game's geometry: the brightest vertex is the lamp, the quads' furthest the glow's reach
     XY centre{0, 0};
     uint32_t ccol = 0;
@@ -59,7 +76,13 @@ void rewrite(uint32_t g) {
         XY v = xy_of(mem_r32(g + QUADS + 36 * q + 32));
         reach += std::hypot(v.x - centre.x, v.y - centre.y) / 6.0f;
     }
-    if (best <= 0 || reach < 0.5f) return;
+    if (best <= 0) return false;
+    // A distant lamp's tips round onto its own pixel: it was left as the
+    // game's star, which drew as a white triangle in HD. Every lamp becomes a
+    // glow, at least a pixel across.
+    reach = std::max(reach, 0.75f);
+    uint32_t cxy = pack_xy(centre.x, centre.y);
+    out.has = lamp_projection(g, cxy, &out.c);
     float ry = reach * 0.6f;
     // a little softer than the spikes' core
     uint32_t r = ccol & 0xFF, gg = (ccol >> 8) & 0xFF, b = (ccol >> 16) & 0xFF;
@@ -68,7 +91,7 @@ void rewrite(uint32_t g) {
     if (red) ccol = 0x0000F0;
     float ws = (float)pgxp_ws_scale();
     float rx = ry * ws;   // the 3D picture is squeezed for 16:9 (the GTE): keep the glow round on screen
-    uint32_t cxy = pack_xy(centre.x, centre.y);
+    out.cx = centre.x; out.cy = centre.y; out.rx = rx; out.ry = ry;
     auto rim = [&](int s) {
         float a = (float)s * 6.2831853f / 18.0f;
         return pack_xy(centre.x + std::cos(a) * rx, centre.y + std::sin(a) * ry);
@@ -97,18 +120,19 @@ void rewrite(uint32_t g) {
         mem_w32(p + 20, 0);
         mem_w32(p + 24, rim(s + 1));
     }
+    return true;
 }
 
 }  // namespace
 
-// 0x800267B4 (view, objects, count): a section's lamp flares.
-extern "C" void hook_lamp_flares(CPU* c, RecompFunc orig) {
+// A flare drawer's packets, at the view's arena pointer `arena`.
+static void flares(CPU* c, RecompFunc orig, uint32_t arena) {
     static const int mode = [] { const char* e = dev_env("GT_LAMPS"); return e ? atoi(e) : 1; }();   // 0: the game's flares
     static const bool log = dev_env("GT_LAMPLOG") != nullptr;
     uint32_t view = c->r[4];
-    uint32_t from = mem_r32(view + 952);
+    uint32_t from = mem_r32(view + arena);
     orig(c);
-    uint32_t to = mem_r32(view + 952);
+    uint32_t to = mem_r32(view + arena);
     if (to <= from || (to - from) % GROUP != 0 || (to - from) / GROUP > 64) return;
     for (uint32_t g = from; g < to; g += GROUP) {
         if (log) {
@@ -127,12 +151,18 @@ extern "C" void hook_lamp_flares(CPU* c, RecompFunc orig) {
                 }
             }
         }
-        if (mode) {
-            rewrite(g);
-            g_building.push_back({(g + QUADS) & 0xFFFFFF, (g + GROUP) & 0xFFFFFF});
-        }
+        Glow gl{(g + QUADS) & 0xFFFFFF, (g + GROUP) & 0xFFFFFF, 0, 0, 0, 0, {}, false};
+        if (mode && rewrite(g, gl)) g_building.push_back(gl);
     }
 }
+
+// 0x800267B4 (view, objects, count): a section's lamp flares.
+extern "C" void hook_lamp_flares(CPU* c, RecompFunc orig) { flares(c, orig, 952); }
+
+// 0x8002EB6C (view, objects, count): the lights on course objects (gantries,
+// sign lamps), from 0x8002F254. The same 392-byte flares, into view +928;
+// left as the game's stars they showed as white triangles in the distance.
+extern "C" void hook_object_flares(CPU* c, RecompFunc orig) { flares(c, orig, 928); }
 
 // A new game frame (hooks.cpp hook_prim_buffer).
 void gt_lamps_commit() {
@@ -140,11 +170,35 @@ void gt_lamps_commit() {
     g_building.clear();
 }
 
-// A packet is one of the rewritten glows: -1 no, else the index of its centre vertex.
-int gt_lamp_packet(uint32_t pkt) {
+// A packet is one of the rewritten glows: false no, else its corners'
+// positions (fx, fy: screen, plus off) and depth, laid out from the lamp
+// exactly. The packets hold them rounded to whole pixels, which made the
+// small distant glows ragged stars.
+bool gt_lamp_vertices(uint32_t pkt, int verts, float offx, float offy, float* fx, float* fy, float* w, bool* precise) {
     pkt &= 0xFFFFFF;
-    for (const auto* v : {&g_shown, &g_building})
-        for (const auto& r : *v)
-            if (pkt >= r.first && pkt < r.second) return pkt - r.first < TRIS - QUADS ? 1 : 0;
-    return -1;
+    for (const auto* v : {&g_building, &g_shown})
+        for (const auto& r : *v) {
+            if (pkt < r.lo || pkt >= r.hi) continue;
+            uint32_t off = pkt - r.lo;
+            int sec[4];   // the corners' rim sectors, -1 the centre
+            if (off < TRIS - QUADS) {
+                if (verts != 4) return false;
+                int s0 = 2 * (int)(off / 36);
+                sec[0] = s0; sec[1] = -1; sec[2] = s0 + 1; sec[3] = s0 + 2;
+            } else {
+                if (verts != 3) return false;
+                int s0 = 12 + (int)((off - (TRIS - QUADS)) / 28);
+                sec[0] = -1; sec[1] = s0; sec[2] = s0 + 1;
+            }
+            float cx = r.has ? r.c.x : r.cx, cy = r.has ? r.c.y : r.cy;
+            for (int i = 0; i < verts; i++) {
+                float a = (float)sec[i] * 6.2831853f / 18.0f;
+                fx[i] = cx + offx + (sec[i] < 0 ? 0.0f : std::cos(a) * r.rx);
+                fy[i] = cy + offy + (sec[i] < 0 ? 0.0f : std::sin(a) * r.ry);
+                w[i] = r.has ? r.c.w : 1.0f;
+                precise[i] = true;   // without the lamp's depth: flat, as the game's own 2D corners
+            }
+            return true;
+        }
+    return false;
 }

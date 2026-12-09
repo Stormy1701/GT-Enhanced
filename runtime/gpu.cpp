@@ -9,7 +9,7 @@
 
 Renderer* g_renderer;
 
-int gt_lamp_packet(uint32_t pkt);   // gt_lamps.cpp
+bool gt_lamp_vertices(uint32_t pkt, int verts, float offx, float offy, float* fx, float* fy, float* w, bool* precise);   // gt_lamps.cpp
 bool fe_showroom_screen();           // front_end.cpp
 
 namespace {
@@ -349,21 +349,17 @@ void draw_polygon() {
             v[i].gte = v[i].precise = false;
             v[i].fx = v[i].x; v[i].fy = v[i].y; v[i].w = 1.0f;
         }
-    // A street-lamp glow (gt_lamps.cpp): the rim is laid out about the lamp
-    // in screen space; it takes the lamp's precise position and depth.
-    if (g_dma_packet) {
-        int ci = gt_lamp_packet(pkt);
-        if (ci >= 0 && ci < verts && v[ci].precise) {
-            for (int i = 0; i < verts; i++) {
-                if (i == ci) continue;
-                v[i].fx = v[ci].fx + (float)(v[i].x - v[ci].x);
-                v[i].fy = v[ci].fy + (float)(v[i].y - v[ci].y);
-                v[i].w = v[ci].w;
-                v[i].gte = v[ci].gte;
-                v[i].precise = true;
-            }
+    // A street-lamp glow (gt_lamps.cpp): laid out about the lamp in screen
+    // space, so every corner takes the lamp's own projection and sub-pixel
+    // place. Looked up per corner, the rim snapped to unrelated points on
+    // the same pixels and the mixed depths dragged its shading into streaks.
+    float lfx[4], lfy[4], lw[4];
+    bool lprec[4];
+    if (g_dma_packet && gt_lamp_vertices(pkt, verts, (float)off_x, (float)off_y, lfx, lfy, lw, lprec))
+        for (int i = 0; i < verts; i++) {
+            v[i].gte = true;
+            v[i].fx = lfx[i]; v[i].fy = lfy[i]; v[i].w = lw[i]; v[i].precise = lprec[i];
         }
-    }
     RState s = make_state(op, clut, page, tex);
     int gte_verts = 0;
     for (int i = 0; i < verts; i++) gte_verts += v[i].gte;

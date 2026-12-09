@@ -36,6 +36,7 @@
 // depends only on race state: the per-car state is reset whenever the race
 // clock (0x80093DBC) starts again, and no host time or randomness is used.
 #include "rt.h"
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -582,5 +583,9 @@ bool gt_ai_autopilot(CPU* c, int& steer, int& gas, int& brake) {
     }
     gas = speed < allowed - 1.0f ? 15 : speed < allowed ? 8 : 0;
     brake = speed > allowed + 1.0f ? std::clamp((int)((speed - allowed) * 3.0f), 0, 15) : 0;
+    // debug: GT_AUTOPILOT_SPIN=F,STEER from vblank F on: full gas, steer STEER (-127..127), to spin the car
+    static const int spin_at = [] { const char* e = dev_env("GT_AUTOPILOT_SPIN"); return e ? atoi(e) : -1; }();
+    static const int spin_steer = [] { const char* e = dev_env("GT_AUTOPILOT_SPIN"); const char* k = e ? strchr(e, ',') : nullptr; return k ? atoi(k + 1) : 127; }();
+    if (spin_at >= 0 && c->cycles / CYCLES_PER_FRAME >= (uint64_t)spin_at) { steer = spin_steer; gas = 15; brake = 0; }
     return true;
 }

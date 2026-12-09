@@ -54,6 +54,8 @@
 #include <cstring>
 #include <map>
 
+bool gtmain_from_arcade();   // hooks.cpp
+
 namespace {
 constexpr uint32_t RA_TT_MENU = 0x80036658u, RA_SESSION_MENU = 0x800443A8u, RA_SETTINGS_MENU = 0x80044CA4u,
                    RA_RESULT_MENU = 0x800329F4u;
@@ -393,6 +395,7 @@ int parts_screen() {
 }  // namespace
 
 #ifdef GT_HEADLESS_ONLY
+std::string gt_prerace_course() { return g_shown.course; }
 std::string gt_prerace_car() { return g_parts_car.empty() ? g_shown.car : g_parts_car; }
 #endif
 bool gt_prerace_active() {
@@ -426,7 +429,7 @@ uint32_t item_colour(int c) {
 
 // Backdrop and header (GTMENU's credits / day are not in GTMAIN's memory: no status).
 void frame(FeCanvas& c, float dim, const std::string& crumb, const std::string& title) {
-    c.brand = "GRAN TURISMO  SIMULATION";
+    c.brand = gtmain_from_arcade() ? "GRAN TURISMO  ARCADE" : "GRAN TURISMO  SIMULATION";
     c.backdrop("fe_race", dim);
     c.quad(0, 0, c.X0 + 980 * c.u, 0, c.X0 + 860 * c.u, c.H, 0, c.H, rgba(0, 0, 0, 110), rgba(0, 0, 0, 140), 120 * c.u);
     c.header(crumb, title);
@@ -579,7 +582,7 @@ bool record_at(const Pre& p, int y) {
 void result_screen(FeCanvas& c, const Pre& p) {
     float u = c.u;
     std::string title = p.tt_title.empty() ? std::string("RESULT") : fe_upper(p.tt_title);
-    frame(c, 0.45f, "SIMULATION MODE  /  GO RACE  /  " + fe_upper(p.course), title);
+    frame(c, 0.45f, (gtmain_from_arcade() ? "ARCADE  /  " : "SIMULATION MODE  /  GO RACE  /  ") + fe_upper(p.course), title);
     // the labels: the ranking, the total time (the time line under "Total Time"), the laps
     std::string rank;
     int total_y = -1000;
@@ -710,6 +713,7 @@ void entry_list(FeCanvas& c, const Pre& p) {
     c.footer({{1, "Back"}});
 }
 }  // namespace
+std::string gt_prerace_course() { return g_shown.course; }
 std::string gt_prerace_car() { return car_name(g_parts_car.empty() ? g_shown.car : g_parts_car); }
 namespace {
 // ---- CAR SETTINGS --------------------------------------------------------------------
