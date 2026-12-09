@@ -1014,6 +1014,12 @@ struct HudOverlay::Impl {
                 }
                 break;
             }
+            case UiItem::MESH:
+                for (size_t k = 0; 8 * k + 7 < it.pts.size() && 2 * k + 1 < it.cols.size(); k++) {
+                    const float* q = it.pts.data() + 8 * k;
+                    quad(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], it.cols[2 * k], it.cols[2 * k + 1]);
+                }
+                break;
             case UiItem::DOT: {
                 const int N = 24;
                 float r0 = it.r, r1 = it.r + it.outline;

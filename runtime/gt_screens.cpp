@@ -1103,8 +1103,25 @@ uint32_t metal_col(int a, float n, float v, int alpha, float k = 1.0f) {
 }
 // A surface of revolution from y0 to y1 with half width w(t), t 0..1 down it:
 // the front half of each ring (a circle seen from above: an ellipse e * w tall).
+// The trophy is built once into one MESH item (thousands of quads: as separate
+// items they cost ms per frame to make and copy, the GT League page has four).
+struct TrophyMesh {
+    std::vector<float> pts;
+    std::vector<uint32_t> cols;
+    void quad(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy, uint32_t c0, uint32_t c1) {
+        pts.insert(pts.end(), {ax, ay, bx, by, cx, cy, dx, dy});
+        cols.push_back(c0);
+        cols.push_back(c1);
+    }
+    void line(float x0, float y0, float x1, float y1, float w, uint32_t c) {   // as hud_hd draws a LINE
+        float dx = x1 - x0, dy = y1 - y0, l = std::sqrt(dx * dx + dy * dy);
+        if (l <= 0) return;
+        float nx = -dy / l * w * 0.5f, ny = dx / l * w * 0.5f;
+        quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c, c);
+    }
+};
 template <class F>
-void metal_rev(FeCanvas& c, int a, float cx, float y0, float y1, F w, int cols, int rows, int alpha, float e, float k = 1.0f) {
+void metal_rev(TrophyMesh& c, int a, float cx, float y0, float y1, F w, int cols, int rows, int alpha, float e, float k = 1.0f) {
     const float pi = 3.14159265f;
     for (int j = 0; j < rows; j++) {
         float t0 = (float)j / rows, t1 = (float)(j + 1) / rows;
@@ -1117,17 +1134,14 @@ void metal_rev(FeCanvas& c, int a, float cx, float y0, float y1, F w, int cols, 
         }
     }
 }
-void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255) {
-    a = std::clamp(a, 0, 4);
-    if (a == 0) alpha = alpha * 110 / 255;
-    const float pi = 3.14159265f, E = 0.24f;
+// The cup centred on (0, 0) (a: the metal, already clamped; alpha: already for a ghost).
+void trophy_mesh(TrophyMesh& c, int a, float s, int alpha) {
+    const float pi = 3.14159265f, E = 0.24f, cx = 0;
     int cols = std::clamp((int)(s / 4), 12, 128), rows = std::clamp((int)(s / 40), 4, 14);
-    cy += 0.1f * s;   // no plinth: the cup (top .. foot) centred on cy
+    float cy = 0.1f * s;   // no plinth: the cup (top .. foot) centred on cy
     float top = cy - 0.5f * s, W = 0.30f * s, lip = 0.035f * s, bowl = 0.40f * s;
     float b0 = top + lip, b1 = b0 + bowl;                       // the bowl
     float st1 = cy + 0.17f * s, f1 = cy + 0.255f * s, fr1 = cy + 0.285f * s;
-    // shadow under the foot
-    c.disc(cx, fr1 + 0.04f * s, 0.30f * s, rgba(0, 0, 0, alpha * 80 / 255), rgba(0, 0, 0, 0));
     // the foot: its rim, then the flare up to the stem
     metal_rev(c, a, cx, f1, fr1, [&](float) { return 0.215f * s; }, cols, 1, alpha, E, 0.9f);
     metal_rev(c, a, cx, st1, f1, [&](float t) { return 0.05f * s + 0.16f * s * t * t; }, cols, rows, alpha, E);
@@ -1187,6 +1201,33 @@ void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255)
     metal_rev(c, a, cx, b0, b1, [&](float t) { return W * (0.13f + 0.87f * std::sqrt(std::max(0.0f, 1 - t * t * 0.96f))); }, cols,
               rows * 2, alpha, E);
     metal_rev(c, a, cx, top, b0, [&](float) { return W * 1.0f; }, cols, 1, alpha, E, 1.08f);
+}
+void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255) {
+    a = std::clamp(a, 0, 4);
+    if (a == 0) alpha = alpha * 110 / 255;
+    // shadow under the foot
+    c.disc(cx, cy + 0.425f * s, 0.30f * s, rgba(0, 0, 0, alpha * 80 / 255), rgba(0, 0, 0, 0));
+    // the cup: the last few built (a screen shows up to eight, fades and grows some)
+    struct Entry { int a, alpha; float s; TrophyMesh m; };
+    static std::vector<Entry> cache;
+    const TrophyMesh* m = nullptr;
+    for (const Entry& e : cache)
+        if (e.a == a && e.alpha == alpha && e.s == s) { m = &e.m; break; }
+    if (!m) {
+        if (cache.size() >= 32) cache.clear();
+        cache.push_back({a, alpha, s, {}});
+        trophy_mesh(cache.back().m, a, s, alpha);
+        m = &cache.back().m;
+    }
+    UiItem it;
+    it.kind = UiItem::MESH;
+    it.pts.resize(m->pts.size());
+    for (size_t i = 0; i + 1 < m->pts.size(); i += 2) {
+        it.pts[i] = m->pts[i] + cx;
+        it.pts[i + 1] = m->pts[i + 1] + cy;
+    }
+    it.cols = m->cols;
+    c.shape(it);
 }
 }  // namespace
 
