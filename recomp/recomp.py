@@ -163,7 +163,14 @@ KEEP_IN_ORIGINAL = set()
 #  - extended draw distance: the whole track (draw_sections, prim_buffer's big
 #    packet arenas, course_objects + model_lod for the far gantries and boards)
 #  - geometry correction: the exact scenery transform for PGXP (object_xform)
+#  - the game options on the Preservation+ panel (ingame_menu.cpp), each off
+#    unless the player turns it on there: the cockpit in-car view (race_camera,
+#    interior_view), stable braking (car_dynamics, stable_braking) and the
+#    smarter opponents (the ai_* hooks, smart_ai); car_controls only reads the
+#    player car's telemetry there (the cockpit's wheel and dials)
 KEEP_IN_PLUS = {
+    "hook_race_camera", "hook_car_dynamics", "hook_car_controls",
+    "hook_ai_drive", "hook_ai_target", "hook_ai_brake_point", "hook_ai_corner_speed",
     "hook_draw_sections", "hook_prim_buffer", "hook_course_objects", "hook_model_lod", "hook_object_xform",
     "hook_draw_tach", "hook_hud_total", "hook_hud_laptime", "hook_hud_record", "hook_hud_fastest",
     "hook_hud_lap", "hook_hud_position", "hook_hud_title", "hook_hud_count", "hook_hud_map", "hook_hud_tyres",

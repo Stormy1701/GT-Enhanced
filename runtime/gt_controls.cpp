@@ -116,6 +116,14 @@ void track_chassis(uint64_t vblank) {
 extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
     uint32_t pad = c->r[5];
     int src = (int)c->r[6];
+    // Preservation+ (recomp.py KEEP_IN_PLUS): the game's own controls, only the
+    // telemetry read (the cockpit view's wheel and dials, wheel force feedback)
+    if (g_original_game == 2) {
+        if (pad == PAD_PORT1 && src == 1) ctrl_vblank = c->cycles / CYCLES_PER_FRAME;
+        orig(c);
+        if (pad == PAD_PORT1 && src == 1) track_chassis(ctrl_vblank);
+        return;
+    }
     if (pad == PAD_PORT1 && src == 1) {
         ctrl_vblank = c->cycles / CYCLES_PER_FRAME;
         int ap_steer, ap_gas, ap_brake;

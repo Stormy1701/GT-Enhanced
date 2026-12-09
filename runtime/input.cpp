@@ -40,6 +40,9 @@ restart_option=1         ; "Restart" in the in-race pause menu (races, time tria
 original_game=0          ; 1 = Preservation Mode: every enhancement off (the game as it was on PS1, at its own 320x240);
                          ; 2 = Preservation+: the same, but at the set resolution, and races keep 16:9, the whole track and geometry correction
                          ; (the [video] widescreen / full_track / pgxp settings); from the next start
+plus_interior_view=0     ; Preservation+ only (its Select / Esc panel sets these): the cockpit in-car view,
+plus_stable_braking=0    ; the stable braking handling
+plus_smart_ai=0          ; and the smarter opponents, as above; 0 = the game's own
 
 [update]
 check=1                  ; look for a newer release at startup (the startup window offers it)
@@ -419,6 +422,11 @@ void config_original_game(int mode) {
         {"video.full_detail_cars", "0"}, {"video.full_mirror", "0"}, {"video.hd_sky", "0"}, {"video.hd_hills", "0"},
     };
     for (auto& kv : kOff) cfg[kv[0]] = kv[1];
+    if (plus) {   // the extras the Preservation+ panel offers (ingame_menu.cpp); off unless the player turned them on
+        g_cfg.interior_view = getf("game.plus_interior_view", 0) != 0;
+        g_cfg.stable_braking = getf("game.plus_stable_braking", 0) != 0;
+        g_cfg.smart_ai = getf("game.plus_smart_ai", 0) != 0;
+    }
 }
 
 // Write the in-game settings back to the ini.

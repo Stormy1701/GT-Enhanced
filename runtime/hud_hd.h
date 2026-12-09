@@ -104,7 +104,10 @@ public:
     ID3D11ShaderResourceView* font(ID3D11DeviceContext* ctx);
     bool glyph(int c, FontGlyph& out) const;
     FontMetrics metrics() const;
-    void draw_ui(ID3D11DeviceContext* ctx, const std::vector<UiItem>& items, int out_w, int out_h);
+    // kx, ky: items laid out at out_w x out_h land scaled by these in the render target (1: as laid out);
+    // scissor: held to the bound scissor rectangle
+    void draw_ui(ID3D11DeviceContext* ctx, const std::vector<UiItem>& items, int out_w, int out_h, float kx = 1, float ky = 1,
+                 bool scissor = false);
     float text_width(const std::string& s, float cap) const;
     struct Impl;
     Impl* p = nullptr;

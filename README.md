@@ -222,6 +222,12 @@ sharp, the HUD and skies are the game's own, and the cars keep their own detail 
 back is the same panel as in Preservation Mode (**Esc**, **F1** or holding **Select**), which
 offers Enhanced Mode and Preservation Mode.
 
+**Game options:** the same panel also has three of Enhanced Mode's game options, each off (the
+game's own) until you turn it on with Left / Right: **In-Car View** (the cockpit view from the
+driver's seat), **Handling** (stable braking) and **Opponents** (the smarter AI). They change at
+once and are remembered for Preservation+ (`plus_interior_view`, `plus_stable_braking`,
+`plus_smart_ai` under `[game]`). The licence target times stay the original ones either way.
+
 ---
 
 ## Graphics

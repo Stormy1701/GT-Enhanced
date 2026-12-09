@@ -427,6 +427,8 @@ struct HudOverlay::Impl {
     ID3D11PixelShader* ps = nullptr;
     ID3D11BlendState* blend = nullptr;
     ID3D11RasterizerState* rs = nullptr;
+    ID3D11RasterizerState* rs_clip = nullptr;   // the same, held to the bound scissor rectangle
+    bool clip = false;
     ID3D11SamplerState* samp = nullptr;
     std::vector<uint8_t> pixels;
     bool uploaded = false;
@@ -435,6 +437,7 @@ struct HudOverlay::Impl {
     FontMetrics fm{0, 0, 1};
     std::vector<OV> v;
     float ow = 1, oh = 1;
+    float vkx = 1, vky = 1;   // draw_ui: the viewport is (ow x oh) times these (items laid out in other pixels)
     static constexpr int VCAP = 1 << 15;
 
     int style = 0;
@@ -565,6 +568,8 @@ struct HudOverlay::Impl {
         D3D11_RASTERIZER_DESC rd{};
         rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = FALSE;
         dev->CreateRasterizerState(&rd, &rs);
+        rd.ScissorEnable = TRUE;
+        dev->CreateRasterizerState(&rd, &rs_clip);
         D3D11_SAMPLER_DESC sd{};
         sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -845,6 +850,8 @@ struct HudOverlay::Impl {
     void draw(ID3D11DeviceContext* ctx, const std::vector<HudItem>& items, const HudLayout& l) {
         upload(ctx);
         ow = (float)l.out_w; oh = (float)l.out_h;
+        vkx = vky = 1;
+        clip = false;
         float sx = l.vw / l.area_w, sy = l.vh / l.area_h;
         bool squeeze = l.mode != 0 && l.ws < 1.0f;
         float hs = squeeze ? sx * l.ws : sx;
@@ -966,9 +973,11 @@ struct HudOverlay::Impl {
     }
 
     // Generic UI (in-game settings menu): output-pixel coordinates.
-    void draw_ui(ID3D11DeviceContext* ctx, const std::vector<UiItem>& items, int out_w, int out_h) {
+    void draw_ui(ID3D11DeviceContext* ctx, const std::vector<UiItem>& items, int out_w, int out_h, float kx, float ky, bool scissor) {
         upload(ctx);
         ow = (float)out_w; oh = (float)out_h;
+        vkx = kx; vky = ky;
+        clip = scissor && rs_clip;
         v.clear();
         for (const UiItem& it : items) {
             switch (it.kind) {
@@ -1067,8 +1076,8 @@ struct HudOverlay::Impl {
         ctx->PSSetShader(ps, nullptr, 0);
         ctx->PSSetShaderResources(0, 1, &srv);
         ctx->PSSetSamplers(0, 1, &samp);
-        ctx->RSSetState(rs);
-        D3D11_VIEWPORT vp{0, 0, ow, oh, 0, 1};
+        ctx->RSSetState(clip ? rs_clip : rs);
+        D3D11_VIEWPORT vp{0, 0, ow * vkx, oh * vky, 0, 1};
         ctx->RSSetViewports(1, &vp);
         ctx->OMSetBlendState(blend, nullptr, 0xFFFFFFFF);
         ctx->Draw((UINT)v.size(), 0);
@@ -1093,8 +1102,8 @@ bool HudOverlay::glyph(int c, FontGlyph& out) const {
 
 FontMetrics HudOverlay::metrics() const { return p ? p->fm : FontMetrics{0, 0, 1}; }
 
-void HudOverlay::draw_ui(ID3D11DeviceContext* ctx, const std::vector<UiItem>& items, int out_w, int out_h) {
-    if (p) p->draw_ui(ctx, items, out_w, out_h);
+void HudOverlay::draw_ui(ID3D11DeviceContext* ctx, const std::vector<UiItem>& items, int out_w, int out_h, float kx, float ky, bool scissor) {
+    if (p) p->draw_ui(ctx, items, out_w, out_h, kx, ky, scissor);
 }
 
 float HudOverlay::text_width(const std::string& s, float cap) const { return p ? p->text_width(s, cap) : 0; }

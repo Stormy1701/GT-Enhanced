@@ -2240,6 +2240,7 @@ public:
     // Push a 2D primitive, then classify it.
     void push_2d(HwVtx* v, int n, const RState& draw, const RState& clip) {
         if (fe_screen() != FE_NONE) { fe_2d(v, n, draw, clip); return; }
+        cockpit_under_hud(clip);
         if (n == 3 && hd.active() && !g_cfg.original_game && loading_bar(v, draw)) return;
         if (!draw.semi && n >= 3) {   // an opaque full-screen 2D background replaces the frame
             float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
@@ -2388,6 +2389,7 @@ public:
     void line(const RVtx& a, const RVtx& b, const RState& s) override {
         soft->line(a, b, s);
         if (!ok) return;
+        cockpit_under_hud(s);
         // Interior view: the rear-view mirror's black frame (lines inside its
         // 110x32 draw area) is left out; the cockpit draws a housing round it.
         if (s.clip_x1 - s.clip_x0 < 140 && s.clip_y1 - s.clip_y0 < 50 && gt_interior_active(nullptr)) return;
@@ -2615,6 +2617,7 @@ public:
             if (vw / vh > aspect) vw = vh * aspect; else vh = vw / aspect;
             D3D11_VIEWPORT vp{((float)out_w - vw) * 0.5f, ((float)out_h - vh) * 0.5f, vw, vh, 0, 1};
             ctx->RSSetViewports(1, &vp);
+            pic_w = vw, pic_h = vh;
             D3D11_RECT full{0, 0, out_w, out_h};
             ctx->RSSetScissorRects(1, &full);
             struct { float src[4]; int disp[4]; float scale[4]; } c;
@@ -2646,7 +2649,7 @@ public:
             // Interior view (gt_controls.cpp): the car's interior around the
             // picture, under the HUD.
             float steer = 0;
-            if (!d.depth24 && frame3d && gt_interior_active(&steer)) {
+            if (!d.depth24 && frame3d && gt_interior_active(&steer) && presents - cockpit_rt_at > 2) {
                 cockpit_items.clear();
                 if (gt_interior_looking_back()) build_rear_window(cockpit_items, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, gt_player_race_car());
                 else build_cockpit(cockpit_items, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height, steer, gt_car_telemetry());
@@ -2685,6 +2688,39 @@ public:
             }
         }
         swap->Present(0, 0);
+    }
+
+    // ---- cockpit under the game's own HUD -----------------------------------
+    // With the game's own HUD (Preservation+, or hud_style 0) its sprites are
+    // part of the picture, so a cockpit drawn over the picture at present
+    // covered them. Instead, at the race frame's first HUD primitive (GT links
+    // the HUD last, in the front ordering-table entry) the cockpit is drawn
+    // into the picture itself, laid out at the output size and scaled into the
+    // drawing area, and the HUD then draws over it.
+    float pic_w = 0, pic_h = 0;          // the output picture of the last compose
+    uint64_t cockpit_rt_at = ~0ull >> 1;  // presents when the cockpit last went into the picture
+    uint32_t cockpit_rt_list = ~0u;
+    void cockpit_under_hud(const RState& s) {
+        if (hud_hd || !frame3d || !g_dma_packet || cockpit_rt_list == g_dma_list_no || pic_w <= 0) return;
+        if (!gt_hud_screen_packet(g_dma_packet)) return;
+        float steer = 0;
+        if (!gt_interior_active(&steer)) return;
+        cockpit_rt_list = g_dma_list_no;
+        float rx = s.clip_x0 * (float)sx, ry = s.clip_y0 * (float)sy;
+        float rw = (s.clip_x1 - s.clip_x0 + 1) * (float)sx, rh = (s.clip_y1 - s.clip_y0 + 1) * (float)sy;
+        if (rw < 64 || rh < 64) return;
+        demote_cands();   // what came before the HUD is the 3D picture's
+        flush();
+        float kx = rw / pic_w, ky = rh / pic_h;
+        cockpit_items.clear();
+        if (gt_interior_looking_back()) build_rear_window(cockpit_items, rx / kx, ry / ky, pic_w, pic_h, gt_player_race_car());
+        else build_cockpit(cockpit_items, rx / kx, ry / ky, pic_w, pic_h, steer, gt_car_telemetry());
+        ctx->OMSetRenderTargets(1, &rt_rtv, nullptr);
+        D3D11_RECT area{(LONG)rx, (LONG)ry, (LONG)(rx + rw), (LONG)(ry + rh)};
+        ctx->RSSetScissorRects(1, &area);
+        overlay.draw_ui(ctx, cockpit_items, (int)std::lround(1024.0f * sx / kx), (int)std::lround(512.0f * sy / ky), kx, ky, true);
+        bind_draw_state();
+        cockpit_rt_at = presents;
     }
 
     // ---- cockpit for the interior view -------------------------------------

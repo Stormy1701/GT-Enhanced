@@ -41,28 +41,55 @@ void text(const std::string& s, float x, float y, float cap, uint32_t c0, uint32
 // ---- Preservation / Preservation+ panel: the way back to the enhanced game,
 // or across to the other of the two (the Options screen is the game's own
 // then, so it has no settings of ours).
+// Preservation+ adds three game options there (each its own ini key, read by
+// config_original_game in input.cpp, and applied at once: the hooks behind
+// them stay in for Preservation+, recomp.py KEEP_IN_PLUS).
+enum OrigItem { OI_ENHANCED, OI_OTHER_MODE, OI_COCKPIT, OI_HANDLING, OI_AI, OI_QUIT, OI_CONTINUE };
 struct OrigPanel {
     bool open = false;
-    int cur = 0;            // 0 Enhanced Mode, 1 the other preservation mode, 2 Quit Game, 3 Continue
+    int cur = 0;            // a row: orig_kind(cur) says which item
     int select_frames = 0;  // how long the pad's Select has been held
     std::string note;       // an error after an action
 };
 OrigPanel orig;
 constexpr int kSelectHoldFrames = 60;   // Select held a second opens it (a tap is the game's)
-constexpr int kOrigCount = 4;
-const char* orig_item(int i) {
-    static const char* const items[kOrigCount] = {"Enhanced Mode", nullptr, "Quit Game", "Continue"};
-    if (i == 1) return g_cfg.preservation_plus ? "Preservation Mode" : "Preservation+";
-    return items[i];
+int orig_count() { return g_cfg.preservation_plus ? 7 : 4; }
+OrigItem orig_kind(int i) {
+    static const OrigItem plus[7] = {OI_ENHANCED, OI_OTHER_MODE, OI_COCKPIT, OI_HANDLING, OI_AI, OI_QUIT, OI_CONTINUE};
+    static const OrigItem plain[4] = {OI_ENHANCED, OI_OTHER_MODE, OI_QUIT, OI_CONTINUE};
+    return g_cfg.preservation_plus ? plus[i] : plain[i];
 }
-const char* orig_help(int i) {
-    switch (i) {
-    case 0: return "Restart with every enhancement on. Progress since your last memory card save is lost.";
-    case 1:
+struct OrigToggle { bool* flag; const char* key; const char* off; const char* on; };
+const OrigToggle* orig_toggle(OrigItem k) {
+    static const OrigToggle t[3] = {
+        {&g_cfg.interior_view, "plus_interior_view", "Original", "Cockpit"},
+        {&g_cfg.stable_braking, "plus_stable_braking", "Original", "Stable"},
+        {&g_cfg.smart_ai, "plus_smart_ai", "Original", "Smarter"},
+    };
+    return k == OI_COCKPIT ? &t[0] : k == OI_HANDLING ? &t[1] : k == OI_AI ? &t[2] : nullptr;
+}
+const char* orig_item(OrigItem k) {
+    switch (k) {
+    case OI_ENHANCED: return "Enhanced Mode";
+    case OI_OTHER_MODE: return g_cfg.preservation_plus ? "Preservation Mode" : "Preservation+";
+    case OI_COCKPIT: return "In-Car View";
+    case OI_HANDLING: return "Handling";
+    case OI_AI: return "Opponents";
+    case OI_QUIT: return "Quit Game";
+    default: return "Continue";
+    }
+}
+const char* orig_help(OrigItem k) {
+    switch (k) {
+    case OI_ENHANCED: return "Restart with every enhancement on. Progress since your last memory card save is lost.";
+    case OI_OTHER_MODE:
         return g_cfg.preservation_plus
                    ? "Restart as on PS1, at the original 320x240: it will look soft and blocky on a high resolution display. Progress since your last memory card save is lost."
                    : "Restart with races in HD 16:9, the whole track drawn and no wobble; the rest as on PS1. Progress since your last memory card save is lost.";
-    case 2: return "Close the game. Progress since your last memory card save is lost.";
+    case OI_COCKPIT: return "Cockpit: the in-car camera from the driver's seat, the car's interior around it. Original: the game's own.";
+    case OI_HANDLING: return "Stable: your car no longer snaps round when you brake or lift off with the wheel turned. Original: the game's own handling.";
+    case OI_AI: return "Smarter: opponents spread over the road, brake safer and race you. Original: the game's own opponents.";
+    case OI_QUIT: return "Close the game. Progress since your last memory card save is lost.";
     default: return "Back to the game.";
     }
 }
@@ -70,16 +97,17 @@ const char* orig_help(int i) {
 void orig_panel_build(float u, int W, int H) {
     if (!orig.open) return;
     add(UiItem::RECT, 0, 0, (float)W, (float)H, 0, rgba(0, 0, 0, 150), rgba(0, 0, 0, 150));
-    float pw = 820 * u, ph = 500 * u;
+    const int count = orig_count();
+    float pw = 820 * u, ph = (500 + (count - 4) * 58) * u;
     float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f;
     add(UiItem::RRECT, px, py, px + pw, py + ph, 18 * u, rgba(30, 33, 44, 250), rgba(14, 16, 22, 250));
     add(UiItem::RECT, px + 18 * u, py + 6 * u, px + pw - 18 * u, py + 10 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
     text(g_cfg.preservation_plus ? "Preservation+" : "Preservation Mode", px + 48 * u, py + 56 * u, 34 * u,
          rgba(255, 255, 255), rgba(255, 214, 170), -1);
-    text(g_cfg.preservation_plus ? "The original game, with races in HD. The game is paused."
+    text(g_cfg.preservation_plus ? "The original game, races in HD, a few options. The game is paused."
                                  : "Every enhancement is off. The game is paused.",
          px + 48 * u, py + 98 * u, 19 * u, rgba(170, 176, 190), rgba(150, 156, 170), -1);
-    for (int i = 0; i < kOrigCount; i++) {
+    for (int i = 0; i < count; i++) {
         float y = py + 160 * u + i * 58 * u;
         bool sel = i == orig.cur;
         if (sel) {
@@ -87,10 +115,19 @@ void orig_panel_build(float u, int W, int H) {
                 rgba(214, 64, 10, 50));
             add(UiItem::RECT, px + 32 * u, y - 24 * u, px + 38 * u, y + 24 * u, 0, rgba(255, 122, 24), rgba(255, 122, 24));
         }
-        text(orig_item(i), px + 60 * u, y, 26 * u, rgba(255, 255, 255, sel ? 255 : 190), rgba(230, 234, 242, sel ? 255 : 170), -1);
+        text(orig_item(orig_kind(i)), px + 60 * u, y, 26 * u, rgba(255, 255, 255, sel ? 255 : 190), rgba(230, 234, 242, sel ? 255 : 170), -1);
+        if (const OrigToggle* t = orig_toggle(orig_kind(i))) {   // its value, right-aligned between arrows
+            bool on = *t->flag;
+            float vx = px + pw - 64 * u;
+            uint32_t vc = on ? rgba(255, 170, 90, sel ? 255 : 200) : rgba(220, 224, 234, sel ? 255 : 170);
+            if (sel) text(">", vx, y, 24 * u, rgba(255, 122, 24), rgba(255, 122, 24), 1);
+            float vr = vx - (sel ? 28 * u : 0);
+            text(on ? t->on : t->off, vr, y, 24 * u, vc, vc, 1);
+            if (sel) text("<", vr - ui_text_width(on ? t->on : t->off, 24 * u) - 16 * u, y, 24 * u, rgba(255, 122, 24), rgba(255, 122, 24), 1);
+        }
     }
     // help line, word-wrapped to the panel's width (the last line sits above the prompts)
-    const std::string help = orig.note.empty() ? std::string(orig_help(orig.cur)) : orig.note;
+    const std::string help = orig.note.empty() ? std::string(orig_help(orig_kind(orig.cur))) : orig.note;
     const float help_cap = 18 * u, help_w = pw - 96 * u, help_lh = 26 * u;
     std::vector<std::string> lines;
     std::string line;
@@ -143,7 +180,9 @@ bool original_panel_update(const MenuInput& in) {
         uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
         if (!told && g_title_items_vblank != ~0ull && now - g_title_items_vblank <= 8) {
             told = true;
-            ui_toast("Hold Select / Back (or press Esc) for Enhanced Mode");
+            ui_toast(g_cfg.preservation_plus
+                         ? "Hold Select / Back (or press Esc) for Enhanced Mode and more game options"
+                         : "Hold Select / Back (or press Esc) for Enhanced Mode");
         }
     }
     if (!orig.open) {
@@ -156,22 +195,31 @@ bool original_panel_update(const MenuInput& in) {
         return orig.open;
     }
     orig.select_frames = 0;
+    const int count = orig_count();
     if (in.up || in.down) {
-        orig.cur = (orig.cur + (in.down ? 1 : kOrigCount - 1)) % kOrigCount;
+        orig.cur = (orig.cur + (in.down ? 1 : count - 1)) % count;
         orig.note.clear();
     }
+    const OrigItem kind = orig_kind(orig.cur);
     if (in.back || in.toggle) orig.open = false;
-    else if (in.accept) {
-        if (orig.cur <= 1) {
+    else if (const OrigToggle* t = orig_toggle(kind)) {
+        // Left / Right / accept flip it: on at once, and kept in the ini for the next Preservation+ start
+        if (in.left || in.right || in.accept) {
+            *t->flag = !*t->flag;
+            orig.note = config_set("gtrecomp.ini", "game", t->key, *t->flag ? "1" : "0")
+                            ? "" : "The settings file could not be written.";
+        }
+    } else if (in.accept) {
+        if (kind == OI_ENHANCED || kind == OI_OTHER_MODE) {
             // the ini decides the mode after the restart (host_restart_game drops --preservation and co.)
-            const char* mode = orig.cur == 0 ? "0" : g_cfg.preservation_plus ? "1" : "2";
+            const char* mode = kind == OI_ENHANCED ? "0" : g_cfg.preservation_plus ? "1" : "2";
             if (!config_set("gtrecomp.ini", "game", "original_game", mode))
                 orig.note = "The settings file could not be written.";
             else if (!host_restart_game())
                 orig.note = "The game could not be started again.";
             else
                 orig.open = false;
-        } else if (orig.cur == 2) {
+        } else if (kind == OI_QUIT) {
             host_request_quit();
             orig.open = false;
         } else {
