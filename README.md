@@ -27,7 +27,23 @@ on the PlayStation. It is one setting away, and one button press brings you back
 
 ---
 
-## What's new in 0.9.2
+## What's new in 0.9.3
+
+- **Shift on the pad's face buttons:** A shifts up and X shifts down while you drive (they stay
+  Cross and Square in menus, pause and replays), and a wheel's paddles shift. The Button Mapping
+  page now names each row by what it does in the game: Shift Up, E-Brake, Look Back and so on.
+- **Bumper view is back:** with the cockpit on, R1 goes cockpit, bumper, then the two chase views.
+- **Preservation Mode** now draws at the PlayStation's own 320x240, so the polygon wobble looks
+  as it did on the console instead of sharpened by a high resolution.
+- **Preservation+** gets three switches on its panel: the cockpit view, stable braking and the
+  smarter opponents.
+- **Fixed:** frame-rate drops on the GT League and championship screens (their trophies were
+  rebuilt from thousands of shapes every frame); street-lamp glows smearing into streaks and
+  distant lamps drawing as white triangles; buildings popping in and out on Special Stage
+  Route 11 at night; SSR11's lower road showing through the bridge deck; the record name entry
+  after a race falling back to a placeholder card.
+
+### 0.9.2
 
 - **Fixed:** races could crash ("call to unknown code address") with Draw Distance set to
   Original and Car Detail on Full. Busy frames such as the start grid overflowed the game's own
@@ -265,7 +281,8 @@ roads and walls stay still as you drive.
 - **HD distant hills** (`hd_hills=1`): the ring of distant mountains is redrawn with smooth
   colour and natural ridge lines.
 - **Rear-view mirror** (`full_mirror=1`): the mirror shows the sky and hills too.
-- **Street lamps:** the night courses' six-pointed lamp flares become steady round glows.
+- **Street lamps:** the night courses' six-pointed lamp flares, and the lights on gantries and
+  signs, become steady round glows.
 
 ---
 
@@ -390,8 +407,11 @@ one is off in Preservation Mode.
   through corners that lightens past the grip limit, braking load, hits, kerbs and bumps, and a
   soft lock at the steering lock you set. Each part has its own strength on the **Racing Wheel**
   page, with test pushes to check the direction.
-- **Remapping:** every PlayStation button, plus steering, gas and brake, can be bound to pad,
-  keyboard and wheel inputs on the **Button Mapping** page.
+- **Remapping:** every game action (steering, gas, brake, Shift Up / Down, E-Brake, Change View,
+  Look Back, Pause and the menu buttons) can be bound to pad, keyboard and wheel inputs on the
+  **Button Mapping** page.
+- **Shifting:** by default the pad's A shifts up and X shifts down while you drive, and stay Cross
+  and Square everywhere else; a wheel's paddles shift too.
 
 **Default controls**
 
@@ -401,7 +421,7 @@ one is off in Preservation Mode.
 | Gas / brake (analogue) | Right trigger / left trigger | |
 | Cross / Circle / Square / Triangle | A / B / X / Y | Z / X / A / S |
 | L1 / R1 | LB / RB | Q / W |
-| L2 / R2 | | E / R |
+| Shift down / up (L2 / R2) | X / A while driving | E / R |
 | Start / Select | Menu / View | Enter / Backspace |
 | D-pad | D-pad | Arrow keys |
 
