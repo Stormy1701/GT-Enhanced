@@ -46,6 +46,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -122,12 +123,15 @@ constexpr int N_COURSES = (int)(sizeof kCourses / sizeof kCourses[0]);
 struct CarInfo { std::string name; int ps = 0, kg = 0, redline = 0; bool race = false, opp = false, offered = false; };
 std::vector<CarInfo> g_cars;                       // by id; empty until known
 bool g_table_old = false;                          // read from an older car_table.txt: build it again
-constexpr int TABLE_VERSION = 2;
+// 3: version 2 tables built by the attract demo took the demo's car set for
+// the opponents' one, so no car was a rival.
+constexpr int TABLE_VERSION = 3;
 // The database's car sets (db +16 + 12 * set): the player's car comes from
 // set 1 (2 with the flag at set-up +5), the opponents' from set 3. Set 3
 // holds only the road cars; sets 1 and 2 also have the race cars (Castrol
 // Supra GT, the LM cars, Viper GTS-R ...).
 constexpr uint32_t PLAYER_SET = 1;
+constexpr uint32_t OPP_SET = 3;
 
 struct Settings { int car = 0, course = 0, laps = 3, diff = 1, trans = 0, colour = 0; } g_set;
 
@@ -135,7 +139,9 @@ enum Phase { IDLE, PANEL, START, PRESSING, RACING };
 Phase g_phase = IDLE;
 uint64_t g_phase_vblank = 0;
 
-std::string table_path() { return g_cfg.save_dir + "/car_table.txt"; }
+// --build-car-table PATH: this process only builds the table (custom_race_build_mode).
+std::string g_build_out;
+std::string table_path() { return g_build_out.empty() ? g_cfg.save_dir + "/car_table.txt" : g_build_out; }
 std::string settings_path() { return g_cfg.save_dir + "/custom_race.ini"; }
 
 uint64_t vblank() { return g_cpu.cycles / CYCLES_PER_FRAME; }
@@ -193,12 +199,12 @@ bool load_table() {
         n++;
     }
     g_table_old = version < TABLE_VERSION;
-    if (g_table_old)   // the old table has road cars only (all of them rivals) until it is built again
+    if (version < 2)   // the first table has road cars only (all of them rivals) until it is built again
         for (CarInfo& ci : t)
             if (ci.race) ci.name.clear();
     fclose(f);
     if (n < 100) return false;
-    mark_offered(t, g_table_old);
+    mark_offered(t, version < 2);
     g_cars = std::move(t);
     return true;
 }
@@ -220,7 +226,8 @@ std::string car_name(int id) {
 
 // Every car's record, built with the game's own functions while GTMAIN has
 // the car database loaded; free of emulated time.
-void build_table(CPU* c, uint32_t db, uint32_t set) {
+void build_table(CPU* c, uint32_t db) {
+    const uint32_t set = OPP_SET;   // not the caller's: the attract demo builds its cars from another set
     uint32_t r[32];
     std::copy(c->r, c->r + 32, r);
     uint32_t hi = c->hi, lo = c->lo;
@@ -280,7 +287,13 @@ void build_table(CPU* c, uint32_t db, uint32_t set) {
     c->hi = hi; c->lo = lo;
     c->cycles = cyc;
     events_thaw(c);
-    if (FILE* f = fopen(table_path().c_str(), "w")) {
+    // written whole, then renamed: the game and a --build-car-table process may both write it
+    std::string tmp = table_path() + ".tmp";
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(tmp).parent_path(), ec);
+    }
+    if (FILE* f = fopen(tmp.c_str(), "w")) {
         fprintf(f, "; Gran Turismo cars (id ps kg redline race rival name), read from the game's car data\n");
         fprintf(f, "; version %d\n", TABLE_VERSION);
         for (int id = 1; id < N_CARS; id++) {
@@ -288,7 +301,11 @@ void build_table(CPU* c, uint32_t db, uint32_t set) {
             fprintf(f, "%d %d %d %d %d %d %s\n", id, p.ps, p.kg, p.redline, p.race ? 1 : 0, p.opp ? 1 : 0,
                     p.name.c_str());
         }
-        fclose(f);
+        bool ok = fflush(f) == 0;
+        ok = fclose(f) == 0 && ok;
+        std::error_code ec;
+        if (ok) std::filesystem::rename(tmp, table_path(), ec);
+        if (!ok || ec) std::filesystem::remove(tmp, ec);
     }
     mark_offered(t, false);
     g_cars = std::move(t);
@@ -296,6 +313,7 @@ void build_table(CPU* c, uint32_t db, uint32_t set) {
     int n = 0;
     for (const CarInfo& ci : g_cars) n += ci.offered;
     rt_log(0, "custom race: car table built (%d cars offered)", n);
+    if (!g_build_out.empty()) exit(0);   // --build-car-table: done
 }
 
 // ---- settings ---------------------------------------------------------------
@@ -937,7 +955,7 @@ void custom_race_save_loaded() {
 // 0x8001E8DC (db, set): the opponents' car records. The car table is built
 // here the first time (any race or demo).
 extern "C" void hook_opponent_records(CPU* c, RecompFunc orig) {
-    if ((g_cars.empty() && !load_table()) || g_table_old) build_table(c, c->r[4], c->r[5]);
+    if ((g_cars.empty() && !load_table()) || g_table_old) build_table(c, c->r[4]);
     if (g_phase == RACING && race_car_chosen()) c->r[5] = PLAYER_SET;   // race cars are only in the player's set
     orig(c);
 }
@@ -984,6 +1002,66 @@ bool custom_race_car_info(int id, int& ps, int& kg) {
     kg = g_cars[(size_t)id].kg;
     return true;
 }
+
+// ---- the table before any race ---------------------------------------------------
+// The table comes from GTMAIN's car data, which is only loaded for a race, so
+// a fresh install would offer no cars until its first race. Without a table,
+// startup runs a hidden copy of the game (--build-car-table) headless until
+// the title's attract demo loads the cars (~15000 frames, about ten seconds)
+// and writes it.
+
+// --build-car-table PATH (main.cpp): write the table there, then quit.
+void custom_race_build_mode(const std::string& out) {
+    std::error_code ec;
+    g_build_out = std::filesystem::absolute(out, ec).string();
+}
+
+#ifndef GT_HEADLESS_ONLY
+void* host_spawn_hidden(const std::wstring& args);
+bool host_process_running(void* h);
+
+namespace {
+void* g_reader = nullptr;          // the --build-car-table copy, while it runs
+uint64_t g_reader_check = 0;
+bool g_table_arrived = false;      // the screen's car list: open it again
+}  // namespace
+
+void custom_race_table_startup() {
+    if (g_cfg.headless || !g_build_out.empty()) return;
+    if (load_table() && !g_table_old) return;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path out = fs::absolute(table_path(), ec);
+    fs::create_directories(out.parent_path(), ec);
+    fs::path work = fs::absolute("cache/car_table_build", ec);
+    fs::create_directories(work, ec);
+    fs::path disc = fs::absolute(g_cfg.disc_path, ec);
+    g_reader = host_spawn_hidden(L"--build-car-table \"" + out.wstring() + L"\" --data \"" + work.wstring() +
+                                 L"\" --disc \"" + disc.wstring() + L"\"");
+    rt_log(0, "custom race: no car table yet, %s", g_reader ? "reading it in the background" : "can't start the reader");
+}
+
+// Once a frame on the screen: the table the reader wrote.
+static void poll_reader() {
+    if (!g_reader || vblank() < g_reader_check) return;
+    g_reader_check = vblank() + 30;
+    if (host_process_running(g_reader)) return;
+    g_reader = nullptr;
+    std::vector<CarInfo> had = std::move(g_cars);
+    g_cars.clear();
+    if (!load_table()) {
+        g_cars = std::move(had);
+        rt_log(0, "custom race: the car table reader gave nothing");
+        return;
+    }
+    if (!car_ok(g_set.car)) {
+        std::vector<int> v = offered_cars();
+        if (!v.empty()) g_set.car = v[0];
+    }
+    g_table_arrived = true;
+    rt_log(0, "custom race: car table read in the background");
+}
+#endif
 
 #ifndef GT_HEADLESS_ONLY
 #include "ui.h"
@@ -1128,6 +1206,11 @@ bool panel_input(const MenuInput& in) {
 // Once a frame while the screen is up (the game runs on under it).
 bool custom_race_panel_update(const MenuInput& in) {
     if (g_phase != PANEL) return false;
+    poll_reader();
+    if (g_table_arrived) {
+        g_table_arrived = false;
+        if (g_page == PG_CAR) open_list();
+    }
     if (g_nav == NAV_LEAVE) return true;   // on the way back to the Arcade menu
     if (g_panel_fresh) {                   // just opened: from the difficulty
         g_panel_fresh = false;
@@ -1182,10 +1265,15 @@ void car_panel(FeCanvas& c, int id, float x0, float y0, float x1) {
     float u = c.u, h = 250 * u;
     c.slant(x0, y0, x1, y0 + h, 0, fe::PANEL, PANEL_D, 1.5f * u);
     c.rect(x0, y0, x1, y0 + 6 * u, ACCENT, ACCENT_D);
-    if (!car_ok(id)) {
-        c.text("The car list is read from the game", x0 + 40 * u, y0 + 70 * u, 24 * u, SOFT, SOFT, -1, 1);
-        c.text("the first time any race loads.", x0 + 40 * u, y0 + 110 * u, 24 * u, SOFT, SOFT, -1, 1);
-        c.text("Race once (or let the title demo run).", x0 + 40 * u, y0 + 150 * u, 24 * u, DIM, DIM, -1, 1);
+    if (!car_ok(id)) {   // no car table yet (custom_race_table_startup)
+        if (g_reader) {
+            c.text("Reading the car list from your disc...", x0 + 40 * u, y0 + 90 * u, 24 * u, SOFT, SOFT, -1, 1);
+            c.text("A few seconds, the first time only.", x0 + 40 * u, y0 + 140 * u, 24 * u, DIM, DIM, -1, 1);
+        } else {
+            c.text("The car list is read from the game", x0 + 40 * u, y0 + 70 * u, 24 * u, SOFT, SOFT, -1, 1);
+            c.text("the first time any race loads.", x0 + 40 * u, y0 + 110 * u, 24 * u, SOFT, SOFT, -1, 1);
+            c.text("Drive any race once and it will be here.", x0 + 40 * u, y0 + 150 * u, 24 * u, DIM, DIM, -1, 1);
+        }
         return;
     }
     const CarInfo& ci = g_cars[(size_t)id];
@@ -1278,7 +1366,7 @@ void list_screen(FeCanvas& c) {
     }
     char cnt[32];
     snprintf(cnt, sizeof cnt, "%d / %d", n ? g_list_cur + 1 : 0, n);
-    c.text(cnt, x1, y + 24 * u, 20 * u, DIM, DIM, 1, 1);
+    if (n) c.text(cnt, x1, y + 24 * u, 20 * u, DIM, DIM, 1, 1);
     if (g_list_top > 0) c.text("...", x0 + 56 * u, 252 * u, 20 * u, DIM, DIM, -1, 1);
     float px1 = c.X1 - 96 * u, px0 = px1 - 640 * u;
     int id = n ? v[(size_t)g_list_cur] : 0;

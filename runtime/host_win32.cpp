@@ -238,6 +238,29 @@ bool host_restart_game() {
     return true;
 }
 
+// A copy of the game with these arguments, hidden and at low priority, so it
+// never takes time from this one (custom_race.cpp's car table reader).
+void* host_spawn_hidden(const std::wstring& args) {
+    wchar_t exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return nullptr;
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" " + args;
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+                        nullptr, nullptr, &si, &pi))
+        return nullptr;
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+// Still running? Once it has ended the handle is closed (don't ask again).
+bool host_process_running(void* h) {
+    if (WaitForSingleObject((HANDLE)h, 0) == WAIT_TIMEOUT) return true;
+    CloseHandle((HANDLE)h);
+    return false;
+}
+
 void gameplay_notify(const std::string& text) { ui_toast(text); }
 
 extern float g_motor_strong, g_motor_weak;   // input.cpp

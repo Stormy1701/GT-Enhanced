@@ -191,7 +191,7 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; i++) {
             std::string a = argv[i];
             if (a == "--launcher") force = true;
-            else if (a == "--no-launcher" || a == "--disc") skip = true;
+            else if (a == "--no-launcher" || a == "--disc" || a == "--build-car-table") skip = true;
 #ifdef GT_DEV_TOOLS
             else if (a == "--headless" || a == "--press" || a == "--shots" || a == "--test-func" ||
                      a == "--mc-selftest" || a == "--mc-selftest-keep" || a == "--frames")
@@ -221,6 +221,14 @@ int main(int argc, char** argv) {
         else if (a == "--no-widescreen") g_cfg.widescreen = false;
         else if (a == "--launcher" || a == "--no-launcher") {}
         else if (a == "--data") next();  // used above
+        else if (a == "--build-car-table") {
+            // hidden, started by the game itself (custom_race_table_startup): run headless
+            // until the attract demo loads the car data, write Custom Race's car table, quit
+            void custom_race_build_mode(const std::string& out);
+            custom_race_build_mode(next());
+            g_cfg.headless = true;
+            g_cfg.max_frames = 40000;
+        }
         else if (a == "--no-full-track") g_cfg.full_track = false;
         else if (a == "--no-full-detail-cars") g_cfg.full_detail_cars = false;
         else if (a == "--preservation" || a == "--original-game" || a == "--preservation-plus") {
@@ -317,6 +325,10 @@ int main(int argc, char** argv) {
     const char* boot_mod = nullptr;
     if (const char* why = load_boot_exe(entry, gp, boot_size, boot_mod)) wrong_disc(why);
     rt_log(0, "boot: %s, entry %08x (%x bytes)", boot_mod, entry, boot_size);
+#ifndef GT_HEADLESS_ONLY
+    void custom_race_table_startup();
+    custom_race_table_startup();   // no Custom Race car table yet: read it in the background
+#endif
 
     host_init(0);
     gpu_init();
