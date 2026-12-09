@@ -253,9 +253,15 @@ void run_original_panel() {
         MenuInput mi{};
         input_menu_state(mi);
         if (first) mi = MenuInput{};   // its own press is not a choice
-        // Debug: GT_ORIG_PANEL=F opens the panel at frame F, saves orig_panel.bmp and closes it.
-        static const bool shot = dev_env("GT_ORIG_PANEL") != nullptr;
-        if (shot && first) { g_capture_path = "orig_panel.bmp"; g_capture_next = true; }
+        // Debug: GT_ORIG_PANEL=F[,N] opens the panel at frame F (item N chosen), saves orig_panel.bmp and closes it.
+        static const char* shot_env = dev_env("GT_ORIG_PANEL");
+        static const bool shot = shot_env != nullptr;
+        if (shot && first) {
+            const char* comma = strchr(shot_env, ',');
+            for (int n = comma ? atoi(comma + 1) : 0; n > 0; n--) { MenuInput d{}; d.down = true; original_panel_update(d); }
+            g_capture_path = "orig_panel.bmp";
+            g_capture_next = true;
+        }
         else if (shot) mi = MenuInput{}, mi.back = true;
         first = false;
         original_panel_update(mi);

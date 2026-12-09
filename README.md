@@ -169,7 +169,9 @@ be turned on or off on its own.*
 Preservation Mode is the game as it was on the PlayStation. Every enhancement is off:
 
 - the game's own 4:3 picture and field of view, its own draw distance, and the PlayStation's
-  wobbling polygons and affine textures;
+  wobbling polygons and affine textures, drawn at the PlayStation's own 320x240 (scaled up to
+  fill the screen), so the wobble looks as it did on a PlayStation rather than sharpened by a
+  higher resolution;
 - the original HUD, title, menus, Simulation mode screens and Options screen, with none of the
   HD artwork and no texture packs;
 - the original opponents, handling, course list and unlock rules, and the game's
@@ -177,9 +179,9 @@ Preservation Mode is the game as it was on the PlayStation. Every enhancement is
 - the game's own speed units (mph) and controls, with no analogue trigger split or adaptive
   trigger effects.
 
-What stays: the internal resolution, the window or full screen setting, and your controller,
-keyboard and wheel bindings, so the game still looks sharp on a modern screen and your controls
-keep working. Your memory card is the same in both modes, so progress carries over either way.
+What stays: the window or full screen setting and your controller, keyboard and wheel
+bindings, so your controls keep working. For the game at your internal resolution, use
+Preservation+. Your memory card is the same in both modes, so progress carries over either way.
 
 | The original game, unchanged | Getting back |
 |---|---|

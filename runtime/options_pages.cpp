@@ -499,6 +499,9 @@ const Res kRes[] = {{"Native", 320, 240}, {"2x", 640, 480}, {"720p", 1280, 720},
                     {"1080p", 1920, 1080}, {"1440p", 2560, 1440}, {"4K", 3840, 2160}};
 const int kLocks[] = {0, 180, 270, 360, 450, 540, 720};
 
+// Preservation Mode draws at the PS1's own 320x240 (input.cpp config_original_game)
+const char* const kPresRes = "Preservation runs at the original 320x240: it will look soft and blocky on a high resolution display.";
+
 std::vector<Page> g_pages;
 bool g_exit_armed = false;   // Quit Game pressed once: the next Cross quits
 
@@ -507,6 +510,8 @@ void build_pages() {
     {   // ---- the game
         Page p{"Game Settings", "Arcade Mode, the opponents and your car."};
         p.blurb_fn = [] {
+            if (mode_saved() != mode_running() && mode_saved() == 1)
+                return std::string("Preservation (320x240: soft and blocky on high resolution displays) starts after Restart Now.");
             if (mode_saved() != mode_running() && mode_saved() != 0)
                 return std::string(mode_name(mode_saved())) + " starts after Restart Now. Hold Select / Back there to return.";
             if (mode_saved() != mode_running())
@@ -519,7 +524,10 @@ void build_pages() {
                                 "Preservation+: HD 16:9 races. Preservation: as on PS1. In both, hold Select / Back to return.",
                                 {"Enhanced", "Preservation+", "Preservation"},
                                 [] { int m = mode_saved(); return m == 2 ? 1 : m == 1 ? 2 : 0; },
-                                [](int v) { put("game", "original_game", v == 1 ? "2" : v == 2 ? "1" : "0"); }));
+                                [](int v) {
+                                    put("game", "original_game", v == 1 ? "2" : v == 2 ? "1" : "0");
+                                    if (v == 2) { g_note = kPresRes; g_note_until = vblank() + 420; }
+                                }));
         Row rs{ACTION, "Restart Now", "Start the game again, so the mode change takes effect. Progress since the last save is lost."};
         rs.value = [] { return mode_saved() != mode_running() ? std::string("To apply") : std::string(); };
         rs.act = [](int d) {

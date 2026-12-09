@@ -60,7 +60,7 @@ const char* orig_help(int i) {
     case 0: return "Restart with every enhancement on. Progress since your last memory card save is lost.";
     case 1:
         return g_cfg.preservation_plus
-                   ? "Restart as on PS1: races at 4:3, the game's own draw distance, no geometry correction. Progress since your last memory card save is lost."
+                   ? "Restart as on PS1, at the original 320x240: it will look soft and blocky on a high resolution display. Progress since your last memory card save is lost."
                    : "Restart with races in HD 16:9, the whole track drawn and no wobble; the rest as on PS1. Progress since your last memory card save is lost.";
     case 2: return "Close the game. Progress since your last memory card save is lost.";
     default: return "Back to the game.";

@@ -37,8 +37,8 @@ interior_x=-0.36         ; its eye point in metres from the car's centre (x righ
 interior_y=1.05
 interior_z=-0.35
 restart_option=1         ; "Restart" in the in-race pause menu (races, time trials, licence tests)
-original_game=0          ; 1 = Preservation Mode: every enhancement off (the game as it was on PS1); 2 = Preservation+:
-                         ; the same, but races keep the resolution, 16:9, the whole track and geometry correction
+original_game=0          ; 1 = Preservation Mode: every enhancement off (the game as it was on PS1, at its own 320x240);
+                         ; 2 = Preservation+: the same, but at the set resolution, and races keep 16:9, the whole track and geometry correction
                          ; (the [video] widescreen / full_track / pgxp settings); from the next start
 
 [update]
@@ -363,7 +363,9 @@ void config_load(const std::string& path) {
 // --preservation-plus), set at start: the hooks, the renderer and the HD assets
 // are set up from it. Every enhancement takes the game's own value for this run
 // only; the file keeps the player's choices for when it is switched off.
-// Controls, resolution, window and wheel stay as set. Preservation+ keeps, for
+// Controls, window and wheel stay as set. Preservation draws at the PS1's own
+// 320x240: its integer vertex snapping drawn sharp at a high resolution wobbles
+// far more visibly than on a PlayStation. Preservation+ keeps, for
 // races only, 16:9, the whole track and geometry correction as the [video]
 // settings have them (the game's own HUD, moved to the 16:9 edges per video.hud).
 // Called again by a command-line flag after the ini's mode: it starts over
@@ -372,11 +374,12 @@ void config_original_game(int mode) {
     struct Base {
         bool widescreen, pgxp, full_track;
         float draw_distance;
+        int render_width, render_height;
         std::map<std::string, std::string> cfg;
     };
     static Base base;
     if (!mode_base_set) {   // the call from config_load, straight after the ini was read
-        base = {g_cfg.widescreen, g_cfg.pgxp, g_cfg.full_track, g_cfg.draw_distance, cfg};
+        base = {g_cfg.widescreen, g_cfg.pgxp, g_cfg.full_track, g_cfg.draw_distance, g_cfg.render_width, g_cfg.render_height, cfg};
         mode_base_set = true;
     } else if (mode != (g_cfg.original_game ? (g_cfg.preservation_plus ? 2 : 1) : 0)) {
         if (mode == 0) return;   // the ini's mode has already cut the enhancements; only a restart brings them back
@@ -384,6 +387,8 @@ void config_original_game(int mode) {
         g_cfg.pgxp = base.pgxp;
         g_cfg.full_track = base.full_track;
         g_cfg.draw_distance = base.draw_distance;
+        g_cfg.render_width = base.render_width;
+        g_cfg.render_height = base.render_height;
         for (const char* k : {"video.full_track", "video.draw_distance"}) cfg[k] = base.cfg.count(k) ? base.cfg[k] : "";
     }
     bool on = mode != 0, plus = mode == 2;
@@ -394,6 +399,8 @@ void config_original_game(int mode) {
     if (!plus) {
         g_cfg.widescreen = g_cfg.pgxp = g_cfg.full_track = false;
         g_cfg.draw_distance = 1.0f;
+        g_cfg.render_width = 320;   // native: the renderer's 1x scale
+        g_cfg.render_height = 240;
         cfg["video.full_track"] = "0";
         cfg["video.draw_distance"] = "1";
     }
