@@ -105,10 +105,10 @@ d_cross=pad.a|key.Z|wheel.b0
 d_circle=pad.b|key.X|wheel.b2
 d_square=pad.x|key.A|wheel.b1
 d_triangle=pad.y|key.S|wheel.b3
-d_l1=pad.lb|key.Q|wheel.b5
-d_r1=pad.rb|key.W|wheel.b4
-d_l2=key.E               ; triggers drive gas / brake above
-d_r2=key.R
+d_l1=pad.lb|key.Q|wheel.b7          ; look back
+d_r1=pad.rb|key.W|wheel.b6          ; change view
+d_l2=pad.x|key.E|wheel.b5           ; shift down, shift up: a wheel's paddles; the pad's A / X
+d_r2=pad.a|key.R|wheel.b4           ; shift while driving and are Cross / Square everywhere else
 d_l3=pad.ls|wheel.b11
 d_r3=pad.rs|wheel.b10
 d_select=pad.back|key.BACKSPACE|wheel.b8
@@ -265,20 +265,31 @@ float source(const std::string& s) {
     return v;
 }
 
-// Max-magnitude of '|'-separated alternatives.
-float binding(const std::string& key) {
+std::vector<std::string> alternatives(const std::string& key) {
     std::string spec = get("input." + key);
-    float best = 0;
+    std::vector<std::string> o;
     size_t p = 0;
     while (p <= spec.size()) {
         size_t e = spec.find('|', p);
         std::string s = spec.substr(p, e == std::string::npos ? std::string::npos : e - p);
-        if (!s.empty()) {
-            float v = source(s);
-            if (std::fabs(v) > std::fabs(best)) best = v;
-        }
+        size_t l = s.find_first_not_of(" \t"), r = s.find_last_not_of(" \t");
+        if (l != std::string::npos) o.push_back(s.substr(l, r - l + 1));
         if (e == std::string::npos) break;
         p = e + 1;
+    }
+    return o;
+}
+
+// Max-magnitude of '|'-separated alternatives, leaving out those `other`
+// also has (nullptr: none left out).
+float binding(const std::string& key, const char* other = nullptr) {
+    std::vector<std::string> skip;
+    if (other) skip = alternatives(other);
+    float best = 0;
+    for (const std::string& s : alternatives(key)) {
+        if (std::find(skip.begin(), skip.end(), s) != skip.end()) continue;
+        float v = source(s);
+        if (std::fabs(v) > std::fabs(best)) best = v;
     }
     return best;
 }
@@ -323,6 +334,26 @@ void config_load(const std::string& path) {
         for (const char* d : {"up", "down", "left", "right"}) {   // the hat moved the d-pad
             std::string& b = cfg[std::string("input.d_") + d];
             if (b.find("wheel.") == std::string::npos) b += std::string(b.empty() ? "" : "|") + "wheel.hat_" + d;
+        }
+    }
+    // Files from before the shift defaults (shift only on the keyboard, a
+    // wheel's paddles on change view / look back): if those six buttons are
+    // all still as they came, they take the new defaults (the file too).
+    {
+        static const char* const kShift[][3] = {
+            {"d_l1", "pad.lb|key.Q|wheel.b5", "pad.lb|key.Q|wheel.b7"},
+            {"d_r1", "pad.rb|key.W|wheel.b4", "pad.rb|key.W|wheel.b6"},
+            {"d_l2", "key.E", "pad.x|key.E|wheel.b5"},
+            {"d_r2", "key.R", "pad.a|key.R|wheel.b4"},
+        };
+        bool old = true;
+        for (auto& s : kShift) old = old && get(std::string("input.") + s[0]) == s[1];
+        if (old) {
+            bool config_set(const std::string&, const std::string&, const std::string&, const std::string&);
+            for (auto& s : kShift) {
+                cfg[std::string("input.") + s[0]] = s[2];
+                config_set(path, "input", s[0], s[2]);
+            }
         }
     }
     g_cfg.disc_path = get("game.disc");
@@ -732,9 +763,20 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     struct Restore { XINPUT_GAMEPAD& d; XINPUT_GAMEPAD v; ~Restore() { d = v; } } restore{xs.Gamepad, saved};
     static const char* names[16] = {"d_select", "d_l3", "d_r3", "d_start", "d_up", "d_right", "d_down", "d_left",
                                     "d_l2", "d_r2", "d_l1", "d_r1", "d_triangle", "d_circle", "d_cross", "d_square"};
+    // A button both shifts (R2 / L2) and is Cross / Square (by default the
+    // pad's A and X): while the player drives it only shifts, elsewhere (menus,
+    // the pause menu, replays) it is only Cross / Square.
+    extern bool gt_player_driving();   // gt_controls.cpp
+    bool driving = gt_player_driving();
     uint16_t btn = 0xFFFF;
-    for (int bit = 0; bit < 16; bit++)
-        if (pressed(names[bit])) btn &= (uint16_t)~(1u << bit);
+    for (int bit = 0; bit < 16; bit++) {
+        const char* other = nullptr;
+        if (driving && bit == 14) other = "d_r2";        // Cross
+        else if (driving && bit == 15) other = "d_l2";   // Square
+        else if (!driving && bit == 9) other = "d_cross";
+        else if (!driving && bit == 8) other = "d_square";
+        if (std::fabs(binding(names[bit], other)) >= 0.5f) btn &= (uint16_t)~(1u << bit);
+    }
     // In menus the left stick also moves the cursor.
     bool analog = get("input.controller", "dualshock") != "digital";
     out[0] = 0x00;

@@ -205,6 +205,13 @@ extern "C" void hook_car_controls(CPU* c, RecompFunc orig) {
     }
 }
 
+// The player is driving: the race has read their controls in the last few
+// vblanks (not while paused, in a replay or in the menus).
+bool gt_player_driving() {
+    uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
+    return ctrl_vblank != ~0ull && now - ctrl_vblank <= 8;
+}
+
 CarTelemetry gt_car_telemetry() {
     CarTelemetry t;
     uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;

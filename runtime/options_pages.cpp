@@ -99,7 +99,7 @@ constexpr uint32_t C_TEXT = 0x7F7F7F, C_DIMMED = 0x3F3F3F, C_OFF = 0x101010, C_H
                    C_HEAD_B = 0x6D2513, C_MARK = 0x004FD1, C_SEL = 0xFF0000, C_LIT = 0xFFFFFF, C_UNLIT = 0x404040;
 constexpr int LINES = 10;          // rows a page shows (y 79 .. 239)
 constexpr int LINE0 = 79, LINE_H = 16;
-constexpr int BIND_X[3] = {110, 180, 250};
+constexpr int BIND_X[3] = {118, 186, 254};
 
 uint64_t vblank() { return g_cpu.cycles / CYCLES_PER_FRAME; }
 const char* module() {
@@ -128,16 +128,37 @@ std::string b01(bool v) { return v ? "1" : "0"; }
 // Each action keeps its [input] binding ("pad.a|key.Z|wheel.b0"); the page
 // shows the alternatives in three columns by source, and a capture replaces
 // one column's. The analogue actions' wheel column is the [wheel] axis.
+//
+// The page names each PlayStation button by what the game does with it. In
+// a race the player's controller configuration (0x800CB7B2, read by the
+// decoder 0x80028C10) gives, by default: Cross gas, Square brake, R2 / L2
+// shift up / down, Circle the hand brake, Triangle reverse, R1 the view,
+// L1 a look back; 0x80020BDC turns those bits into the car's controls. In
+// the menus Cross confirms and Triangle goes back. L3 / R3 do nothing in the
+// game and are kept off the page (still reset, and a button moved to another
+// action still leaves them).
 enum ActKind { ACT_BUTTON, ACT_STEER, ACT_GAS, ACT_BRAKE };
-struct Act { const char* key; const char* label; ActKind kind; };
+struct Act { const char* key; const char* label; ActKind kind; bool shown = true; };
 const Act kActs[] = {
-    {"steer", "Steering", ACT_STEER},   {"gas", "Gas", ACT_GAS},           {"brake", "Brake", ACT_BRAKE},
-    {"d_cross", "Cross", ACT_BUTTON},   {"d_square", "Square", ACT_BUTTON}, {"d_circle", "Circle", ACT_BUTTON},
-    {"d_triangle", "Triangle", ACT_BUTTON}, {"d_l1", "L1", ACT_BUTTON},   {"d_r1", "R1", ACT_BUTTON},
-    {"d_l2", "L2", ACT_BUTTON},         {"d_r2", "R2", ACT_BUTTON},        {"d_l3", "L3", ACT_BUTTON},
-    {"d_r3", "R3", ACT_BUTTON},         {"d_up", "Up", ACT_BUTTON},        {"d_down", "Down", ACT_BUTTON},
-    {"d_left", "Left", ACT_BUTTON},     {"d_right", "Right", ACT_BUTTON},  {"d_start", "Start", ACT_BUTTON},
+    {"steer", "Steering", ACT_STEER},
+    {"gas", "Gas", ACT_GAS},
+    {"brake", "Brake", ACT_BRAKE},
+    {"d_r2", "Shift Up", ACT_BUTTON},
+    {"d_l2", "Shift Down", ACT_BUTTON},
+    {"d_circle", "E-Brake", ACT_BUTTON},
+    {"d_triangle", "Reverse / Back", ACT_BUTTON},
+    {"d_r1", "Change View", ACT_BUTTON},
+    {"d_l1", "Look Back", ACT_BUTTON},
+    {"d_start", "Pause", ACT_BUTTON},
+    {"d_cross", "Gas / Confirm", ACT_BUTTON},
+    {"d_square", "Brake Button", ACT_BUTTON},
+    {"d_up", "Menu Up", ACT_BUTTON},
+    {"d_down", "Menu Down", ACT_BUTTON},
+    {"d_left", "Menu Left", ACT_BUTTON},
+    {"d_right", "Menu Right", ACT_BUTTON},
     {"d_select", "Select", ACT_BUTTON},
+    {"d_l3", "L3", ACT_BUTTON, false},
+    {"d_r3", "R3", ACT_BUTTON, false},
 };
 constexpr int NACT = (int)(sizeof kActs / sizeof kActs[0]);
 const char* const kAxisKey[4] = {nullptr, "wheel.steer_axis", "wheel.gas_axis", "wheel.brake_axis"};
@@ -247,9 +268,16 @@ std::string set_bind(int act, int col, const std::string& src) {
     alts.erase(std::remove_if(alts.begin(), alts.end(), [&](const std::string& a) { return alt_column(a) == col; }), alts.end());
     alts.push_back(src);
     set_spec(act, join_alts(alts));
+    // Shift Up / Gas-Confirm and Shift Down / Brake Button may share a button:
+    // the pad layer gives it the shift while driving, the other elsewhere.
+    auto shares = [](int a, int b) {
+        auto is = [](int i, const char* k) { return strcmp(kActs[i].key, k) == 0; };
+        return (is(a, "d_r2") && is(b, "d_cross")) || (is(a, "d_cross") && is(b, "d_r2")) ||
+               (is(a, "d_l2") && is(b, "d_square")) || (is(a, "d_square") && is(b, "d_l2"));
+    };
     if (kActs[act].kind == ACT_BUTTON)
         for (int i = 0; i < NACT; i++) {
-            if (i == act || kActs[i].kind != ACT_BUTTON) continue;
+            if (i == act || kActs[i].kind != ACT_BUTTON || shares(act, i)) continue;
             auto o = split_alts(bind_spec(i));
             auto it = std::find(o.begin(), o.end(), src);
             if (it == o.end()) continue;
@@ -646,6 +674,7 @@ void build_pages() {
         p.pinned = 1;
         p.rows.push_back(Row{COLS, "", ""});
         for (int i = 0; i < NACT; i++) {
+            if (!kActs[i].shown) continue;
             Row r{BIND, kActs[i].label, ""};
             r.bind = i;
             p.rows.push_back(r);
@@ -1041,7 +1070,13 @@ void page_content(FeCanvas& c, int idx, int top, bool live, uint32_t label_bgr, 
                 str(kColName[col], BIND_X[col], y0, 17, 10, col == 0 ? C_HEAD_B : col == 1 ? C_HEAD_Y : C_HEAD_R);
             break;
         case BIND: {
-            str(r.label, 30, y0, 17, 13, C_TEXT);
+            {   // the action names share one size, the largest at which all clear the first column
+                int cap = 13;
+                for (const Row& o : p.rows)
+                    if (o.kind == BIND)
+                        while (cap > 9 && nat_w(c, o.label, cap) > BIND_X[0] - 40) cap--;
+                str(r.label, 30, y0 + (13 - cap) / 2, 17, cap, C_TEXT);
+            }
             for (int col = 0; col < 3; col++) {
                 bool used = bind_cell_used(r.bind, col);
                 bool here = sel && col == g_col;
