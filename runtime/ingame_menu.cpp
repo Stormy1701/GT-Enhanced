@@ -86,7 +86,7 @@ const char* orig_help(OrigItem k) {
         return g_cfg.preservation_plus
                    ? "Restart as on PS1, at the original 320x240: it will look soft and blocky on a high resolution display. Progress since your last memory card save is lost."
                    : "Restart with races in HD 16:9, the whole track drawn and no wobble; the rest as on PS1. Progress since your last memory card save is lost.";
-    case OI_COCKPIT: return "Cockpit: the in-car camera from the driver's seat, the car's interior around it. Original: the game's own.";
+    case OI_COCKPIT: return "Cockpit: the in-car camera from the driver's seat, the car's interior around it; R1 then gives the bumper view. Original: the game's own.";
     case OI_HANDLING: return "Stable: your car no longer snaps round when you brake or lift off with the wheel turned. Original: the game's own handling.";
     case OI_AI: return "Smarter: opponents spread over the road, brake safer and race you. Original: the game's own opponents.";
     case OI_QUIT: return "Close the game. Progress since your last memory card save is lost.";

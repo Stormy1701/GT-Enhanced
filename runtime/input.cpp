@@ -32,7 +32,8 @@ autosave=1               ; write the memory card save as progress is made, with 
 smart_ai=1               ; opponents spread over the road, brake safer and race you (pass, leave room, defend); 0 = the game's own
 unlock_all=1             ; Arcade: every course and every maker's cars open (the memory card save is not changed)
 stable_braking=1         ; your car no longer snaps round when you brake or lift off with the wheel turned; 0 = the game's own
-interior_view=1          ; the in-car camera (R1 by default) sits in the driver's seat, with a cockpit
+interior_view=1          ; the in-car camera (R1 by default) sits in the driver's seat, with a cockpit;
+                         ; the next R1 press is the game's own bumper view, then the chase views
 interior_x=-0.36         ; its eye point in metres from the car's centre (x right, y up, z forward): the driver's seat
 interior_y=1.05
 interior_z=-0.35

@@ -53,7 +53,7 @@ start to finish.
 - **HD presentation:** a redrawn race HUD, redrawn title, Arcade, Simulation, dealer, tuning,
   licence and Options screens, and an animated loading screen.
 - **Cockpit view:** the in-car camera moves to the driver's seat, with a dashboard, working
-  gauges and a steering wheel.
+  gauges and a steering wheel; the bumper view stays one R1 press away.
 - **Controllers:** Xbox, DualSense and DualShock 4 pads with analogue gas and brake on the
   triggers, DualSense adaptive triggers, and DirectInput racing wheels with force feedback.
 - **Gameplay:** Custom Race, four extra Arcade courses, smarter opponents, stable braking,
@@ -224,7 +224,7 @@ offers Enhanced Mode and Preservation Mode.
 
 **Game options:** the same panel also has three of Enhanced Mode's game options, each off (the
 game's own) until you turn it on with Left / Right: **In-Car View** (the cockpit view from the
-driver's seat), **Handling** (stable braking) and **Opponents** (the smarter AI). They change at
+driver's seat, with the bumper view next in the R1 cycle), **Handling** (stable braking) and **Opponents** (the smarter AI). They change at
 once and are remembered for Preservation+ (`plus_interior_view`, `plus_stable_braking`,
 `plus_smart_ai` under `[game]`). The licence target times stay the original ones either way.
 
@@ -284,6 +284,7 @@ The game's in-car camera (R1 cycles the views) moves to the driver's seat (`inte
 and gets a car interior drawn at output resolution: headliner, A-pillars and door mirror, a
 dashboard whose rev counter and speedometer follow the car, and a steering wheel that turns with
 yours. Race cars get a racing wheel and a roll cage. Looking back shows the rear window.
+The game's own bumper view is still there: R1 goes cockpit, bumper, then the two chase views.
 
 ![The cockpit view](docs/screenshots/interior.jpg)
 

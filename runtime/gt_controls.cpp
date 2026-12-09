@@ -239,6 +239,10 @@ namespace {
 constexpr uint32_t CAM_OFFSETS = 0x8008F268u;
 uint64_t interior_vblank = ~0ull;
 bool look_back = false;   // view +255: the camera turned round (look back)
+// the bumper stop in the R1 cycle (kept from race to race, like the game's own saved view)
+bool bumper = false;
+int last_mode = -1;
+uint64_t cam_vblank = ~0ull;
 }  // namespace
 
 extern "C" void hook_race_camera(CPU* c, RecompFunc orig) {
@@ -250,8 +254,33 @@ extern "C" void hook_race_camera(CPU* c, RecompFunc orig) {
     // (option byte 0x800B63F8, read only by the mirror test 0x8002B9E4), the game's own in-car camera
     extern bool g_capture_clean;
     if (g_capture_clean) { mem_w8(0x800B63F8u, 0); orig(c); return; }
-    bool inside = g_cfg.interior_view && (int16_t)mem_r16(view + 260) == 0 && (int16_t)mem_r16(view + 258) == 0 &&
-                  mem_r32(view + 180) == PLAYER_CAR;
+    uint64_t now = c->cycles / CYCLES_PER_FRAME;
+    bool player = mem_r32(view + 180) == PLAYER_CAR;
+    // With the cockpit on, R1 (0x8001DD28: mode 0 -> 1 -> 2 -> 0, written to +258 and +260 at
+    // once) gets one more stop: cockpit, then the game's own bumper view (mode 0 as it was),
+    // then 1, 2 and back to the cockpit. The first 0 -> 1 step is turned back into mode 0
+    // with `bumper` set; the next one goes on to mode 1.
+    if (g_cfg.interior_view && player) {
+        int m = (int16_t)mem_r16(view + 260), m0 = (int16_t)mem_r16(view + 258);
+        bool fresh = cam_vblank == ~0ull || now - cam_vblank > 8;   // a new race: no step
+        if (!fresh && last_mode == 0 && m == 1 && m0 == 1) {
+            if (!bumper) {
+                bumper = true;
+                mem_w16(view + 258, 0);
+                mem_w16(view + 260, 0);
+                mem_w8(view + 254, 1);   // the in-car flag the cycle sets for mode 0
+                m = 0;
+            } else {
+                bumper = false;
+            }
+        } else if (!fresh && last_mode == 2 && m == 0) {
+            bumper = false;
+        }
+        last_mode = m;
+        cam_vblank = now;
+    }
+    bool inside = g_cfg.interior_view && !bumper && (int16_t)mem_r16(view + 260) == 0 &&
+                  (int16_t)mem_r16(view + 258) == 0 && player;
     if (!inside) { orig(c); return; }
     uint32_t saved[3];
     for (int k = 0; k < 3; k++) saved[k] = mem_r32(CAM_OFFSETS + 4 * k);
@@ -282,6 +311,8 @@ void gt_controls_exec() {
     ctrl_vblank = ~0ull;
     dyn = Dyn{};
     interior_vblank = ~0ull;
+    cam_vblank = ~0ull;
+    last_mode = -1;
 }
 
 // ---- stable braking
