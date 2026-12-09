@@ -523,6 +523,19 @@ public:
         IDXGIFactory2* factory = nullptr;
         dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgi_dev);
         dxgi_dev->GetAdapter(&adapter);
+        // the GPU and its driver, for player reports (gtrecomp.log)
+        DXGI_ADAPTER_DESC ad{};
+        if (SUCCEEDED(adapter->GetDesc(&ad))) {
+            char name[128];
+            WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, name, sizeof name, nullptr, nullptr);
+            LARGE_INTEGER umd{};
+            char drv[48] = "unknown";
+            if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+                snprintf(drv, sizeof drv, "%u.%u.%u.%u", HIWORD(umd.HighPart), LOWORD(umd.HighPart),
+                         HIWORD(umd.LowPart), LOWORD(umd.LowPart));
+            rt_log(LOG_GPU, "GPU: %s (%llu MB dedicated, vendor %04x, driver %s)", name,
+                   (unsigned long long)(ad.DedicatedVideoMemory >> 20), ad.VendorId, drv);
+        }
         adapter->GetParent(__uuidof(IDXGIFactory2), (void**)&factory);
         HRESULT hr = factory->CreateSwapChainForHwnd(dev, hwnd, &sd, nullptr, nullptr, &swap);
         factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
@@ -643,8 +656,8 @@ public:
         smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
         smp.MaxLOD = D3D11_FLOAT32_MAX;
         dev->CreateSamplerState(&smp, &samp);
-        rt_log(LOG_GPU, "D3D11 renderer: VRAM target %dx%d (scale %dx%d), output %dx%d", 1024 * sx, 512 * sy, sx, sy,
-               out_w, out_h);
+        rt_log(LOG_GPU, "D3D11 renderer: internal resolution %dx%d (render_width/render_height), VRAM target %dx%d (scale %dx%d), output %dx%d",
+               g_cfg.render_width, g_cfg.render_height, 1024 * sx, 512 * sy, sx, sy, out_w, out_h);
         return true;
     }
 

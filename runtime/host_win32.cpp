@@ -67,6 +67,61 @@ void set_fullscreen(HWND h, bool on, bool remember) {
     if (remember) config_set("gtrecomp.ini", "video", "fullscreen", on ? "1" : "0");
 }
 
+// "144 Hz, fullscreen 2560x1440": the monitor the window is on, for player reports.
+std::string display_desc() {
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof mi;
+    DEVMODEW dm{};
+    dm.dmSize = sizeof dm;
+    int hz = 0;
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi) &&
+        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm))
+        hz = (int)dm.dmDisplayFrequency;
+    RECT cr{};
+    GetClientRect(hwnd, &cr);
+    char buf[96];
+    snprintf(buf, sizeof buf, "%d Hz, %s %ldx%ld", hz, fullscreen ? "fullscreen" : "windowed", cr.right - cr.left,
+             cr.bottom - cr.top);
+    return buf;
+}
+
+// Frame timing while the player drives, written to gtrecomp.log for player
+// reports: one line per stretch of driving (and each minute of it).
+// work = emulation + rendering for one vblank; the pace is 16.7 ms a vblank.
+struct DriveTiming {
+    std::vector<float> work;
+    double wall_ms = 0;
+    int late = 0;   // vblanks that took over 25 ms wall time (a dropped display frame)
+    void add(double work_ms, double vblank_ms) {
+        work.push_back((float)work_ms);
+        wall_ms += vblank_ms;
+        if (vblank_ms > 25.0) late++;
+    }
+    void flush(const char* why) {
+        if (work.size() >= 300) {
+            size_t n = work.size();
+            double sum = 0, mx = 0;
+            int over16 = 0, over33 = 0;
+            for (float w : work) {
+                sum += w; mx = std::max(mx, (double)w);
+                over16 += w > 16.7f;
+                over33 += w > 33.3f;
+            }
+            std::vector<float> s = work;
+            std::nth_element(s.begin(), s.begin() + n * 99 / 100, s.end());
+            double p99 = s[n * 99 / 100];
+            rt_log(0, "race timing (%s): %.0f s driving, %.1f fps (as the window title), work avg %.1f ms, "
+                      "99%% %.1f ms, max %.1f ms, over 16.7 ms %d, over 33 ms %d, late vblanks %d | display %s",
+                   why, wall_ms / 1000.0, wall_ms > 0 ? n * 1000.0 / wall_ms : 0.0, sum / n, p99, mx, over16, over33,
+                   late, display_desc().c_str());
+        }
+        work.clear();
+        wall_ms = 0;
+        late = 0;
+    }
+};
+DriveTiming drive;
+
 LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_SETCURSOR:
@@ -111,6 +166,7 @@ void host_error_box(const char* msg) {
 void host_init(int) {
     if (g_cfg.headless) return;
     atexit(input_shutdown);
+    atexit([] { drive.flush("quit"); });   // a race left by closing the window
     timeBeginPeriod(1);
     QueryPerformanceFrequency(&qpf);
     QueryPerformanceCounter(&next_frame);
@@ -145,6 +201,7 @@ void host_init(int) {
     const char* mode = getenv("RECOMPLAUNCHER_MODE");
     bool big_picture = mode && strcmp(mode, "bigpicture") == 0;
     if (config_int("video.fullscreen", 0) || big_picture) set_fullscreen(hwnd, true, false);
+    rt_log(0, "display: %s", display_desc().c_str());
     wheel_init(hwnd);
 }
 
@@ -348,11 +405,24 @@ void host_frame(bool) {
     // Debug: GT_HOSTLOG=1 logs host work per vblank (emulation + rendering
     // since the last pacing wait): spikes over 12 ms, and a summary each 300.
     static const bool hostlog = dev_env("GT_HOSTLOG") != nullptr;
-    static LARGE_INTEGER work_start;
-    if (hostlog && work_start.QuadPart) {
+    static LARGE_INTEGER work_start, prev_start;
+    double work_ms = 0;
+    if (work_start.QuadPart) {
         LARGE_INTEGER t0;
         QueryPerformanceCounter(&t0);
-        double ms = (double)(t0.QuadPart - work_start.QuadPart) * 1000.0 / (double)qpf.QuadPart;
+        work_ms = (double)(t0.QuadPart - work_start.QuadPart) * 1000.0 / (double)qpf.QuadPart;
+        // the race timing line for player reports (not while fast-forwarding)
+        bool driving = gt_player_driving() && !fast_forward && !g_cfg.unthrottled;
+        if (driving && prev_start.QuadPart) {
+            double vblank_ms = (double)(work_start.QuadPart - prev_start.QuadPart) * 1000.0 / (double)qpf.QuadPart;
+            drive.add(work_ms, vblank_ms);
+            if (drive.work.size() >= 3600) drive.flush("minute");
+        } else if (!driving && !drive.work.empty()) {
+            drive.flush("stopped");
+        }
+    }
+    if (hostlog && work_start.QuadPart) {
+        double ms = work_ms;
         static double sum, mx;
         sum += ms; mx = std::max(mx, ms);
         if (ms > 12.0) rt_log(0, "hostlog spike frame=%llu %.2f ms", (unsigned long long)frames, ms);
@@ -376,6 +446,7 @@ void host_frame(bool) {
             ahead = next_frame.QuadPart - now_t.QuadPart;
         }
     }
+    prev_start = work_start;
     QueryPerformanceCounter(&work_start);
     static LARGE_INTEGER last_title;
     LARGE_INTEGER t;
