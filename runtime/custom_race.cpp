@@ -39,7 +39,8 @@
 // racing-modified versions of road cars have no parts of their own (they
 // come out as the first car's record) and are not offered. The table is built once, the
 // first time GTMAIN builds opponents (any race or demo), into
-// saves/car_table.txt.
+// saves/car_table.txt; without one, startup reads it with a hidden headless
+// copy of the game (custom_race_table_startup).
 #include "rt.h"
 #include <algorithm>
 #include <cmath>
