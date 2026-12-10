@@ -1072,15 +1072,30 @@ void lineup(FeCanvas& c, const View& v) {
         c.layer();
         float tx = tx0 + tw + 18 * u, room = x1 - tx - 16 * u;
         if (s.car.ok) {
-            c.text(s.car.name, tx, y0 + 34 * u, fit(c, s.car.name, 26 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
-            c.text(s.car.grade, tx, y0 + 72 * u, fit(c, s.car.grade, 19 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+            std::vector<std::string> nlines = !one_col && c.text_w(s.car.name, 22 * u, 1) > room
+                                                  ? fe_wrap(s.car.name, 21 * u, room)
+                                                  : std::vector<std::string>{s.car.name};
+            if (nlines.size() <= 1) {
+                c.text(s.car.name, tx, y0 + 34 * u, fit(c, s.car.name, 26 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+                c.text(s.car.grade, tx, y0 + 72 * u, fit(c, s.car.grade, 19 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+            } else {
+                if (nlines.size() > 2) {
+                    for (size_t m = 2; m < nlines.size(); m++) nlines[1] += " " + nlines[m];
+                    nlines.resize(2);
+                }
+                c.text(nlines[0], tx, y0 + 28 * u, fit(c, nlines[0], 21 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+                c.text(nlines[1], tx, y0 + 52 * u, fit(c, nlines[1], 21 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+                if (!s.car.grade.empty())
+                    c.text(s.car.grade, tx, y0 + 80 * u, fit(c, s.car.grade, 16 * u, room, 1), GT_BLACK, GT_BLACK, -1, 1);
+            }
             // Black 'Cr' coin disc + black tabular price (matching mazda-new.png!)
-            float crx = tx + 15 * u, cry = y0 + 114 * u;
+            float crx = tx + 15 * u, cry = y0 + 116 * u;
             c.disc(crx, cry, 15 * u, GT_BLACK, GT_BLACK);
             c.text("Cr", crx, cry, 15 * u, plate, plate, 0, 0);
             bool can = credits >= s.car.price;
             uint32_t pc = can ? GT_BLACK : rgba(128, 8, 8);
-            c.text(thousands(s.car.price), crx + 22 * u, cry, 24 * u, pc, pc, -1, 1);
+            std::string pstr = thousands(s.car.price);
+            c.text(pstr, crx + 22 * u, cry, fit(c, pstr, 24 * u, std::max(60.0f * u, x1 - (crx + 22 * u) - 12 * u), 1), pc, pc, -1, 1);
         }
     }
 
@@ -1395,8 +1410,9 @@ void used_list(FeCanvas& c, const View& v) {
         uint32_t tc = sel && on_list ? WHITE : GT_RULE;
         uint32_t pc = pval > credits ? RED_SOFT : (sel && on_list ? GT_CREDITS : GT_RULE);
         float my = (ry0 + ry1) * 0.5f;
-        c.text(rows[i].name, x0 + 26 * u, my, 25 * u, tc, tc, -1, 1);
-        c.tracked_text(thousands(pval), x1 - 26 * u, my, 25 * u, 1.5f * u, pc, pc, 1, 1);
+        float pw = c.tracked_text(thousands(pval), x1 - 26 * u, my, 25 * u, 1.5f * u, pc, pc, 1, 1);
+        float nroom = std::max(160.0f * u, (x1 - x0) - 52 * u - pw - 28 * u);
+        c.text(rows[i].name, x0 + 26 * u, my, fit(c, rows[i].name, 25 * u, nroom, 1), tc, tc, -1, 1);
     }
     c.box_line(x0, y0, x1, table_y1, 2.2f * u, rgba(168, 138, 28));
     if (rows.empty()) c.text("No pre-owned vehicles in stock today.", x0 + 36 * u, y0 + 60 * u, 23 * u, GT_SILVER, GT_SILVER, -1, 1);
@@ -1454,8 +1470,8 @@ void car_spec(FeCanvas& c, const View& v) {
             c.logo(car.logo, x0 + 78 * u, y0 + 72 * u, 68 * u);
             c.layer();
         }
-        c.text(car.name, x0 + 136 * u, y0 + 56 * u, 32 * u, WHITE, WHITE, -1, 1);
-        c.text(car.grade, x0 + 138 * u, y0 + 96 * u, 20 * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        c.text(car.name, x0 + 136 * u, y0 + 56 * u, fit(c, car.name, 32 * u, x1 - x0 - 172 * u, 1), WHITE, WHITE, -1, 1);
+        c.text(car.grade, x0 + 138 * u, y0 + 96 * u, fit(c, car.grade, 20 * u, x1 - x0 - 174 * u, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     }
     c.line(x0 + 36 * u, y0 + 134 * u, x1 - 36 * u, y0 + 134 * u, 1.5f * u, GT_AMBER_DIM);
 
@@ -1463,8 +1479,9 @@ void car_spec(FeCanvas& c, const View& v) {
     size_t half = (rows.size() + 1) / 2;
     for (size_t i = 0; i < rows.size(); i++) {
         float cx0 = x0 + 36 * u + (i >= half ? colw + 44 * u : 0), y = ty + (float)(i % half) * rh;
-        c.text(rows[i].label, cx0, y, 18 * u, GT_SILVER, GT_SILVER, -1, 1);
-        c.text(rows[i].value, cx0 + colw, y, 21 * u, WHITE, WHITE, 1, 1);
+        float lw = c.text(rows[i].label, cx0, y, 18 * u, GT_SILVER, GT_SILVER, -1, 1);
+        float vavail = std::max(60.0f * u, colw - lw - 20 * u);
+        c.text(rows[i].value, cx0 + colw, y, fit(c, rows[i].value, 21 * u, vavail, 1), WHITE, WHITE, 1, 1);
         c.line(cx0, y + 21 * u, cx0 + colw, y + 21 * u, 1.0f * u, rgba(64, 64, 64));
     }
     int i_page = button_link(v, v.sub == 1 ? "CARSPEC_2" : "CARSPEC_1");
@@ -1925,7 +1942,7 @@ void part_dialog(FeCanvas& c, const View& v) {
     c.text(p->name, tx, y0 + 114 * u, fit(c, p->name, 40 * u, w, 1), WHITE, WHITE, -1, 1);
     std::string line = *p->variant ? std::string(p->variant) : "";
     if (car.ok) line += (line.empty() ? "" : "  ·  ") + car.name;
-    c.text(line, tx, y0 + 162 * u, 21 * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.text(line, tx, y0 + 162 * u, fit(c, line, 21 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     c.line(tx, y0 + 202 * u, x1 - 56 * u, y0 + 202 * u, 1.4f * u, GT_AMBER_DIM);
 
     if (fitted) {

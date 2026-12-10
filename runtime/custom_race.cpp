@@ -1339,7 +1339,10 @@ void opts_screen(FeCanvas& c) {
     c.backdrop("fe_garage");
     c.header(kCrumb, "CAR SET-UP", std::string("Rivals: ") + kDiff[g_set.diff]);
     float x0 = c.X0 + 88 * u, x1 = x0 + 936 * u;
-    c.text(car_line(g_set.car), x0, 224 * u, 32 * u, WHITE, WHITE, -1, 1);
+    std::string cline = car_line(g_set.car);
+    float ccap = 32 * u, cw = c.text_w(cline, ccap, 1);
+    if (cw > x1 - x0 && cw > 0.0f) ccap *= (x1 - x0) / cw;
+    c.text(cline, x0, 224 * u, ccap, WHITE, WHITE, -1, 1);
     c.rect(x0, 256 * u, x1, 257.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
     rows(c, x0, x1, 288 * u, 74 * u, N_OPTS, g_opt_row, kOptLabel, opt_value, O_NEXT);
     float px1 = c.X1 - 88 * u, px0 = px1 - 660 * u;
@@ -1387,8 +1390,11 @@ void course_screen(FeCanvas& c) {
     c.rect(px0, py0, px1, py1, GT_BLACK, GT_BLACK);
     c.box_line(px0, py0, px1, py1, 1.8f * u, GT_AMBER_DIM);
     c.rect(px0, py0, px1, py0 + 5 * u, GT_AMBER, GT_AMBER);
+    float proom = px1 - px0 - 72 * u;
     c.tracked_text("CIRCUIT", px0 + 36 * u, py0 + 42 * u, 14 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
-    c.text(kCourses[g_set.course].name, px0 + 36 * u, py0 + 84 * u, 28 * u, WHITE, WHITE, -1, 1);
+    float crcap = 28 * u, crw = c.text_w(kCourses[g_set.course].name, crcap, 1);
+    if (crw > proom && crw > 0.0f) crcap *= proom / crw;
+    c.text(kCourses[g_set.course].name, px0 + 36 * u, py0 + 84 * u, crcap, WHITE, WHITE, -1, 1);
     fe_course_map(c, kCourses[g_set.course].file, px0 + 36 * u, py0 + 114 * u, px1 - 36 * u, py0 + 394 * u);
     c.layer();
 
@@ -1400,7 +1406,10 @@ void course_screen(FeCanvas& c) {
 
     c.rect(px0 + 36 * u, py0 + 538 * u, px1 - 36 * u, py0 + 539.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
     c.tracked_text("MACHINE", px0 + 36 * u, py0 + 572 * u, 14 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
-    c.text(car_line(g_set.car), px0 + 36 * u, py0 + 610 * u, 24 * u, WHITE, WHITE, -1, 1);
+    std::string mline = car_line(g_set.car);
+    float mcap = 24 * u, mw = c.text_w(mline, mcap, 1);
+    if (mw > proom && mw > 0.0f) mcap *= proom / mw;
+    c.text(mline, px0 + 36 * u, py0 + 610 * u, mcap, WHITE, WHITE, -1, 1);
     std::string sum = std::string(kTrans[g_set.trans]);
     if (colours() > 1) sum += "   /   Color " + std::to_string(colour() + 1);
     c.text(sum, px0 + 36 * u, py0 + 646 * u, 18 * u, GT_SILVER, GT_SILVER, -1, 1);

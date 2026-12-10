@@ -1030,11 +1030,21 @@ void FeCanvas::header(const std::string& crumb, const std::string& title, const 
             }
         }
         rect(0, -OY, W, 64 * u, band, band);
-        if (title != "ARCADE MODE") {
-            tracked_text(fe_upper(crumb), X0 + 88 * u, 32 * u, 15 * u, 1.8f * u, rgba(235, 240, 242), rgba(235, 240, 242), -1, 1);
-        }
+        float rw = 0.0f;
         if (!right.empty()) {
-            tracked_text(fe_upper(right), X1 - 88 * u, 32 * u, 15 * u, 2.0f * u, WHITE, WHITE, 1, 1);
+            rw = tracked_text(fe_upper(right), X1 - 88 * u, 32 * u, 15 * u, 2.0f * u, WHITE, WHITE, 1, 1);
+        }
+        if (title != "ARCADE MODE") {
+            std::string uc = fe_upper(crumb);
+            float ccap = 15 * u, ctrk = 1.8f * u;
+            float cavail = (X1 - X0 - 176 * u) - (rw > 0.0f ? rw + 40 * u : 0.0f);
+            float cw = text_w(uc, ccap, 1) + (uc.size() > 1 ? (float)(uc.size() - 1) * ctrk : 0.0f);
+            if (cw > cavail && cw > 0.0f) {
+                float sc = cavail / cw;
+                ccap *= sc;
+                ctrk *= sc;
+            }
+            tracked_text(uc, X0 + 88 * u, 32 * u, ccap, ctrk, rgba(235, 240, 242), rgba(235, 240, 242), -1, 1);
         }
         // Title case matching original GT1 ("Arcade Mode", "Difficulty", "Manufacturer", "Car", "Course")
         std::string disp = title;
@@ -1049,15 +1059,20 @@ void FeCanvas::header(const std::string& crumb, const std::string& title, const 
         }
         if (title == "2P CARS") disp = "2 Player Battle";
         float cx = (X0 + X1) * 0.5f, ty = 104 * u, tcap = 50 * u;
+        float dw = text_w(disp, tcap, 1), davail = X1 - X0 - 176 * u;
+        if (dw > davail && dw > 0.0f) tcap *= davail / dw;
         float tw = text(disp, cx, ty, tcap, WHITE, WHITE, 0, 1, 2.5f * u);
         line(cx - tw * 0.5f - 6 * u, ty + 34 * u, cx + tw * 0.5f + 6 * u, ty + 34 * u, 3.6f * u, rgba(220, 20, 20));
         return;
     }
     // Non-Arcade (Options, Replay Theater, Memory Card, Simulation Mode): pure black + silver hairline rule
-    float lx = X0 + 88 * u;
+    float lx = X0 + 88 * u, rw = 0.0f;
     if (!crumb.empty()) tracked_text(fe_upper(crumb), lx, 30 * u, 15 * u, 2.2f * u, GT_AMBER, GT_AMBER, -1, 1);
-    text(title, lx, 66 * u, 36 * u, WHITE, WHITE, -1, 1);
-    if (!right.empty()) tracked_text(fe_upper(right), X1 - 88 * u, 54 * u, 18 * u, 1.8f * u, GT_SILVER, GT_SILVER, 1, 1);
+    if (!right.empty()) rw = tracked_text(fe_upper(right), X1 - 88 * u, 54 * u, 18 * u, 1.8f * u, GT_SILVER, GT_SILVER, 1, 1);
+    float tcap = 36 * u, tavail = std::max(200.0f * u, (X1 - 88 * u) - lx - (rw > 0.0f ? rw + 40 * u : 0.0f));
+    float tw = text_w(title, tcap, 1);
+    if (tw > tavail && tw > 0.0f) tcap *= tavail / tw;
+    text(title, lx, 66 * u, tcap, WHITE, WHITE, -1, 1);
     line(lx, 96 * u, X1 - 88 * u, 96 * u, 2.5f * u, GT_RULE);
 }
 
@@ -1177,8 +1192,11 @@ void FeCanvas::logo(const char* key, float cx, float cy, float size, uint32_t ti
 }
 
 void FeCanvas::stat(float x0, float x1, float y, const std::string& label, const std::string& value, float cap) {
-    text(label, x0, y, cap * 0.78f, GT_SILVER, GT_SILVER, -1, 1);
-    text(value, x1, y, cap, WHITE, WHITE, 1, 1);
+    float lw = text(label, x0, y, cap * 0.78f, GT_SILVER, GT_SILVER, -1, 1);
+    float avail = std::max(48.0f * u, (x1 - x0) - lw - 24.0f * u);
+    float vcap = cap, vw = text_w(value, vcap, 1);
+    if (vw > avail && vw > 0.0f) vcap *= avail / vw;
+    text(value, x1, y, vcap, WHITE, WHITE, 1, 1);
     line(x0, y + cap * 1.02f, x1, y + cap * 1.02f, 1.2f * u, rgba(64, 64, 64));
 }
 
@@ -1379,9 +1397,12 @@ void maker_screen(FeCanvas& c) {
         float ry = py0 + 170 * u;
         for (int k = 0; k < cars; k++) {
             ArcRec r = arc_rec(cur, k);
-            c.text(kCars[cur][k].name, px0 + 36 * u, ry, 28 * u, WHITE, WHITE, -1, 1);
             // GT1 royal-blue drivetrain badge + Class + HP
             float dbw = 82 * u, dbx = px1 - 36 * u - 148 * u - dbw;
+            float ncap = 28 * u, navail = std::max(120.0f * u, dbx - (px0 + 36 * u) - 24 * u);
+            float nw = c.text_w(kCars[cur][k].name, ncap, 1);
+            if (nw > navail && nw > 0.0f) ncap *= navail / nw;
+            c.text(kCars[cur][k].name, px0 + 36 * u, ry, ncap, WHITE, WHITE, -1, 1);
             c.rect(dbx, ry - 16 * u, dbx + dbw, ry + 16 * u, rgba(16, 108, 220), rgba(16, 108, 220));
             c.text(kCars[cur][k].drive, dbx + dbw * 0.5f, ry, 20 * u, GT_BLACK, GT_BLACK, 0, 1);
             char b[32];
@@ -1419,8 +1440,16 @@ void car_screen(FeCanvas& c) {
     c.logo(fe_maker_logo(mname), px0 + 36 * u, (py0 + py1) * 0.5f, 44 * u);
     c.tracked_text(mname, px0 + 84 * u, (py0 + py1) * 0.5f, 26 * u, 2.2f * u, WHITE, WHITE, -1, 1);
 
-    float name_y = 266 * u;
-    float nw = c.tracked_text(fe_upper(ac.name), cx, name_y, 52 * u, 2.4f * u, WHITE, WHITE, 0, 1);
+    float name_y = 266 * u, ncap = 52 * u, ntrk = 2.4f * u;
+    std::string unm = fe_upper(ac.name);
+    float max_nw = c.X1 - c.X0 - 340 * u;
+    float est_nw = c.text_w(unm, ncap, 1) + (unm.size() > 1 ? (float)(unm.size() - 1) * ntrk : 0.0f);
+    if (est_nw > max_nw && est_nw > 0.0f) {
+        float sc = max_nw / est_nw;
+        ncap *= sc;
+        ntrk *= sc;
+    }
+    float nw = c.tracked_text(unm, cx, name_y, ncap, ntrk, WHITE, WHITE, 0, 1);
     if (step == 1) c.arrows(cx, name_y, std::max(nw * 0.5f + 80 * u, 480 * u), 24 * u, n > 1);
 
     // Rotating 3D car on pure #000000 pitch-black turntable studio
@@ -2363,7 +2392,10 @@ void gt_home(FeCanvas& c) {
                 c.logo(bar_car.logo, nx + 16 * u, y, 28 * u);
                 nx += 44 * u;
             }
-            c.text(bar_car.name, nx, y, 22 * u, WHITE, WHITE, -1, 1);
+            float bcap = 22 * u, bavail = std::max(160.0f * u, (c.X1 - 460.0f * u) - nx);
+            float bw = c.text_w(bar_car.name, bcap, 1);
+            if (bw > bavail && bw > 0.0f) bcap *= bavail / bw;
+            c.text(bar_car.name, nx, y, bcap, WHITE, WHITE, -1, 1);
         }
     }
 
@@ -2498,11 +2530,33 @@ void gt_home(FeCanvas& c) {
                 c.logo(car.logo, px0 + 66 * u, cy0 + 128 * u, 64 * u);
                 tx = px0 + 114 * u;
             }
-            float cap = 30 * u, room = px1 - 32 * u - tx;
-            float w = c.text_w(car.name, cap, 1);
-            if (w > room) cap *= room / w;
-            c.text(car.name, tx, cy0 + 116 * u, cap, WHITE, WHITE, -1, 1);
-            if (!car.grade.empty()) c.text(car.grade, tx, cy0 + 154 * u, 20 * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+            float room = px1 - 32 * u - tx;
+            std::vector<std::string> clines = wrap(car.name, 26 * u, room);
+            if (clines.size() <= 1) {
+                float cap = 30 * u, w = c.text_w(car.name, cap, 1);
+                if (w > room && w > 0.0f) cap *= room / w;
+                c.text(car.name, tx, cy0 + 114 * u, cap, WHITE, WHITE, -1, 1);
+                if (!car.grade.empty()) {
+                    float gcap = 20 * u, gw = c.text_w(car.grade, gcap, 1);
+                    if (gw > room && gw > 0.0f) gcap *= room / gw;
+                    c.text(car.grade, tx, cy0 + 152 * u, gcap, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+                }
+            } else {
+                if (clines.size() > 2) {
+                    for (size_t k = 2; k < clines.size(); k++) clines[1] += " " + clines[k];
+                    clines.resize(2);
+                }
+                for (size_t k = 0; k < 2; k++) {
+                    float cap = 24 * u, w = c.text_w(clines[k], cap, 1);
+                    if (w > room && w > 0.0f) cap *= room / w;
+                    c.text(clines[k], tx, cy0 + 102 * u + (float)k * 30 * u, cap, WHITE, WHITE, -1, 1);
+                }
+                if (!car.grade.empty()) {
+                    float gcap = 18 * u, gw = c.text_w(car.grade, gcap, 1);
+                    if (gw > room && gw > 0.0f) gcap *= room / gw;
+                    c.text(car.grade, tx, cy0 + 166 * u, gcap, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+                }
+            }
 
             static const char* kDrv[4] = {"FR", "FF", "4WD", "MR"};
             float sy = cy0 + 220 * u;

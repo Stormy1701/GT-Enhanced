@@ -491,13 +491,26 @@ void info_panel(FeCanvas& c, const Pre& p, float x0, float y0, float x1, float y
         c.game(sx0, sy0, sx1, sy1, cx - dw * 0.5f, dy, cx + dw * 0.5f, dy + dh);
         c.layer();
     }
-    c.rect(tx, y1 - 132 * u, x1 - 36 * u, y1 - 130.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
-    c.tracked_text("CURRENT MACHINE", tx, y1 - 98 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.rect(tx, y1 - 142 * u, x1 - 36 * u, y1 - 140.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
+    c.tracked_text("CURRENT MACHINE", tx, y1 - 110 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     std::string car = car_name(p.car);
-    cap = 26 * u;
-    w = c.text_w(car, cap, 1);
-    if (w > room) cap *= room / w;
-    c.text(car, tx, y1 - 54 * u, cap, WHITE, WHITE, -1, 1);
+    std::vector<std::string> clines = fe_wrap(car, 24 * u, room);
+    if (clines.size() <= 1) {
+        cap = 26 * u;
+        w = c.text_w(car, cap, 1);
+        if (w > room && w > 0.0f) cap *= room / w;
+        c.text(car, tx, y1 - 62 * u, cap, WHITE, WHITE, -1, 1);
+    } else {
+        if (clines.size() > 2) {
+            for (size_t k = 2; k < clines.size(); k++) clines[1] += " " + clines[k];
+            clines.resize(2);
+        }
+        for (size_t k = 0; k < 2; k++) {
+            float lcap = 22 * u, lw = c.text_w(clines[k], lcap, 1);
+            if (lw > room && lw > 0.0f) lcap *= room / lw;
+            c.text(clines[k], tx, y1 - 74 * u + (float)k * 28 * u, lcap, WHITE, WHITE, -1, 1);
+        }
+    }
 }
 
 // Two-choice confirmation modal over pre-race menu.
@@ -650,8 +663,14 @@ void result_screen(FeCanvas& c, const Pre& p) {
     c.box_line(px0, iy, px1, y1, 1.8f * u, GT_AMBER_DIM);
     c.rect(px0, iy, px0 + 6 * u, y1, GT_AMBER, GT_AMBER);
     c.tracked_text("CURRENT MACHINE", px0 + 36 * u, iy + 40 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
-    c.text(car_name(p.car), px0 + 36 * u, iy + 92 * u, 28 * u, WHITE, WHITE, -1, 1);
-    c.text(fe_upper(p.course), px0 + 36 * u, iy + 142 * u, 19 * u, GT_SILVER, GT_SILVER, -1, 1);
+    std::string rcar = car_name(p.car), rcourse = fe_upper(p.course);
+    float rroom = px1 - px0 - 72 * u;
+    float rccap = 28 * u, rcw = c.text_w(rcar, rccap, 1);
+    if (rcw > rroom && rcw > 0.0f) rccap *= rroom / rcw;
+    float rscap = 19 * u, rsw = c.text_w(rcourse, rscap, 1);
+    if (rsw > rroom && rsw > 0.0f) rscap *= rroom / rsw;
+    c.text(rcar, px0 + 36 * u, iy + 92 * u, rccap, WHITE, WHITE, -1, 1);
+    c.text(rcourse, px0 + 36 * u, iy + 142 * u, rscap, GT_SILVER, GT_SILVER, -1, 1);
     c.footer({{0, "Continue"}});
 }
 
@@ -683,7 +702,7 @@ void entry_list(FeCanvas& c, const Pre& p) {
     std::sort(es.begin(), es.end(), [](const Entry& a, const Entry& b) { return a.y < b.y; });
     std::string mine = p.car;
     float x0 = c.X0 + 180 * u, x1 = c.X1 - 180 * u, y0 = 204 * u, y1 = 896 * u;
-    float cx_drive = x1 - 440 * u, cx_hp = x1 - 240 * u, cx_lb = x1 - 44 * u;
+    float cx_drive = x1 - 400 * u, cx_hp = x1 - 224 * u, cx_lb = x1 - 44 * u;
     c.tracked_text("POS", x0 + 36 * u, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     c.tracked_text("MACHINE", x0 + 132 * u, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
     c.tracked_text("DRIVETRAIN", cx_drive, y0 - 24 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, 0, 1);
@@ -719,7 +738,11 @@ void entry_list(FeCanvas& c, const Pre& p) {
         uint32_t tc = me ? GT_AMBER_HI : WHITE, dc = me ? GT_AMBER_HI : GT_SILVER;
         c.layer();
         c.text(pos, x0 + 58 * u, my, 24 * u, tc, tc, 0, 1);
-        c.text(car_name(e.name), x0 + 132 * u, my, 25 * u, tc, tc, -1, 1);
+        std::string ename = car_name(e.name);
+        float mroom = std::max(160.0f * u, (cx_drive - 76 * u) - (x0 + 132 * u));
+        float mcap = 25 * u, mw = c.text_w(ename, mcap, 1);
+        if (mw > mroom && mw > 0.0f) mcap *= mroom / mw;
+        c.text(ename, x0 + 132 * u, my, mcap, tc, tc, -1, 1);
         c.text(drive, cx_drive, my, 21 * u, dc, dc, 0, 1);
         c.text(hp, cx_hp, my, 21 * u, dc, dc, 1, 1);
         c.text(lb, cx_lb, my, 21 * u, dc, dc, 1, 1);
@@ -1038,7 +1061,7 @@ void chooser_screen(FeCanvas& c, const Pre& p) {
     std::string car = car_name(g_parts_car.empty() ? p.car : g_parts_car);
     if (!car.empty()) {
         c.tracked_text("CURRENT MACHINE", px0 + 36 * u, 846 * u, 14 * u, 1.5f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
-        c.text(car, px0 + 36 * u, 886 * u, 25 * u, WHITE, WHITE, -1, 1);
+        c.text(car, px0 + 36 * u, 886 * u, fit_cap(c, car, 25 * u, px1 - px0 - 72 * u, 1), WHITE, WHITE, -1, 1);
     }
     c.footer({{3, "Choose"}, {0, "Equip"}, {1, "Back"}});
 }

@@ -778,7 +778,8 @@ void draw_rows(FeCanvas& c, const std::vector<GCar>& cars, List& l, float x0, fl
         float vw = v.empty() ? 0 : c.text_w(v, 17 * u, 1) + 26 * u;
         float badge = g.idx == use ? c.text_w("My Car", 14 * u, 0) + 28 * u : 0;
         float room = x1 - 20 * u - vw - badge - tx;
-        float w = c.text(g.car.name, tx, my, fit(c, g.car.name, 21 * u, room * 0.72f, 1), tc, tc, -1, 1);
+        float nroom = g.car.grade.empty() ? room : room * 0.76f;
+        float w = c.text(g.car.name, tx, my, fit(c, g.car.name, 21 * u, nroom, 1), tc, tc, -1, 1);
         if (!g.car.grade.empty()) {
             c.text(g.car.grade, tx + w + 10 * u, my + 1 * u,
                    fit(c, g.car.grade, 15 * u, std::max(10.0f, room - w - 10 * u), 1), sc, sc, -1, 1);
@@ -816,10 +817,25 @@ void car_panel(FeCanvas& c, const GCar* g, float x0, float y0, float x1, float y
         c.logo(g->car.logo, x1 - 62 * u, ty + 14 * u, 48 * u);
     }
     c.layer();
-    c.text(g->car.name, tx, ty, fit(c, g->car.name, 28 * u, w - 88 * u, 1), WHITE, WHITE, -1, 1);
-    c.text(g->car.grade, tx, ty + 34 * u, fit(c, g->car.grade, 18 * u, w - 88 * u, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
-    c.rect(tx, ty + 58 * u, x1 - 34 * u, ty + 59.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
-    float sy = ty + 88 * u;
+    float nroom = w - (g->car.logo ? 72 * u : 0);
+    std::vector<std::string> clines = c.text_w(g->car.name, 24 * u, 1) > nroom
+                                          ? fe_wrap(g->car.name, 23 * u, nroom)
+                                          : std::vector<std::string>{g->car.name};
+    float extra = 0.0f;
+    if (clines.size() <= 1) {
+        c.text(g->car.name, tx, ty, fit(c, g->car.name, 28 * u, nroom, 1), WHITE, WHITE, -1, 1);
+    } else {
+        if (clines.size() > 2) {
+            for (size_t k = 2; k < clines.size(); k++) clines[1] += " " + clines[k];
+            clines.resize(2);
+        }
+        c.text(clines[0], tx, ty - 4 * u, fit(c, clines[0], 23 * u, nroom, 1), WHITE, WHITE, -1, 1);
+        c.text(clines[1], tx, ty + 22 * u, fit(c, clines[1], 23 * u, nroom, 1), WHITE, WHITE, -1, 1);
+        extra = 22 * u;
+    }
+    c.text(g->car.grade, tx, ty + 34 * u + extra, fit(c, g->car.grade, 18 * u, w, 1), GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+    c.rect(tx, ty + 58 * u + extra, x1 - 34 * u, ty + 59.5f * u + extra, GT_AMBER_DIM, GT_AMBER_DIM);
+    float sy = ty + 88 * u + extra;
     char b[48];
     c.stat(tx, x1 - 34 * u, sy, "MANUFACTURER", fe_upper(maker_name(g->car.code[0])), 19 * u);
     c.stat(tx, x1 - 34 * u, sy + 42 * u, "COUNTRY", fe_upper(kCountry[country_of(g->car.code[0])]), 19 * u);

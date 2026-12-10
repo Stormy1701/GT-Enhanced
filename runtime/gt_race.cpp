@@ -1025,8 +1025,11 @@ void car_banner(FeCanvas& c, float x0, float y0, float x1, float y1) {
     }
     c.layer();
     if (car.ok) {
-        title_text(c, car.name, tx, my - 12 * u, 32 * u, x1 - 380 * u - tx);
-        c.text(car.grade, tx + 2 * u, my + 24 * u, 18 * u, GT_SILVER, GT_SILVER, -1, 1);
+        float croom = x1 - 380 * u - tx;
+        title_text(c, car.name, tx, my - 12 * u, 32 * u, croom);
+        float gcap = 18 * u, gw = c.text_w(car.grade, gcap, 1);
+        if (gw > croom && gw > 0.0f) gcap *= croom / gw;
+        c.text(car.grade, tx + 2 * u, my + 24 * u, gcap, GT_SILVER, GT_SILVER, -1, 1);
         char spec[64];
         int hp = (int)std::floor(car.ps * 0.98632), lb = (int)std::floor(car.kg * 2.20462);
         snprintf(spec, sizeof spec, "%d HP   /   %d lb", hp, lb);
@@ -1178,7 +1181,11 @@ void garage_car(FeCanvas& c, const FeGtPage& p) {
         float ncap = 36 * u;
         if (c.text_w(car.name, ncap, 1) > 740 * u) ncap *= (740 * u) / c.text_w(car.name, ncap, 1);
         c.text(car.name, trx, 166 * u, ncap, WHITE, WHITE, 1, 1);
-        if (!car.grade.empty()) c.text(car.grade, trx, 204 * u, 21 * u, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
+        if (!car.grade.empty()) {
+            float gcap = 21 * u, gw = c.text_w(car.grade, gcap, 1);
+            if (gw > 740 * u && gw > 0.0f) gcap *= (740 * u) / gw;
+            c.text(car.grade, trx, 204 * u, gcap, GT_AMBER_HI, GT_AMBER_HI, 1, 1);
+        }
     }
 
     // Bottom-left GT1 showroom telemetry

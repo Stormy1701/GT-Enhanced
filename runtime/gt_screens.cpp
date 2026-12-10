@@ -942,7 +942,10 @@ void status(FeCanvas& c, bool car_line = true) {
             tx += 42 * u;
         }
         c.layer();
-        c.text(fe_upper(car.name), tx, cy, 21 * u, GT_RULE, GT_RULE, -1, 1);
+        std::string nm = fe_upper(car.name);
+        float cap = 21 * u, avail = std::max(140.0f * u, (c.X1 - 800.0f * u) - tx), nw = c.text_w(nm, cap, 1);
+        if (nw > avail && nw > 0.0f) cap *= avail / nw;
+        c.text(nm, tx, cy, cap, GT_RULE, GT_RULE, -1, 1);
     }
 }
 
@@ -1143,8 +1146,10 @@ void frame(FeCanvas& c, const char* /*art*/, float /*dim*/, const std::string& c
         }
     }
 
-    c.text(left, x0, 56 * u, 33 * u, GT_RULE, GT_RULE, -1, 1);
-    c.text(right, x1, 56 * u, 33 * u, WHITE, WHITE, 1, 1);
+    float lw = c.text(left, x0, 56 * u, 33 * u, GT_RULE, GT_RULE, -1, 1);
+    float rcap = 33 * u, ravail = std::max(200.0f * u, (x1 - x0) - lw - 48.0f * u), rw = c.text_w(right, rcap, 1);
+    if (rw > ravail && rw > 0.0f) rcap *= ravail / rw;
+    c.text(right, x1, 56 * u, rcap, WHITE, WHITE, 1, 1);
     c.rect(x0, 96 * u, x1, 98.5f * u, GT_RULE, GT_RULE);
     status(c);
 }
@@ -1718,7 +1723,9 @@ void car_panel(FeCanvas& c, float x0, float y0, float x1, float y1) {
         float cap = 30 * u, room = x1 - 34 * u - tx, w = c.text_w(car.name, cap, 1);
         if (w > room) cap *= room / w;
         c.text(car.name, tx, my - 10 * u, cap, WHITE, WHITE, -1, 1);
-        c.text(car.grade, tx + 2 * u, my + 22 * u, 18 * u, GT_SILVER, GT_SILVER, -1, 1);
+        float gcap = 18 * u, gw = c.text_w(car.grade, gcap, 1);
+        if (gw > room && gw > 0.0f) gcap *= room / gw;
+        c.text(car.grade, tx + 2 * u, my + 22 * u, gcap, GT_SILVER, GT_SILVER, -1, 1);
     } else {
         c.text("No Car Selected", tx, my, 28 * u, GT_SILVER, GT_SILVER, -1, 1);
     }
@@ -1858,12 +1865,19 @@ void car_wash(FeCanvas& c) {
     c.rect(px0 + 36 * u, py0 + 136 * u, px1 - 36 * u, py0 + 137.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
 
     FeGtCar car = fe_gt_current_car();
-    float ty = py0 + 176 * u;
+    float ty = py0 + 170 * u, croom = px1 - px0 - 72 * u;
     if (car.ok) {
-        float cap = 24 * u, w = c.text_w(car.name, cap, 1);
-        if (w > px1 - px0 - 72 * u) cap *= (px1 - px0 - 72 * u) / w;
-        c.text(car.name, px0 + 36 * u, ty, cap, WHITE, WHITE, -1, 1);
-        ty += 42 * u;
+        c.tracked_text("CURRENT MACHINE", px0 + 36 * u, ty, 14 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        ty += 36 * u;
+        std::vector<std::string> clines = fe_wrap(car.name, 24 * u, croom);
+        if (clines.size() > 2) { clines[1] += " " + clines[2]; clines.resize(2); }
+        for (const std::string& cl : clines) {
+            float cap = 24 * u, w = c.text_w(cl, cap, 1);
+            if (w > croom && w > 0.0f) cap *= croom / w;
+            c.text(cl, px0 + 36 * u, ty, cap, WHITE, WHITE, -1, 1);
+            ty += 32 * u;
+        }
+        ty += 10 * u;
     }
     const char* st_msg = dirty ? "Exterior dirty: wash restores showroom gloss."
                                : (car.ok ? "Exterior spotless: no wash needed." : "No active car selected.");
@@ -1915,17 +1929,45 @@ void licence_brief(FeCanvas& c) {
     c.backdrop("fe_licence", 0.5f);
     c.header("LICENSE TEST", fe_upper(kLic[cls].name));
 
-    // Left: class emblem, test code, test car & time limit
+    // Left: class emblem, test code, and stacked full-width test car & time limit blocks
     float lx0 = c.X0 + 88 * u, lx1 = lx0 + 472 * u, y0 = 164 * u, y1 = 898 * u;
     c.rect(lx0, y0, lx1, y1, GT_BLACK, GT_BLACK);
     c.box_line(lx0, y0, lx1, y1, 1.8f * u, GT_AMBER_DIM);
     c.rect(lx0, y0, lx1, y0 + 5 * u, cls == 0 ? LIC_BLUE : LIC_RED, cls == 0 ? LIC_BLUE : LIC_RED);
-    lic_badge(c, cls, (lx0 + lx1) * 0.5f, y0 + 164 * u, 236 * u);
+    lic_badge(c, cls, (lx0 + lx1) * 0.5f, y0 + 144 * u, 224 * u);
     c.layer();
-    c.tracked_text("LICENSE TEST", (lx0 + lx1) * 0.5f, y0 + 344 * u, 16 * u, 2.0f * u, GT_AMBER_HI, GT_AMBER_HI, 0, 1);
-    c.text(code, (lx0 + lx1) * 0.5f, y0 + 428 * u, 88 * u, WHITE, WHITE, 0, 1);
-    if (!car.empty()) c.stat(lx0 + 36 * u, lx1 - 36 * u, y1 - 138 * u, "TEST CAR", car, 22 * u);
-    if (!limit.empty()) c.stat(lx0 + 36 * u, lx1 - 36 * u, y1 - 68 * u, "TIME LIMIT", limit, 22 * u);
+    c.tracked_text("LICENSE TEST", (lx0 + lx1) * 0.5f, y0 + 306 * u, 16 * u, 2.0f * u, GT_AMBER_HI, GT_AMBER_HI, 0, 1);
+    c.text(code, (lx0 + lx1) * 0.5f, y0 + 384 * u, 82 * u, WHITE, WHITE, 0, 1);
+
+    float sx0 = lx0 + 36 * u, sx1 = lx1 - 36 * u, sroom = sx1 - sx0;
+    c.rect(sx0, y1 - 246 * u, sx1, y1 - 244.5f * u, GT_AMBER_DIM, GT_AMBER_DIM);
+    if (!car.empty()) {
+        c.tracked_text("TEST CAR", sx0, y1 - 214 * u, 14 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        std::vector<std::string> clines = fe_wrap(car, 25 * u, sroom);
+        if (clines.size() <= 1) {
+            float ccap = 25 * u, cw = c.text_w(car, ccap, 1);
+            if (cw > sroom && cw > 0.0f) ccap *= sroom / cw;
+            c.text(car, sx0, y1 - 174 * u, ccap, WHITE, WHITE, -1, 1);
+        } else {
+            if (clines.size() > 2) {
+                for (size_t k = 2; k < clines.size(); k++) clines[1] += " " + clines[k];
+                clines.resize(2);
+            }
+            for (size_t k = 0; k < 2; k++) {
+                float ccap = 22 * u, cw = c.text_w(clines[k], ccap, 1);
+                if (cw > sroom && cw > 0.0f) ccap *= sroom / cw;
+                c.text(clines[k], sx0, y1 - 180 * u + (float)k * 30 * u, ccap, WHITE, WHITE, -1, 1);
+            }
+        }
+        c.line(sx0, y1 - 126 * u, sx1, y1 - 126 * u, 1.2f * u, rgba(64, 64, 64));
+    }
+    if (!limit.empty()) {
+        c.tracked_text("TIME LIMIT", sx0, y1 - 94 * u, 14 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
+        float lcap = 25 * u, lw = c.text_w(limit, lcap, 1);
+        if (lw > sroom && lw > 0.0f) lcap *= sroom / lw;
+        c.text(limit, sx0, y1 - 54 * u, lcap, WHITE, WHITE, -1, 1);
+        c.line(sx0, y1 - 26 * u, sx1, y1 - 26 * u, 1.2f * u, rgba(64, 64, 64));
+    }
 
     // Right top: test objective briefing box
     float rx0 = lx1 + 36 * u, rx1 = c.X1 - 88 * u, ry1 = 648 * u;
@@ -2502,7 +2544,9 @@ void card_dialog(FeCanvas& c) {
         c.layer();
         c.tracked_text("CURRENT MACHINE", px0 + 44 * u, py1 - 190 * u, 15 * u, 1.8f * u, GT_AMBER_HI, GT_AMBER_HI, -1, 1);
         std::string car = gt_prerace_car();
-        c.text(car, px0 + 44 * u, py1 - 140 * u, 32 * u, WHITE, WHITE, -1, 1);
+        float ccap = 32 * u, croom = px1 - px0 - 88 * u, cw = c.text_w(car, ccap, 1);
+        if (cw > croom && cw > 0.0f) ccap *= croom / cw;
+        c.text(car, px0 + 44 * u, py1 - 140 * u, ccap, WHITE, WHITE, -1, 1);
         c.text("Machine setup data stored in a memory card slot.", px0 + 44 * u, py1 - 84 * u, 20 * u, GT_SILVER, GT_SILVER, -1, 1);
     } else {
         card_car(c, px0, py0, px1, py1);
