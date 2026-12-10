@@ -698,30 +698,45 @@ void gt1_race_circle(FeCanvas& c, float cx, float cy, float r, const char* l1, c
     }
 }
 
-// Silver victory laurel crown (gtf-special.slt / gtf-gt.slt).
+// Sculpted two-faceted metallic victory laurel crown (gtf-special.slt / gtf-gt.slt).
 void gt1_laurel_crown(FeCanvas& c, float cx, float cy, float r, uint32_t col) {
-    auto leaf = [&](float bx, float by, float ang, float len, float wid) {
+    int cr = col & 255, cg = (col >> 8) & 255, cb = (col >> 16) & 255, ca_a = (col >> 24) & 255;
+    uint32_t c_hi = rgba(std::min(255, cr + 28), std::min(255, cg + 28), std::min(255, cb + 30), ca_a);
+    uint32_t c_lo = rgba(cr * 66 / 100, cg * 66 / 100, cb * 70 / 100, ca_a);
+    auto leaf = [&](float bx, float by, float ang, float len, float wid, int side) {
         float ca = std::cos(ang), sa = std::sin(ang), nx = -sa, ny = ca;
         auto P = [&](float t, float w, float& px, float& py) {
             px = bx + ca * (t * len) + nx * (w * wid);
             py = by + sa * (t * len) + ny * (w * wid);
         };
-        float x0, y0, x1, y1, x2, y2, x3, y3, x4, y4, x5, y5;
+        float x0, y0, x1, y1, x2, y2, x3, y3, x4, y4, x5, y5, xm1, ym1, xm2, ym2;
         P(0.0f, 0.0f, x0, y0);
         P(0.35f, 0.54f, x1, y1);
-        P(0.72f, 0.42f, x2, y2);
+        P(0.72f, 0.40f, x2, y2);
         P(1.0f, 0.0f, x3, y3);
-        P(0.72f, -0.42f, x4, y4);
+        P(0.72f, -0.40f, x4, y4);
         P(0.35f, -0.54f, x5, y5);
-        c.quad(x0, y0, x1, y1, x2, y2, x5, y5, col, col, 0.6f * c.u);
-        c.quad(x5, y5, x2, y2, x3, y3, x4, y4, col, col, 0.6f * c.u);
+        P(0.36f, 0.0f, xm1, ym1);
+        P(0.72f, 0.0f, xm2, ym2);
+        uint32_t ca1 = side < 0 ? c_lo : c_hi, ca2 = side < 0 ? c_hi : c_lo;
+        c.quad(x0, y0, x1, y1, x2, y2, xm1, ym1, ca1, ca1, 0.55f * c.u);
+        c.quad(xm1, ym1, x2, y2, x3, y3, xm2, ym2, ca1, ca1, 0.55f * c.u);
+        c.quad(x0, y0, xm1, ym1, xm2, ym2, x5, y5, ca2, ca2, 0.55f * c.u);
+        c.quad(x5, y5, xm2, ym2, x3, y3, x4, y4, ca2, ca2, 0.55f * c.u);
     };
     for (int side : {-1, 1}) {
+        std::vector<float> stem;
+        for (int i = 0; i <= 8; i++) {
+            float a = 1.5708f + side * (0.46f + (float)i / 8.0f * 1.88f);
+            stem.push_back(cx + std::cos(a) * r * 1.10f);
+            stem.push_back(cy + std::sin(a) * r * 0.90f);
+        }
+        c.stroke(stem, false, std::max(1.0f * c.u, r * 0.065f), c_lo, 0.7f);
         for (int i = 0; i < 5; i++) {
             float t = (float)i / 4.0f;
             float a = 1.5708f + side * (0.50f + t * 1.85f);
             float lx = cx + std::cos(a) * r * 1.12f, ly = cy + std::sin(a) * r * 0.92f;
-            leaf(lx, ly, a + side * 1.35f, r * (0.52f - 0.07f * t), r * 0.23f);
+            leaf(lx, ly, a + side * 1.35f, r * (0.54f - 0.07f * t), r * 0.24f, side);
         }
     }
 }
@@ -1371,93 +1386,190 @@ void gt1_league_emblem(FeCanvas& c, float x0, float y0, float w) {
     c.tracked_text("LEAGUE", x0, y1 + w * 0.058f, cap, trk, GT_RULE, GT_RULE, -1, 1);
 }
 
-// High-res SVG-style flat vector heraldic championship crest (gtf-gt.slt):
-// upper silver victory wreath cleanly above the tall monogram (S/C/G/W) +
-// twin coloured laurel branches + crisp flat vector two-handled trophy silhouette.
-void gt1_cup_crest(FeCanvas& c, char letter, float cx, float cy, float s, bool sel) {
-    uint32_t col = letter == 'S' ? (sel ? rgba(238, 74, 38) : rgba(210, 56, 26))
-                 : letter == 'C' ? (sel ? rgba(226, 142, 70) : rgba(198, 120, 54))
-                 : letter == 'G' ? (sel ? rgba(220, 216, 220) : rgba(182, 176, 180))
-                                 : (sel ? rgba(242, 204, 60) : rgba(208, 172, 44));
-    uint32_t crown_col = sel ? rgba(238, 238, 242) : rgba(202, 202, 208);
+// Classical engraved Roman serif championship monogram ('S', 'C', 'G', 'W')
+// matching gtf-gt.slt's tall thick-and-thin serif capitals, shaded with metallic sheen.
+void gt1_roman_monogram(FeCanvas& c, char letter, float cx, float cy, float h, uint32_t c_hi, uint32_t c_mid, uint32_t c_lo) {
+    float top = cy - h * 0.5f, bot = cy + h * 0.5f, fth = 0.65f * c.u;
+    auto vcol = [&](float y) -> uint32_t {
+        float t = std::clamp((y - top) / std::max(1.0f, h), 0.0f, 1.0f);
+        auto ch = [&](int sh) {
+            int a = (c_hi >> sh) & 255, m = (c_mid >> sh) & 255, b = (c_lo >> sh) & 255;
+            float v = t < 0.5f ? a + (m - a) * (t * 2.0f) : m + (b - m) * ((t - 0.5f) * 2.0f);
+            return (int)std::clamp(v, 0.0f, 255.0f);
+        };
+        return rgba(ch(0), ch(8), ch(16), (c_hi >> 24) & 255);
+    };
+    auto band_quad = [&](float ax, float ay, float bx, float by, float dx, float dy, float ex, float ey) {
+        c.quad(ax, ay, bx, by, dx, dy, ex, ey, vcol((ay + by) * 0.5f), vcol((dy + ey) * 0.5f), fth);
+    };
 
-    auto leaf = [&](float bx, float by, float ang, float len, float wid, uint32_t lc) {
+    if (letter == 'W') {
+        float w = h * 0.96f, tk = h * 0.105f, tn = h * 0.038f, sh = h * 0.042f;
+        float xL = cx - w * 0.48f, xB1 = cx - w * 0.21f, xM = cx + w * 0.01f, xB2 = cx + w * 0.22f, xR = cx + w * 0.47f;
+        float yM = top + h * 0.16f;
+        // 1st thick down-stroke
+        band_quad(xL - tk * 0.5f, top, xL + tk * 0.5f, top, xB1 + tk * 0.36f, bot, xB1 - tk * 0.38f, bot);
+        // 2nd thin up-stroke
+        band_quad(xM - tn * 0.55f, yM, xM + tn * 0.55f, yM, xB1 + tk * 0.36f, bot, xB1 - tn * 0.25f, bot);
+        // 3rd thick down-stroke
+        band_quad(xM - tk * 0.46f, yM, xM + tk * 0.52f, yM, xB2 + tk * 0.36f, bot, xB2 - tk * 0.38f, bot);
+        // 4th thin up-stroke
+        band_quad(xR - tn * 0.52f, top, xR + tn * 0.52f, top, xB2 + tk * 0.36f, bot, xB2 - tn * 0.25f, bot);
+        // Crisp Roman top serifs
+        band_quad(xL - tk * 1.05f, top, xL + tk * 0.95f, top, xL + tk * 0.95f, top + sh, xL - tk * 1.05f, top + sh);
+        band_quad(xR - tk * 0.85f, top, xR + tk * 0.92f, top, xR + tk * 0.92f, top + sh, xR - tk * 0.85f, top + sh);
+        return;
+    }
+
+    if (letter == 'C' || letter == 'G') {
+        const int N = 28;
+        float rx = h * 0.40f, ry = h * 0.48f;
+        float a0 = -0.58f, a1 = letter == 'G' ? 3.86f : 3.74f;   // radians around crescent: -33 deg (upper right) counter-clockwise?
+        // In screen coords (y down): top is -pi/2, left is pi, bottom is +pi/2.
+        // Traverse from upper-right (-0.42 rad) counter-clockwise through top (-pi/2), left (-pi), bottom (-3*pi/2) to lower-right (-5.78 rad)
+        float s0 = -0.44f, s1 = letter == 'G' ? -5.96f : -5.80f;
+        float ox_p = 0, oy_p = 0, ix_p = 0, iy_p = 0;
+        for (int i = 0; i <= N; i++) {
+            float t = (float)i / N, a = s0 + (s1 - s0) * t;
+            float ca = std::cos(a), sa = std::sin(a);
+            // Roman stress: thick on left spine (ca == -1), thin at top/bottom poles (ca == 0)
+            float stress = std::pow(std::max(0.0f, -ca), 1.35f);
+            float th = h * (0.036f + 0.086f * stress);
+            if (letter == 'G' && t > 0.86f) th = h * 0.040f;
+            float ox = cx + rx * 0.06f + ca * (rx + th * 0.5f), oy = cy + sa * (ry + th * 0.18f);
+            float ix = cx + rx * 0.06f + ca * (rx - th * 0.5f), iy = cy + sa * (ry - th * 0.18f);
+            if (i > 0) band_quad(ox_p, oy_p, ox, oy, ix, iy, ix_p, iy_p);
+            ox_p = ox; oy_p = oy; ix_p = ix; iy_p = iy;
+        }
+        // Upper-right Roman vertical barb serif
+        float sx = cx + rx * 0.06f + std::cos(s0) * rx, sy = cy + std::sin(s0) * ry;
+        band_quad(sx - h * 0.018f, top + h * 0.02f, sx + h * 0.026f, top + h * 0.02f,
+                  sx + h * 0.026f, sy + h * 0.05f, sx - h * 0.032f, sy + h * 0.02f);
+        if (letter == 'G') {
+            // Thick vertical lower-right pillar + crisp Roman T-crossbar serif
+            float gx = cx + rx * 0.96f, gy0 = cy + h * 0.05f, gy1 = bot - h * 0.04f, gth = h * 0.096f;
+            band_quad(gx - gth * 0.5f, gy0, gx + gth * 0.5f, gy0, gx + gth * 0.5f, gy1, gx - gth * 0.5f, gy1);
+            band_quad(gx - gth * 1.35f, gy0, gx + gth * 0.92f, gy0, gx + gth * 0.92f, gy0 + h * 0.040f, gx - gth * 1.35f, gy0 + h * 0.040f);
+        } else {
+            // Lower-right crisp tapered terminal barb on 'C'
+            float bx = cx + rx * 0.06f + std::cos(s1) * rx, by = cy + std::sin(s1) * ry;
+            band_quad(bx - h * 0.026f, by - h * 0.04f, bx + h * 0.026f, by - h * 0.03f,
+                      bx + h * 0.014f, bot - h * 0.02f, bx - h * 0.022f, bot - h * 0.03f);
+        }
+        return;
+    }
+
+    // Classical Roman 'S' spline with thick central diagonal spine, thin top/bottom bowls, and top-right / bottom-left barb serifs
+    const float sc[9][3] = {
+        {cx + h * 0.24f, top + h * 0.15f, h * 0.038f},
+        {cx + h * 0.04f, top + h * 0.02f, h * 0.036f},
+        {cx - h * 0.21f, top + h * 0.11f, h * 0.078f},
+        {cx - h * 0.20f, top + h * 0.30f, h * 0.098f},
+        {cx + h * 0.01f, cy - h * 0.01f,  h * 0.108f},
+        {cx + h * 0.23f, cy + h * 0.19f,  h * 0.102f},
+        {cx + h * 0.22f, bot - h * 0.12f, h * 0.082f},
+        {cx - h * 0.03f, bot - h * 0.02f, h * 0.038f},
+        {cx - h * 0.26f, bot - h * 0.16f, h * 0.040f},
+    };
+    struct SPt { float x, y, w; };
+    std::vector<SPt> sp;
+    for (int i = 0; i < 8; i++) {
+        auto G = [&](int k) -> SPt { k = std::clamp(k, 0, 8); return {sc[k][0], sc[k][1], sc[k][2]}; };
+        SPt p0 = G(i - 1), p1 = G(i), p2 = G(i + 1), p3 = G(i + 2);
+        int st = i == 7 ? 6 : 5;
+        for (int j = 0; j <= st; j++) {
+            float t = (float)j / 6.0f, t2 = t * t, t3 = t2 * t;
+            auto cr = [&](float a, float b, float d, float e) {
+                return 0.5f * ((2 * b) + (-a + d) * t + (2 * a - 5 * b + 4 * d - e) * t2 + (-a + 3 * b - 3 * d + e) * t3);
+            };
+            sp.push_back({cr(p0.x, p1.x, p2.x, p3.x), cr(p0.y, p1.y, p2.y, p3.y), cr(p0.w, p1.w, p2.w, p3.w)});
+        }
+    }
+    int n = (int)sp.size() - 1;
+    std::vector<float> nx(n + 1), ny(n + 1);
+    for (int i = 0; i <= n; i++) {
+        int i0 = std::max(0, i - 1), i1 = std::min(n, i + 1);
+        float dx = sp[i1].x - sp[i0].x, dy = sp[i1].y - sp[i0].y, l = std::sqrt(dx * dx + dy * dy);
+        nx[i] = l > 0 ? -dy / l : 0;
+        ny[i] = l > 0 ? dx / l : 0;
+    }
+    for (int i = 0; i < n; i++) {
+        band_quad(sp[i].x + nx[i] * sp[i].w * 0.5f, sp[i].y + ny[i] * sp[i].w * 0.5f,
+                  sp[i + 1].x + nx[i + 1] * sp[i + 1].w * 0.5f, sp[i + 1].y + ny[i + 1] * sp[i + 1].w * 0.5f,
+                  sp[i + 1].x - nx[i + 1] * sp[i + 1].w * 0.5f, sp[i + 1].y - ny[i + 1] * sp[i + 1].w * 0.5f,
+                  sp[i].x - nx[i] * sp[i].w * 0.5f, sp[i].y - ny[i] * sp[i].w * 0.5f);
+    }
+    // Roman barb serifs on upper-right & lower-left terminals
+    band_quad(cx + h * 0.225f, top + h * 0.02f, cx + h * 0.265f, top + h * 0.02f,
+              cx + h * 0.265f, top + h * 0.22f, cx + h * 0.215f, top + h * 0.18f);
+    band_quad(cx - h * 0.280f, bot - h * 0.24f, cx - h * 0.235f, bot - h * 0.20f,
+              cx - h * 0.240f, bot - h * 0.02f, cx - h * 0.280f, bot - h * 0.02f);
+}
+
+// High-res sculpted metallic heraldic championship crest (gtf-gt.slt):
+// upper faceted silver victory wreath + classical engraved Roman serif monogram (S/C/G/W) +
+// twin faceted metallic laurel branches cradling the sculpted 3D-shaded GT1 championship cup.
+void gt1_cup_crest(FeCanvas& c, char letter, float cx, float cy, float s, bool sel) {
+    int metal = letter == 'S' ? 4 : letter == 'C' ? 1 : letter == 'G' ? 2 : 3;
+    uint32_t c_hi = letter == 'S' ? rgba(255, 134, 96) : letter == 'C' ? rgba(252, 184, 124)
+                  : letter == 'G' ? rgba(248, 250, 255) : rgba(255, 236, 132);
+    uint32_t c_mid = letter == 'S' ? rgba(224, 54, 30) : letter == 'C' ? rgba(206, 116, 56)
+                   : letter == 'G' ? rgba(188, 194, 206) : rgba(226, 174, 32);
+    uint32_t c_lo = letter == 'S' ? rgba(132, 20, 14) : letter == 'C' ? rgba(122, 56, 22)
+                  : letter == 'G' ? rgba(108, 114, 126) : rgba(138, 90, 10);
+    uint32_t crown_col = sel ? rgba(232, 236, 244) : rgba(196, 200, 210);
+
+    // 1. Upper faceted silver victory laurel crown poised cleanly above the monogram
+    gt1_laurel_crown(c, cx, cy - 0.372f * s, 0.130f * s, crown_col);
+
+    // 2. Lower sculpted two-faceted twin laurel wreath cradling the metallic trophy
+    auto faceted_leaf = [&](float bx, float by, float ang, float len, float wid, int side) {
         float ca = std::cos(ang), sa = std::sin(ang), nx = -sa, ny = ca;
         auto P = [&](float t, float w, float& px, float& py) {
             px = bx + ca * (t * len) + nx * (w * wid);
             py = by + sa * (t * len) + ny * (w * wid);
         };
-        float x0, y0, x1, y1, x2, y2, x3, y3, x4, y4, x5, y5;
+        float x0, y0, x1, y1, x2, y2, x3, y3, x4, y4, x5, y5, xm1, ym1, xm2, ym2;
         P(0.0f, 0.0f, x0, y0);
-        P(0.35f, 0.54f, x1, y1);
-        P(0.72f, 0.42f, x2, y2);
+        P(0.34f, 0.54f, x1, y1);
+        P(0.72f, 0.40f, x2, y2);
         P(1.0f, 0.0f, x3, y3);
-        P(0.72f, -0.42f, x4, y4);
-        P(0.35f, -0.54f, x5, y5);
-        c.quad(x0, y0, x1, y1, x2, y2, x5, y5, lc, lc, 0.6f * c.u);
-        c.quad(x5, y5, x2, y2, x3, y3, x4, y4, lc, lc, 0.6f * c.u);
+        P(0.72f, -0.40f, x4, y4);
+        P(0.34f, -0.54f, x5, y5);
+        P(0.35f, 0.0f, xm1, ym1);
+        P(0.72f, 0.0f, xm2, ym2);
+        uint32_t f1 = side < 0 ? c_lo : c_hi, f1b = side < 0 ? c_mid : c_mid;
+        uint32_t f2 = side < 0 ? c_hi : c_lo, f2b = side < 0 ? c_mid : c_lo;
+        c.quad(x0, y0, x1, y1, x2, y2, xm1, ym1, f1, f1b, 0.55f * c.u);
+        c.quad(xm1, ym1, x2, y2, x3, y3, xm2, ym2, f1b, f1, 0.55f * c.u);
+        c.quad(x0, y0, xm1, ym1, xm2, ym2, x5, y5, f2, f2b, 0.55f * c.u);
+        c.quad(x5, y5, xm2, ym2, x3, y3, x4, y4, f2b, f2, 0.55f * c.u);
     };
 
-    // 1. Upper silver victory laurel crown cleanly poised above the monogram
-    float ucy = cy - 0.34f * s, ur = 0.145f * s;
-    for (int side : {-1, 1}) {
-        for (int i = 0; i < 5; i++) {
-            float t = (float)i / 4.0f;
-            float a = 1.5708f + side * (0.52f + t * 1.85f);
-            float lx = cx + std::cos(a) * ur * 1.12f, ly = ucy + std::sin(a) * ur * 0.94f;
-            float tang = a + side * 1.35f;
-            leaf(lx, ly, tang, s * (0.078f - 0.010f * t), s * 0.035f, crown_col);
-        }
-    }
-
-    // 2. Lower coloured twin laurel wreath cradling the trophy with generous breathing room for S/C/G/W
-    float lcy = cy + 0.155f * s, lr = 0.295f * s;
+    float lcy = cy + 0.165f * s, lr = 0.305f * s;
     for (int side : {-1, 1}) {
         std::vector<float> stem;
         for (int i = 0; i <= 10; i++) {
-            float a = 1.5708f + side * (0.34f + (float)i / 10.0f * 1.82f);
-            stem.push_back(cx + std::cos(a) * lr * 0.94f);
+            float a = 1.5708f + side * (0.36f + (float)i / 10.0f * 1.78f);
+            stem.push_back(cx + std::cos(a) * lr * 0.95f);
             stem.push_back(lcy + std::sin(a) * lr * 0.90f);
         }
-        c.stroke(stem, false, s * 0.011f, col, 0.8f);
+        c.stroke(stem, false, s * 0.011f, c_mid, 0.8f);
         for (int i = 0; i < 6; i++) {
             float t = (float)i / 5.0f;
-            float a = 1.5708f + side * (0.40f + t * 1.74f);
-            float lx = cx + std::cos(a) * lr * 0.96f, ly = lcy + std::sin(a) * lr * 0.92f;
-            float tang = a + side * 1.30f;
-            leaf(lx, ly, tang, s * (0.122f - 0.014f * t), s * 0.052f, col);
+            float a = 1.5708f + side * (0.42f + t * 1.72f);
+            float lx = cx + std::cos(a) * lr * 0.97f, ly = lcy + std::sin(a) * lr * 0.92f;
+            faceted_leaf(lx, ly, a + side * 1.30f, s * (0.120f - 0.014f * t), s * 0.050f, side);
         }
     }
-
-    // 3. Flat geometric two-handled trophy cup silhouette
-    float ty0 = cy + 0.125f * s, ty1 = cy + 0.28f * s, bw = 0.125f * s;
-    for (int side : {-1, 1}) {
-        std::vector<float> hp;
-        float hx = cx + side * bw * 0.92f, hy = ty0 + (ty1 - ty0) * 0.44f, hr = 0.058f * s;
-        for (int i = 0; i <= 12; i++) {
-            float a = -1.35f + (float)i / 12.0f * 2.70f;
-            hp.push_back(hx + side * std::cos(a) * hr * 1.08f);
-            hp.push_back(hy + std::sin(a) * hr * 0.95f);
-        }
-        c.stroke(hp, false, s * 0.020f, col, 0.8f);
-    }
-    c.rect(cx - bw * 1.06f, ty0, cx + bw * 1.06f, ty0 + 0.020f * s, col, col);
-    c.quad(cx - bw, ty0 + 0.018f * s, cx + bw, ty0 + 0.018f * s,
-           cx + bw * 0.80f, ty0 + 0.102f * s, cx - bw * 0.80f, ty0 + 0.102f * s, col, col, 0.6f * c.u);
-    c.quad(cx - bw * 0.80f, ty0 + 0.100f * s, cx + bw * 0.80f, ty0 + 0.100f * s,
-           cx + bw * 0.42f, ty1, cx - bw * 0.42f, ty1, col, col, 0.6f * c.u);
-    float sy1 = cy + 0.39f * s;
-    c.rect(cx - bw * 0.24f, ty1 - 0.004f * s, cx + bw * 0.24f, ty1 + 0.024f * s, col, col);
-    c.quad(cx - bw * 0.14f, ty1 + 0.022f * s, cx + bw * 0.14f, ty1 + 0.022f * s,
-           cx + bw * 0.26f, sy1, cx - bw * 0.26f, sy1, col, col, 0.6f * c.u);
-    c.quad(cx - bw * 0.48f, sy1, cx + bw * 0.48f, sy1,
-           cx + bw * 0.86f, sy1 + 0.028f * s, cx - bw * 0.86f, sy1 + 0.028f * s, col, col, 0.6f * c.u);
-    c.rect(cx - bw * 0.96f, sy1 + 0.026f * s, cx + bw * 0.96f, sy1 + 0.050f * s, col, col);
     c.layer();
 
-    // 4. Tall championship initial ('S', 'C', 'G', 'W') centred cleanly between crown and cup
-    char t[2] = {letter, 0};
-    c.text(t, cx, cy - 0.035f * s, 0.24f * s, col, col, 0, 1);
+    // 3. Sculpted 3D-shaded heavy metallic trophy cup in the championship's precious metal
+    gt_hd_trophy(c, metal, cx, cy + 0.232f * s, 0.352f * s, sel ? 255 : 238);
+    c.layer();
+
+    // 4. Tall engraved Classical Roman Serif monogram ('S', 'C', 'G', 'W') poised with clear breathing space above the cup
+    gt1_roman_monogram(c, letter, cx, cy - 0.118f * s, 0.212f * s, c_hi, c_mid, c_lo);
 }
 
 // The left panel for an event: purist GT1 amber wireframe technical briefing block.

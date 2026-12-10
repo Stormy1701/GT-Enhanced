@@ -1160,40 +1160,57 @@ int menu_award(int cls, int test) {
 
 // ---- an HD trophy ------------------------------------------------------------------------
 //
-// A cup on a plinth in the award's metal (0 none: a faint ghost, 1 bronze,
-// 2 silver, 3 gold), s = its height, centred on (cx, cy). Each part is a
-// surface of revolution seen a little from above, drawn as quads lit like
-// polished metal (a key light from the upper left, a dark reflected band, a
-// rim light at the right).
-struct Metal { float d[3], l[3]; };
+// Sculpted high-resolution metallic GT1 trophy modelled after Gran Turismo's original
+// trophy art (system.tim / ARCADE2): straight-on heroic elevation with recessed burnished
+// crown bevel, projecting rim torus, deep full-bellied urn chalice with broad studio
+// softbox reflection, classical S-volute scroll handles with inner spiral bosses, turned
+// baluster stem with prominent equatorial knop, flared dome foot, and heavy stepped plinth.
+struct Metal { float d[3], m[3], l[3], s[3]; };
 const Metal kMetal[5] = {
-    {{40, 44, 54}, {118, 124, 140}},    // not cleared
-    {{78, 34, 12}, {240, 160, 104}},    // bronze
-    {{70, 76, 90}, {242, 246, 252}},    // silver
-    {{104, 56, 2}, {255, 216, 86}},     // gold
-    {{92, 10, 8}, {255, 110, 84}},      // red anodised (the GT League's Sunday Cup)
+    {{18, 20, 26}, {50, 55, 66},   {104, 112, 130}, {158, 166, 186}},   // 0: unearned dark pewter/gunmetal
+    {{46, 15, 6},  {162, 80, 38},  {238, 154, 98},  {255, 234, 210}},   // 1: cast bronze
+    {{34, 38, 48}, {146, 154, 170},{234, 240, 250}, {255, 255, 255}},   // 2: sterling silver
+    {{52, 22, 2},  {198, 128, 8},  {255, 212, 52},  {255, 252, 214}},   // 3: 24k championship gold
+    {{50, 6, 6},   {186, 30, 18},  {248, 94, 56},   {255, 216, 188}},   // 4: Sunday Cup ruby-crimson metal
 };
-uint32_t metal_col(int a, float n, float v, int alpha, float k = 1.0f) {
+
+uint32_t metal_col(int a, float nx, float ny, int alpha, float k = 1.0f) {
     const Metal& m = kMetal[std::clamp(a, 0, 4)];
-    n = std::clamp(n, -1.0f, 1.0f);
-    float nz = std::sqrt(std::max(0.0f, 1 - n * n));
-    float diff = std::max(0.0f, n * -0.5f + nz * 0.866f);
-    float spec = std::pow(diff, 28.0f);
-    float band = 0.42f * std::exp(-((n - 0.28f) / 0.16f) * ((n - 0.28f) / 0.16f));
-    float rim = 0.38f * std::pow(std::max(0.0f, n), 5.0f);
-    float t = std::clamp(0.08f + 0.92f * diff * diff - band + rim, 0.0f, 1.0f) * (1 - 0.28f * v) * k;
+    nx = std::clamp(nx, -1.0f, 1.0f);
+    ny = std::clamp(ny, -0.92f, 0.92f);
+    float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx) * std::max(0.08f, 1.0f - ny * ny));
+    // Studio softbox key light from front-upper-left (broad shield reflection across bowl face)
+    float nl = std::max(0.0f, nx * -0.32f + ny * -0.34f + nz * 0.884f);
+    float soft = std::pow(nl, 2.4f);
+    float hot = std::clamp((nl - 0.80f) / 0.17f, 0.0f, 1.0f);
+    hot = hot * hot * (3.0f - 2.0f * hot);
+    float spark = std::pow(nl, 24.0f);
+    // High-contrast dark studio horizon reflection band on right-of-centre + crisp Fresnel rims
+    float dark_band = 0.56f * std::exp(-((nx - 0.48f) / 0.23f) * ((nx - 0.48f) / 0.23f));
+    float rim_l = 0.36f * std::pow(std::max(0.0f, -nx), 4.0f);
+    float rim_r = 0.54f * std::pow(std::max(0.0f, nx), 4.2f);
+    float sky_up = std::max(0.0f, -ny) * 0.24f;
+    float ground_dn = std::max(0.0f, ny) * 0.32f;
+
+    float tone = std::clamp((0.14f + 0.88f * soft + sky_up - dark_band - ground_dn + rim_l + rim_r) * k, 0.0f, 1.25f);
+    float spec = (0.62f * hot + 0.52f * spark) * (a ? 1.0f : 0.38f) * std::clamp(k, 0.3f, 1.15f);
+
     int o[3];
     for (int i = 0; i < 3; i++) {
-        float x = m.d[i] + (m.l[i] - m.d[i]) * t;
-        x += (255 - x) * spec * (a ? 0.92f : 0.3f);
+        float x;
+        if (tone < 0.45f) {
+            float u = tone / 0.45f;
+            x = m.d[i] + (m.m[i] - m.d[i]) * u;
+        } else {
+            float u = std::min(1.0f, (tone - 0.45f) / 0.55f);
+            x = m.m[i] + (m.l[i] - m.m[i]) * u;
+        }
+        x += (m.s[i] - x) * std::clamp(spec, 0.0f, 1.0f);
         o[i] = (int)std::clamp(x, 0.0f, 255.0f);
     }
     return rgba(o[0], o[1], o[2], alpha);
 }
-// A surface of revolution from y0 to y1 with half width w(t), t 0..1 down it:
-// the front half of each ring (a circle seen from above: an ellipse e * w tall).
-// The trophy is built once into one MESH item (thousands of quads: as separate
-// items they cost ms per frame to make and copy, the GT League page has four).
+
 struct TrophyMesh {
     std::vector<float> pts;
     std::vector<uint32_t> cols;
@@ -1202,101 +1219,238 @@ struct TrophyMesh {
         cols.push_back(c0);
         cols.push_back(c1);
     }
-    void line(float x0, float y0, float x1, float y1, float w, uint32_t c) {   // as hud_hd draws a LINE
-        float dx = x1 - x0, dy = y1 - y0, l = std::sqrt(dx * dx + dy * dy);
-        if (l <= 0) return;
-        float nx = -dy / l * w * 0.5f, ny = dx / l * w * 0.5f;
-        quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c, c);
-    }
 };
-template <class F>
-void metal_rev(TrophyMesh& c, int a, float cx, float y0, float y1, F w, int cols, int rows, int alpha, float e, float k = 1.0f) {
+
+template <class FW, class FNY>
+void metal_lathe(TrophyMesh& c, int a, float cx, float y0, float y1, FW w_fn, FNY ny_fn, int cols, int rows, int alpha,
+                 float e = 0.052f, float k = 1.0f, int flutes = 0) {
     const float pi = 3.14159265f;
     for (int j = 0; j < rows; j++) {
         float t0 = (float)j / rows, t1 = (float)(j + 1) / rows;
-        float ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1, wa = w(t0), wb = w(t1);
+        float ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1;
+        float wa = w_fn(t0), wb = w_fn(t1);
+        float nya = ny_fn(t0), nyb = ny_fn(t1);
         for (int i = 0; i < cols; i++) {
-            float n0 = -std::cos(pi * i / cols), n1 = -std::cos(pi * (i + 1) / cols), nm = -std::cos(pi * (i + 0.5f) / cols);
-            float s0 = std::sqrt(std::max(0.0f, 1 - n0 * n0)), s1 = std::sqrt(std::max(0.0f, 1 - n1 * n1));
-            c.quad(cx + n0 * wa, ya + e * wa * s0, cx + n1 * wa, ya + e * wa * s1, cx + n1 * wb, yb + e * wb * s1,
-                   cx + n0 * wb, yb + e * wb * s0, metal_col(a, nm, t0 * 0.5f, alpha, k), metal_col(a, nm, t1 * 0.5f, alpha, k));
-        }
-    }
-}
-// The cup centred on (0, 0) (a: the metal, already clamped; alpha: already for a ghost).
-void trophy_mesh(TrophyMesh& c, int a, float s, int alpha) {
-    const float pi = 3.14159265f, E = 0.24f, cx = 0;
-    int cols = std::clamp((int)(s / 4), 12, 128), rows = std::clamp((int)(s / 40), 4, 14);
-    float cy = 0.1f * s;   // no plinth: the cup (top .. foot) centred on cy
-    float top = cy - 0.5f * s, W = 0.30f * s, lip = 0.035f * s, bowl = 0.40f * s;
-    float b0 = top + lip, b1 = b0 + bowl;                       // the bowl
-    float st1 = cy + 0.17f * s, f1 = cy + 0.255f * s, fr1 = cy + 0.285f * s;
-    // the foot: its rim, then the flare up to the stem
-    metal_rev(c, a, cx, f1, fr1, [&](float) { return 0.215f * s; }, cols, 1, alpha, E, 0.9f);
-    metal_rev(c, a, cx, st1, f1, [&](float t) { return 0.05f * s + 0.16f * s * t * t; }, cols, rows, alpha, E);
-    // the stem with a knot
-    metal_rev(c, a, cx, b1 - 0.01f * s, st1, [&](float t) {
-        float k = (t - 0.42f) / 0.13f;
-        return 0.038f * s + 0.04f * s * std::exp(-k * k) + 0.03f * s * std::max(0.0f, 1 - t * 6);
-    }, cols / 2 + 4, rows * 2, alpha, E);
-    // handles, behind the bowl's edge: a round tube looping out from each side, shaded across in bands
-    for (int side = -1; side <= 1; side += 2) {
-        const int n = std::clamp((int)(s / 10), 12, 48);
-        std::vector<float> px(n + 1), py2(n + 1), nx(n + 1), ny(n + 1), hw(n + 1);
-        for (int i = 0; i <= n; i++) {
-            float q = (float)i / n, an = -pi * 0.5f + pi * q;
-            px[i] = cx + side * (W * 0.78f + std::cos(an) * W * 0.5f);
-            py2[i] = b0 + 0.07f * s + bowl * 0.27f + std::sin(an) * bowl * 0.27f;
-            hw[i] = s * (0.026f - 0.009f * q);
-        }
-        for (int i = 0; i <= n; i++) {   // normals, pointing up / out (towards the light on the left handle)
-            int i0 = std::max(0, i - 1), i1 = std::min(n, i + 1);
-            float dx = px[i1] - px[i0], dy = py2[i1] - py2[i0], l = std::sqrt(dx * dx + dy * dy);
-            nx[i] = l > 0 ? -dy / l : 0;
-            ny[i] = l > 0 ? dx / l : 0;
-            if (nx[i] * side < 0) { nx[i] = -nx[i]; ny[i] = -ny[i]; }   // outwards from the loop's middle
-        }
-        const float off[5] = {-1.0f, -0.55f, -0.1f, 0.35f, 1.0f};   // band edges across the tube (-1 inside .. 1 outside)
-        for (int bnd = 0; bnd < 4; bnd++) {
-            float e0 = off[bnd], e1 = off[bnd + 1], mid = (e0 + e1) * 0.5f;
-            for (int i = 0; i < n; i++) {
-                // the tube's normal across it at this band, against a light from the upper left
-                float q = (i + 0.5f) / n, d = mid * (nx[i] * -0.64f + ny[i] * -0.77f);
-                uint32_t col = metal_col(a, std::clamp(-0.5f + (1 - d) * 0.75f, -1.0f, 1.0f), 0.2f + 0.3f * q, alpha, 0.92f);
-                float ax = px[i] + nx[i] * hw[i] * e0, ay = py2[i] + ny[i] * hw[i] * e0;
-                float bx = px[i] + nx[i] * hw[i] * e1, by = py2[i] + ny[i] * hw[i] * e1;
-                float cx1 = px[i + 1] + nx[i + 1] * hw[i + 1] * e1, cy1 = py2[i + 1] + ny[i + 1] * hw[i + 1] * e1;
-                float dx1 = px[i + 1] + nx[i + 1] * hw[i + 1] * e0, dy1 = py2[i + 1] + ny[i + 1] * hw[i + 1] * e0;
-                c.quad(ax, ay, bx, by, cx1, cy1, dx1, dy1, col, col);
+            float a0 = pi * i / cols, a1 = pi * (i + 1) / cols, am = pi * (i + 0.5f) / cols;
+            float n0 = -std::cos(a0), n1 = -std::cos(a1), nm = -std::cos(am);
+            float s0 = std::sin(a0), s1 = std::sin(a1);
+            float nxa = nm, nxb = nm;
+            if (flutes > 0) {
+                float fa = std::clamp((t0 - 0.58f) / 0.34f, 0.0f, 1.0f);
+                float fb = std::clamp((t1 - 0.58f) / 0.34f, 0.0f, 1.0f);
+                float rip = std::sin(am * (float)flutes) * 0.22f;
+                nxa = std::clamp(nm + rip * fa, -1.0f, 1.0f);
+                nxb = std::clamp(nm + rip * fb, -1.0f, 1.0f);
             }
+            c.quad(cx + n0 * wa, ya + e * wa * s0, cx + n1 * wa, ya + e * wa * s1,
+                   cx + n1 * wb, yb + e * wb * s1, cx + n0 * wb, yb + e * wb * s0,
+                   metal_col(a, nxa, nya, alpha, k), metal_col(a, nxb, nyb, alpha, k));
         }
     }
-    // the cup's inside (a dark ellipse), its back lip, the bowl, the front lip
-    {
-        const int n = cols;
-        for (int i = 0; i < n; i++) {
-            float n0 = -std::cos(pi * i / n), n1 = -std::cos(pi * (i + 1) / n), nm = -std::cos(pi * (i + 0.5f) / n);
-            float s0 = std::sqrt(std::max(0.0f, 1 - n0 * n0)), s1 = std::sqrt(std::max(0.0f, 1 - n1 * n1));
-            c.quad(cx + n0 * W, top - E * W * s0, cx + n1 * W, top - E * W * s1, cx + n1 * W, top + E * W * s1, cx + n0 * W,
-                   top + E * W * s0, metal_col(a, -nm, 0.9f, alpha, 0.55f), metal_col(a, -nm, 0.3f, alpha, 0.35f));
-        }
-        float lw = std::max(1.5f, 0.012f * s);
-        for (int i = 0; i < n; i++) {   // the back of the rim catches the light
-            float n0 = -std::cos(pi * i / n), n1 = -std::cos(pi * (i + 1) / n);
-            float s0 = std::sqrt(std::max(0.0f, 1 - n0 * n0)), s1 = std::sqrt(std::max(0.0f, 1 - n1 * n1));
-            c.line(cx + n0 * W, top - E * W * s0, cx + n1 * W, top - E * W * s1, lw, metal_col(a, n0 * 0.3f - 0.3f, 0, alpha));
-        }
-    }
-    metal_rev(c, a, cx, b0, b1, [&](float t) { return W * (0.13f + 0.87f * std::sqrt(std::max(0.0f, 1 - t * t * 0.96f))); }, cols,
-              rows * 2, alpha, E);
-    metal_rev(c, a, cx, top, b0, [&](float) { return W * 1.0f; }, cols, 1, alpha, E, 1.08f);
 }
+
+void metal_ribbon_spline(TrophyMesh& c, int a, int side, const float (*ctrl)[3], int nctrl, int seg_steps, int alpha, float k_scale = 1.0f) {
+    struct Pt { float x, y, w; };
+    std::vector<Pt> sp;
+    sp.reserve((size_t)(nctrl - 1) * seg_steps + 1);
+    auto get = [&](int idx) -> Pt {
+        idx = std::clamp(idx, 0, nctrl - 1);
+        return {side * ctrl[idx][0], ctrl[idx][1], ctrl[idx][2]};
+    };
+    for (int i = 0; i < nctrl - 1; i++) {
+        Pt p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+        int st = (i == nctrl - 2) ? seg_steps : seg_steps - 1;
+        for (int j = 0; j <= st; j++) {
+            float t = (float)j / seg_steps, t2 = t * t, t3 = t2 * t;
+            auto cr = [&](float v0, float v1, float v2, float v3) {
+                return 0.5f * ((2.0f * v1) + (-v0 + v2) * t + (2.0f * v0 - 5.0f * v1 + 4.0f * v2 - v3) * t2 +
+                               (-v0 + 3.0f * v1 - 3.0f * v2 + v3) * t3);
+            };
+            sp.push_back({cr(p0.x, p1.x, p2.x, p3.x), cr(p0.y, p1.y, p2.y, p3.y), cr(p0.w, p1.w, p2.w, p3.w)});
+        }
+    }
+    int n = (int)sp.size() - 1;
+    if (n < 2) return;
+    std::vector<float> nx(n + 1), ny(n + 1);
+    for (int i = 0; i <= n; i++) {
+        int i0 = std::max(0, i - 1), i1 = std::min(n, i + 1);
+        float dx = sp[i1].x - sp[i0].x, dy = sp[i1].y - sp[i0].y, l = std::sqrt(dx * dx + dy * dy);
+        nx[i] = l > 0 ? -dy / l : 0;
+        ny[i] = l > 0 ? dx / l : 0;
+        if (side > 0) { nx[i] = -nx[i]; ny[i] = -ny[i]; }   // positive normal points outward from cup
+    }
+    static const float off[7] = {-1.0f, -0.66f, -0.30f, 0.08f, 0.44f, 0.76f, 1.0f};
+    for (int bnd = 0; bnd < 6; bnd++) {
+        float e0 = off[bnd], e1 = off[bnd + 1], mid = (e0 + e1) * 0.5f;
+        for (int i = 0; i < n; i++) {
+            float mx = (nx[i] + nx[i + 1]) * 0.5f, my = (ny[i] + ny[i + 1]) * 0.5f;
+            // Cylindrical 3D tube normal rotated across ribbon cross-section (with warm metallic bounce so welds never go pitch-black)
+            float tube_nx = std::clamp(mx * mid * 0.72f - 0.16f * (1.0f - std::abs(mid)), -1.0f, 1.0f);
+            float tube_ny = std::clamp(my * mid * 0.72f - 0.24f * (1.0f - mid * mid), -0.9f, 0.9f);
+            uint32_t c0 = metal_col(a, tube_nx, tube_ny, alpha, k_scale);
+            float ax = sp[i].x + nx[i] * sp[i].w * e0, ay = sp[i].y + ny[i] * sp[i].w * e0;
+            float bx = sp[i].x + nx[i] * sp[i].w * e1, by = sp[i].y + ny[i] * sp[i].w * e1;
+            float cx1 = sp[i + 1].x + nx[i + 1] * sp[i + 1].w * e1, cy1 = sp[i + 1].y + ny[i + 1] * sp[i + 1].w * e1;
+            float dx1 = sp[i + 1].x + nx[i + 1] * sp[i + 1].w * e0, dy1 = sp[i + 1].y + ny[i + 1] * sp[i + 1].w * e0;
+            c.quad(ax, ay, bx, by, cx1, cy1, dx1, dy1, c0, c0);
+        }
+    }
+}
+
+void trophy_mesh(TrophyMesh& c, int a, float s, int alpha) {
+    const float pi = 3.14159265f, E = 0.048f, cx = 0.0f;
+    int cols = std::clamp((int)(s * 0.36f), 20, 128);
+    int rows = std::clamp((int)(s * 0.09f), 6, 24);
+    int flutes = s >= 110.0f ? 13 : 0;
+    bool grand_plinth = s >= 180.0f;
+    float y_off = grand_plinth ? -0.055f * s : 0.0f;
+
+    // 1. Classical S-volute scroll handles welded seamlessly into upper shoulder & lower chalice wall,
+    //    with a continuous inward Baroque spiral curl terminating in a spherical boss pearl (system.tim)
+    const float main_handle[9][3] = {
+        {0.235f * s, y_off - 0.298f * s, 0.027f * s},
+        {0.348f * s, y_off - 0.372f * s, 0.029f * s},
+        {0.450f * s, y_off - 0.322f * s, 0.032f * s},
+        {0.468f * s, y_off - 0.214f * s, 0.030f * s},
+        {0.410f * s, y_off - 0.102f * s, 0.026f * s},
+        {0.322f * s, y_off - 0.008f * s, 0.023f * s},
+        {0.232f * s, y_off + 0.034f * s, 0.024f * s},
+        {0.162f * s, y_off + 0.022f * s, 0.022f * s},
+        {0.105f * s, y_off + 0.004f * s, 0.020f * s},
+    };
+    const float inner_volute[6][3] = {
+        {0.245f * s, y_off - 0.236f * s, 0.019f * s},
+        {0.308f * s, y_off - 0.224f * s, 0.020f * s},
+        {0.372f * s, y_off - 0.228f * s, 0.021f * s},
+        {0.398f * s, y_off - 0.264f * s, 0.020f * s},
+        {0.376f * s, y_off - 0.292f * s, 0.019f * s},
+        {0.350f * s, y_off - 0.274f * s, 0.018f * s},
+    };
+    int hsteps = std::clamp((int)(s * 0.07f), 5, 14);
+    for (int side : {-1, 1}) {
+        metal_ribbon_spline(c, a, side, inner_volute, 6, hsteps, alpha, 0.92f);
+        metal_ribbon_spline(c, a, side, main_handle, 9, hsteps, alpha, 1.04f);
+        auto pearl = [&](float px, float py, float pr) {
+            int pn = std::clamp((int)(pr * 1.5f), 8, 22);
+            metal_lathe(c, a, px, py - pr, py + pr,
+                        [&](float t) { float u = 2.0f * t - 1.0f; return pr * std::sqrt(std::max(0.02f, 1.0f - u * u)); },
+                        [&](float t) { return (2.0f * t - 1.0f) * 0.85f; }, pn, std::max(4, pn / 2), alpha, 0.02f, 1.08f);
+        };
+        pearl(side * 0.350f * s, y_off - 0.272f * s, 0.024f * s);
+        pearl(side * 0.214f * s, y_off + 0.028f * s, 0.021f * s);
+    }
+
+    // 2. Optional Grand Polished Black-Onyx & Gold-Plaque Championship Pedestal (s >= 180 showcase screens)
+    if (grand_plinth) {
+        auto onyx_col = [&](float nx, float ny, float k) {
+            nx = std::clamp(nx, -1.0f, 1.0f);
+            float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx));
+            float nl = std::max(0.0f, nx * -0.34f + ny * -0.32f + nz * 0.88f);
+            float sheen = std::pow(nl, 5.0f) * 0.65f + std::pow(nl, 28.0f) * 0.85f;
+            float rim = 0.28f * std::pow(std::max(0.0f, std::abs(nx)), 4.0f);
+            float v = std::clamp((0.08f + sheen + rim) * k, 0.0f, 1.0f);
+            int r = (int)(10 + 135 * v), g = (int)(10 + 132 * v), b = (int)(12 + 138 * v);
+            return rgba(std::min(255, r), std::min(255, g), std::min(255, b), alpha);
+        };
+        auto onyx_lathe = [&](float y0, float y1, auto wf, float ny, int rws, float k) {
+            for (int j = 0; j < rws; j++) {
+                float t0 = (float)j / rws, t1 = (float)(j + 1) / rws;
+                float ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1, wa = wf(t0), wb = wf(t1);
+                for (int i = 0; i < cols; i++) {
+                    float a0 = pi * i / cols, a1 = pi * (i + 1) / cols, am = pi * (i + 0.5f) / cols;
+                    float n0 = -std::cos(a0), n1 = -std::cos(a1), nm = -std::cos(am);
+                    float s0 = std::sin(a0), s1 = std::sin(a1);
+                    uint32_t oc = onyx_col(nm, ny, k);
+                    c.quad(cx + n0 * wa, ya + E * 0.55f * wa * s0, cx + n1 * wa, ya + E * 0.55f * wa * s1,
+                           cx + n1 * wb, yb + E * 0.55f * wb * s1, cx + n0 * wb, yb + E * 0.55f * wb * s0, oc, oc);
+                }
+            }
+        };
+        // Bottom onyx base moulding
+        onyx_lathe(0.522f * s, 0.538f * s, [&](float t) { return (0.296f + 0.010f * t) * s; }, 0.35f, 1, 0.72f);
+        onyx_lathe(0.512f * s, 0.522f * s, [&](float t) { return (0.284f + 0.012f * t) * s; }, -0.68f, 1, 1.15f);
+        // Main polished black-onyx cylinder drum
+        onyx_lathe(0.432f * s, 0.512f * s, [&](float) { return 0.284f * s; }, 0.02f, 4, 1.0f);
+        // Top beveled onyx table receiving the metal plinth
+        onyx_lathe(0.418f * s, 0.432f * s, [&](float t) { return (0.258f + 0.026f * t) * s; }, -0.74f, 2, 1.22f);
+        // Curved brushed-metal championship nameplate wrapped around the front 100 degrees of the onyx drum
+        int i0 = cols * 28 / 100, i1 = cols * 72 / 100;
+        float py0 = 0.450f * s, py1 = 0.494f * s, pw = 0.2865f * s, bdr = 0.0045f * s;
+        for (int i = i0; i < i1; i++) {
+            float a0 = pi * i / cols, a1 = pi * (i + 1) / cols, am = pi * (i + 0.5f) / cols;
+            float n0 = -std::cos(a0), n1 = -std::cos(a1), nm = -std::cos(am);
+            float s0 = std::sin(a0), s1 = std::sin(a1);
+            uint32_t c_plate = metal_col(a, nm, 0.05f, alpha, 0.92f);
+            uint32_t c_rim = metal_col(a, nm, -0.65f, alpha, 1.18f);
+            c.quad(cx + n0 * pw, py0 + E * 0.55f * pw * s0, cx + n1 * pw, py0 + E * 0.55f * pw * s1,
+                   cx + n1 * pw, py1 + E * 0.55f * pw * s1, cx + n0 * pw, py1 + E * 0.55f * pw * s0, c_plate, c_plate);
+            c.quad(cx + n0 * pw, py0 + E * 0.55f * pw * s0, cx + n1 * pw, py0 + E * 0.55f * pw * s1,
+                   cx + n1 * pw, py0 + bdr + E * 0.55f * pw * s1, cx + n0 * pw, py0 + bdr + E * 0.55f * pw * s0, c_rim, c_rim);
+            c.quad(cx + n0 * pw, py1 - bdr + E * 0.55f * pw * s0, cx + n1 * pw, py1 - bdr + E * 0.55f * pw * s1,
+                   cx + n1 * pw, py1 + E * 0.55f * pw * s1, cx + n0 * pw, py1 + E * 0.55f * pw * s0, c_rim, c_rim);
+        }
+    }
+
+    // 3. Heavy stepped metal pedestal plinth & flared bell dome foot (+0.296*s .. +0.476*s + y_off)
+    metal_lathe(c, a, cx, y_off + 0.464f * s, y_off + 0.476f * s,
+                [&](float) { return 0.258f * s; }, [&](float) { return 0.55f; }, cols, 1, alpha, E * 0.5f, 0.64f);
+    metal_lathe(c, a, cx, y_off + 0.432f * s, y_off + 0.464f * s,
+                [&](float) { return 0.250f * s; }, [&](float) { return 0.04f; }, cols, 2, alpha, E * 0.55f, 1.00f);
+    metal_lathe(c, a, cx, y_off + 0.418f * s, y_off + 0.432f * s,
+                [&](float t) { return (0.218f + 0.032f * t) * s; }, [&](float) { return -0.74f; }, cols, 2, alpha, E * 0.6f, 1.14f);
+    metal_lathe(c, a, cx, y_off + 0.402f * s, y_off + 0.418f * s,
+                [&](float t) { return (0.224f - 0.010f * std::sin(t * pi)) * s; }, [&](float) { return 0.60f; }, cols, 2, alpha, E * 0.7f, 0.52f);
+    metal_lathe(c, a, cx, y_off + 0.296f * s, y_off + 0.402f * s,
+                [&](float t) { return (0.088f + 0.138f * std::sin(t * pi * 0.52f)) * s; },
+                [&](float t) { return -0.62f * std::cos(t * pi * 0.52f); }, cols, rows, alpha, E * 0.85f, 1.05f);
+
+    // 4. Muscular turned baluster stem & prominent equatorial torus knop (+0.086*s .. +0.296*s + y_off)
+    metal_lathe(c, a, cx, y_off + 0.232f * s, y_off + 0.296f * s,
+                [&](float t) { return (0.072f - 0.008f * std::sin(t * pi * 0.6f) + 0.020f * t * t) * s; },
+                [&](float t) { return -0.30f * t; }, cols / 2 + 6, std::max(4, rows / 2), alpha, E, 0.90f);
+    metal_lathe(c, a, cx, y_off + 0.144f * s, y_off + 0.232f * s,
+                [&](float t) { return (0.072f + 0.054f * std::sin(t * pi)) * s; },
+                [&](float t) { return -0.80f * std::cos(t * pi); }, cols, std::max(6, rows), alpha, E, 1.10f);
+    metal_lathe(c, a, cx, y_off + 0.086f * s, y_off + 0.144f * s,
+                [&](float t) { return (0.088f - 0.018f * std::sin(t * pi * 0.75f)) * s; },
+                [&](float t) { return 0.42f * (1.0f - t); }, cols / 2 + 6, std::max(4, rows / 2), alpha, E, 0.76f);
+
+    // 5. Lower chalice calyx bead collar (+0.044*s .. +0.086*s + y_off)
+    metal_lathe(c, a, cx, y_off + 0.044f * s, y_off + 0.086f * s,
+                [&](float t) { return (0.118f + 0.016f * std::sin(t * pi) - 0.030f * t) * s; },
+                [&](float t) { return -0.58f * std::cos(t * pi); }, cols, std::max(4, rows / 2), alpha, E, 0.96f);
+
+    // 6. Heavy, full-bodied bellied urn chalice (-0.332*s .. +0.044*s + y_off)
+    metal_lathe(c, a, cx, y_off - 0.332f * s, y_off + 0.044f * s,
+                [&](float t) { return (0.288f + 0.010f * std::sin(t * pi * 0.65f) - 0.170f * std::pow(t, 2.15f)) * s; },
+                [&](float t) { return -0.10f + 0.72f * std::pow(t, 1.65f); },
+                cols, rows * 2, alpha, E, 1.05f, flutes);
+
+    // 7. Crisp under-rim neck shadow crease, projecting heavy rim torus, and recessed burnished crown bevel
+    metal_lathe(c, a, cx, y_off - 0.352f * s, y_off - 0.332f * s,
+                [&](float t) { return (0.294f - 0.010f * std::sin(t * pi)) * s; },
+                [&](float) { return 0.46f; }, cols, 2, alpha, E, 0.68f);
+    metal_lathe(c, a, cx, y_off - 0.404f * s, y_off - 0.352f * s,
+                [&](float t) { return (0.290f + 0.022f * std::sin(t * pi)) * s; },
+                [&](float t) { return -0.76f * std::cos(t * pi); }, cols, std::max(4, rows / 2), alpha, E, 1.12f);
+    metal_lathe(c, a, cx, y_off - 0.470f * s, y_off - 0.404f * s,
+                [&](float t) { return (0.224f + 0.066f * std::sin(t * pi * 0.5f)) * s; },
+                [&](float t) { return -0.45f * (1.0f - t) + 0.18f * t; }, cols, std::max(4, rows / 2), alpha, E * 0.7f, 0.74f);
+    metal_lathe(c, a, cx, y_off - 0.476f * s, y_off - 0.468f * s,
+                [&](float t) { return (0.198f + 0.026f * t) * s; },
+                [&](float) { return -0.78f; }, cols / 2 + 4, 1, alpha, E * 0.5f, 0.94f);
+}
+
 void hd_trophy(FeCanvas& c, int a, float cx, float cy, float s, int alpha = 255) {
     a = std::clamp(a, 0, 4);
-    if (a == 0) alpha = alpha * 110 / 255;
-    // shadow under the foot
-    c.disc(cx, cy + 0.425f * s, 0.30f * s, rgba(0, 0, 0, alpha * 80 / 255), rgba(0, 0, 0, 0));
-    // the cup: the last few built (a screen shows up to eight, fades and grows some)
+    if (a == 0) alpha = alpha * 185 / 255;
+    // Ground contact shadow + warm metallic reflection pool under the plinth
+    c.disc(cx, cy + 0.475f * s, 0.31f * s, rgba(0, 0, 0, alpha * 130 / 255), rgba(0, 0, 0, 0));
+    if (a > 0 && s >= 90.0f) {
+        const Metal& mt = kMetal[a];
+        c.disc(cx, cy + 0.02f * s, 0.46f * s, rgba((int)mt.m[0], (int)mt.m[1], (int)mt.m[2], alpha * 24 / 255),
+               rgba((int)mt.m[0], (int)mt.m[1], (int)mt.m[2], 0));
+    }
     struct Entry { int a, alpha; float s; TrophyMesh m; };
     static std::vector<Entry> cache;
     const TrophyMesh* m = nullptr;
