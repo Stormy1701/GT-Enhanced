@@ -1882,38 +1882,38 @@ float news_tile(FeCanvas& c, float x0, float y0, float x1) {
     if (n > 1 && !focus) fade = std::min(fade, (float)std::clamp(left / 0.3, 0.0, 1.0));
     int fa = (int)(255 * fade);
 
-    float px = x0 + 26 * u, pr = x1 - 26 * u, tw = pr - px;
-    float hy = y0 + 34 * u;
-    float bh = news_picture(c, it.image, px, 0, tw, 118 * u, 0, false);
-    float ty = bh > 0 ? hy + 40 * u + bh + 34 * u : hy + 58 * u;
-    float y1 = ty + (bh > 0 ? 200 : 230) * u;   // clear of the name under the emblem
+    float px = x0 + 22 * u, pr = x1 - 22 * u, tw = pr - px;
+    float hy = y0 + 30 * u;
+    float bh = news_picture(c, it.image, px, 0, tw, 102 * u, 0, false);
+    float ty = bh > 0 ? hy + 36 * u + bh + 30 * u : hy + 52 * u;
+    float y1 = ty + (bh > 0 ? 182 : 208) * u;
 
     // Pure black GT1 amber-wireframe news tile
     c.rect(x0, y0, x1, y1, rgba(0, 0, 0, 242), rgba(0, 0, 0, 246));
     c.box_line(x0, y0, x1, y1, focus ? 2.4f * u : 1.6f * u, focus ? GT_AMBER_HI : GT_AMBER);
-    c.tracked_text("NEWS & ANNOUNCEMENTS", px, hy, 16 * u, 1.8f * u, GT_AMBER, GT_AMBER, -1, 1);
-    news_tabs(c, n, cur, pr, hy, u);
-    c.line(px, hy + 24 * u, pr, hy + 24 * u, 1.5f * u, rgba(90, 90, 90));
+    c.tracked_text("NEWS", px, hy, 15 * u, 2.0f * u, GT_AMBER, GT_AMBER, -1, 1);
+    news_tabs(c, n, cur, pr, hy, 0.94f * u);
+    c.line(px, hy + 22 * u, pr, hy + 22 * u, 1.5f * u, rgba(90, 90, 90));
     if (n > 1 && !focus) {
         float k = (float)std::clamp(ph / 8.0, 0.0, 1.0);
-        if (k > 0) c.rect(px, hy + 22.5f * u, px + tw * k, hy + 25.5f * u, GT_AMBER, GT_AMBER_HI);
+        if (k > 0) c.rect(px, hy + 20.5f * u, px + tw * k, hy + 23.5f * u, GT_AMBER, GT_AMBER_HI);
     }
     if (bh > 0 && fa > 24) {
         c.layer();
-        news_picture(c, it.image, px, hy + 40 * u, tw, 118 * u, news_pic_tint(fa));
+        news_picture(c, it.image, px, hy + 36 * u, tw, 102 * u, news_pic_tint(fa));
     }
 
-    news_chips(c, it, px, ty, u, fa);
-    float hcap = 26 * u, hline = 36 * u;
+    news_chips(c, it, px, ty, 0.90f * u, fa);
+    float hcap = 24 * u, hline = 33 * u;
     std::vector<std::string> head = wrap_lines(c, it.title, hcap, 1, tw, 2);
-    float y = ty + 48 * u;
+    float y = ty + 44 * u;
     for (const std::string& l : head) {
         c.text(l, px, y, hcap, rgba(255, 255, 255, fa), rgba(255, 255, 255, fa), -1, 1);
         y += hline;
     }
-    float scap = 19 * u, sline = 29 * u;
+    float scap = 18 * u, sline = 27 * u;
     y += 4 * u;
-    float foot = y1 - 30 * u;
+    float foot = y1 - 26 * u;
     int lines = (int)((foot - 22 * u - (y - scap * 0.5f)) / sline);
     if (lines > 0 && !it.summary.empty())
         for (const std::string& l : wrap_lines(c, it.summary, scap, 1, tw, lines)) {
@@ -2073,20 +2073,26 @@ void gt_draw_title_logo(FeCanvas& c, float cx, float oy, float S) {
     emit_outline(kGtLogoGBar, sizeof(kGtLogoGBar) / sizeof(kGtLogoGBar[0]), 4.5f * u, GT_BLACK);
     emit_outline(kGtLogoT, sizeof(kGtLogoT) / sizeof(kGtLogoT[0]), 4.5f * u, GT_BLACK);
 
-    // Interlocking "GRAN TURISMO" + "TM" + "THE REAL DRIVING SIMULATOR" nested inside the G-tail cutout
-    float tx0 = ox + 0.360f * S, ty = oy + 0.908f * S, gcap = S * 0.142f;
-    float gw = c.text("GRAN TURISMO", tx0, ty, gcap, WHITE, WHITE, -1, 0, 4.2f * u, 3.0f * u);
-    c.text("TM", tx0 + gw + 14 * u, ty - gcap * 0.36f, S * 0.036f, WHITE, WHITE, -1, 0, 2.0f * u);
-    // Track "THE REAL DRIVING SIMULATOR" cleanly across the exact width of "GRAN TURISMO"
+    // Interlocking "GRAN TURISMO" + "TM" + "THE REAL DRIVING SIMULATOR" nested cleanly inside the G-tail notch:
+    // Fit gcap so "GRAN TURISMO" aligns flush with the right edge of the red T (1.565*S, with "TM" directly
+    // beneath the T's 1.622*S tip, matching title_original.jpg) and keeps clean vertical air above the subtitle.
+    float tx0 = ox + 0.366f * S, max_gw = 1.200f * S;
+    float gcap = S * 0.120f;
+    float probe_w = c.text_w("GRAN TURISMO", gcap, 0);
+    if (probe_w > max_gw && probe_w > 0) gcap *= max_gw / probe_w;
+    float ty = oy + 0.904f * S;
+    float gw = c.text("GRAN TURISMO", tx0, ty, gcap, WHITE, WHITE, -1, 0, 3.6f * u, 2.5f * u);
+    c.text("TM", tx0 + gw + 10 * u, ty - gcap * 0.34f, S * 0.032f, WHITE, WHITE, -1, 0, 1.8f * u);
+    // Track "THE REAL DRIVING SIMULATOR" across the exact measured width of "GRAN TURISMO"
     std::string sub = "THE REAL DRIVING SIMULATOR";
-    float scap = S * 0.044f;
+    float scap = S * 0.037f;
     float raw_w = 0;
     for (char ch : sub) raw_w += ch == ' ' ? scap * 0.42f : c.text_w(std::string(1, ch), scap, 1);
     float trk = std::max(0.5f * u, (gw - raw_w) / std::max<size_t>(1, sub.size() - 1));
-    float pen = tx0, sy = oy + 0.996f * S;
+    float pen = tx0, sy = oy + 1.010f * S;
     for (char ch : sub) {
         float cw = ch == ' ' ? scap * 0.42f : c.text_w(std::string(1, ch), scap, 1);
-        if (ch != ' ') c.text(std::string(1, ch), pen, sy, scap, WHITE, WHITE, -1, 1, 2.8f * u, 2.0f * u);
+        if (ch != ' ') c.text(std::string(1, ch), pen, sy, scap, WHITE, WHITE, -1, 1, 2.4f * u, 1.8f * u);
         pen += cw + trk;
     }
 }
@@ -2097,56 +2103,64 @@ void title_screen(FeCanvas& c) {
     c.rect(0, c.H * 0.52f, c.W, c.H + c.OY, rgba(0, 0, 0, 0), rgba(0, 0, 0, 215));
     float cx = (c.X0 + c.X1) * 0.5f;
 
-    // Flat geometric GT1 emblem + interlocking GRAN TURISMO lockup (title_original.jpg)
-    gt_draw_title_logo(c, cx, 72 * u, 536 * u);
+    // Centered GT1 emblem sized (S = 452*u, half-width = 366*u -> [594..1334] including TM at 1080p) so it sits
+    // cleanly above the highway horizon (y = 66..532) and leaves a full +78*u vertical gutter before the News card.
+    gt_draw_title_logo(c, cx, 66 * u, 452 * u);
 
-    // Authentic 2x2 menu layout + subtle Quit Game underneath
+    // Dynamically measured 2x2 menu layout + Quit Game underneath — guaranteed non-overlapping columns
     int cur = fe_title_quit_chosen() ? 4 : mem_r8(0x8004DACC) & 3;
     if (news_ui::focus || news_ui::reading) cur = -1;
     static const struct { const char* label; int icon; } kItems[5] = {
         {"Arcade Mode", 0}, {"Replay Theater", 2}, {"Simulation Mode", 1}, {"Options", 2}, {"Quit Game", 3}};
-    float colx[2] = {cx - 460 * u, cx + 110 * u}, rowy[3] = {720 * u, 800 * u, 882 * u};
-    float icap = 42 * u;
+    float icap = 40 * u, label_off = 96 * u, col_gutter = 118 * u;
+    float col0_w = label_off + std::max({c.text_w(kItems[0].label, icap, 0),
+                                         c.text_w(kItems[2].label, icap, 0),
+                                         c.text_w(kItems[4].label, icap, 0)});
+    float col1_w = label_off + std::max(c.text_w(kItems[1].label, icap, 0),
+                                        c.text_w(kItems[3].label, icap, 0));
+    float total_w = col0_w + col_gutter + col1_w;
+    float colx[2] = {cx - total_w * 0.5f, cx - total_w * 0.5f + col0_w + col_gutter};
+    float rowy[3] = {694 * u, 784 * u, 874 * u};
     for (int i = 0; i < 5; i++) {
         int col = i & 1, row = i >> 1;
         float x = colx[col], y = rowy[row];
         bool sel = i == cur;
-        int a = sel ? 255 : 130;
+        int a = sel ? 255 : 135;
         if (kItems[i].icon == 2) {
-            chequer(c, x, y - 18 * u, 36 * u, (uint32_t)a);
+            chequer(c, x + 4 * u, y - 17 * u, 34 * u, (uint32_t)a);
         } else if (kItems[i].icon == 3) {
-            // GT1 hollow amber EXIT-style ring icon for Quit Game
-            float r = 18 * u, px = x + 36 * u;
+            // GT1 hollow amber EXIT-style ring icon centered on the left column's icon axis (x + 38*u)
+            float r = 18 * u, px = x + 38 * u;
             c.disc(px, y, r, rgba(0, 0, 0, a), rgba(0, 0, 0, a));
             c.ring(px, y, r, 2.4f * u, sel ? GT_AMBER_HI : GT_AMBER_DIM);
             c.line(px - 6 * u, y, px + 7 * u, y, 2.4f * u, sel ? WHITE : GT_GREY);
             c.quad(px + 10 * u, y, px + 3 * u, y - 6 * u, px + 3 * u, y + 6 * u, px + 10 * u, y,
                    sel ? WHITE : GT_GREY, sel ? WHITE : GT_GREY);
         } else {
-            // Flat GT1 blue / red parallelogram with crisp black outline (dimmed when unselected, bright when selected)
+            // Flat GT1 blue / red parallelogram with crisp black outline
             uint32_t ic = kItems[i].icon == 0
                               ? (sel ? rgba(8, 28, 244) : rgba(10, 22, 118))
                               : (sel ? rgba(214, 14, 18) : rgba(118, 12, 16));
-            c.slant(x - 2 * u, y - 21 * u, x + 78 * u, y + 21 * u, 13 * u, GT_BLACK, GT_BLACK);
-            c.slant(x, y - 19 * u, x + 76 * u, y + 19 * u, 12 * u, ic, ic);
+            c.slant(x - 2 * u, y - 19 * u, x + 68 * u, y + 19 * u, 11 * u, GT_BLACK, GT_BLACK);
+            c.slant(x, y - 17 * u, x + 66 * u, y + 17 * u, 10 * u, ic, ic);
         }
-        uint32_t tc = sel ? WHITE : rgba(138, 142, 150);
-        float tw = c.text(kItems[i].label, x + 98 * u, y, icap, tc, tc, -1, 0, 3.8f * u, 3.0f * u);
+        uint32_t tc = sel ? WHITE : rgba(142, 146, 154);
+        float tw = c.text(kItems[i].label, x + label_off, y, icap, tc, tc, -1, 0, 3.6f * u, 2.8f * u);
         if (sel) {
-            c.line(x + 96 * u, y + 27 * u, x + 98 * u + tw, y + 27 * u, 3.0f * u, GT_AMBER_HI);
+            c.line(x + label_off - 2 * u, y + 26 * u, x + label_off + tw, y + 26 * u, 3.0f * u, GT_AMBER_HI);
         }
     }
 #ifndef GT_HEADLESS_ONLY
     bool news = news_tile_ready();
     if (news && !news_ui::reading) {
         c.layer();
-        news_tile(c, c.X1 - 540 * u, 44 * u, c.X1 - 56 * u);
+        news_tile(c, c.X1 - 512 * u, 44 * u, c.X1 - 44 * u);
         c.layer();
     }
 #endif
     {   // Authentic copyright footer
         std::string cr = "1997, 1998  Sony Computer Entertainment Inc.";
-        float cap = 24 * u, w = c.text_w(cr, cap, 1), r = cap * 0.58f, x0 = cx - (w + 2 * r + 12 * u) * 0.5f, y = c.H - 60 * u;
+        float cap = 23 * u, w = c.text_w(cr, cap, 1), r = cap * 0.58f, x0 = cx - (w + 2 * r + 12 * u) * 0.5f, y = c.H - 56 * u;
         uint32_t col = rgba(224, 224, 228);
         c.ring(x0 + r, y, r, 2.0f * u, col);
         c.text("C", x0 + r, y, cap * 0.62f, col, col, 0, 1);
