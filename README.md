@@ -27,7 +27,25 @@ on the PlayStation. It is one setting away, and one button press brings you back
 
 ---
 
-## What's new in 0.9.3
+## What's new in 0.9.4
+
+- **Jukebox and the European and Japanese race music:** add your European or Japanese disc
+  (either or both) and their race music plays in Enhanced Mode. The new **Jukebox** page picks the
+  music (the game's own, one region, every region, or your own playlist), shuffled or in order, and
+  Cross on a song plays it right there so you can hear it before adding it.
+- **Right-hand drive:** in the cockpit view, Japanese and British cars put you in the right-hand
+  seat. The American cars (Chevrolet and Dodge) stay left-hand drive.
+- **Metric units:** Options > Display > Units shows km/h on the race HUD and kg and cm on every
+  car screen.
+- **Driving and menu controls are separate:** a button can shift in a race and still confirm or go
+  back in the menus. **Driving Controls** and **Menu Controls** replace the Button Mapping page,
+  and any keyboard key can now be bound.
+- **Fixed:** no cars on the Custom Race car page on a new install (the car list is now read in the
+  background at the first start), and Custom Race choosing its opponents from the wrong set of cars.
+- **Stutter reports:** `gtrecomp.log` now records the graphics card, driver, monitor refresh rate,
+  resolution and the race's frame timing, to track down the race stutter some players see.
+
+### 0.9.3
 
 - **Shift on the pad's face buttons:** A shifts up and X shifts down while you drive (they stay
   Cross and Square in menus, pause and replays), and a wheel's paddles shift. The Button Mapping
@@ -175,6 +193,7 @@ be turned on or off on its own.*
 | | Stable braking | `stable_braking` |
 | | Restart in the pause menu | `restart_option` |
 | | Metric units: km/h, kg and cm | `units` |
+| | Jukebox: race music from the European and Japanese discs, or your own playlist | Options > Jukebox |
 | | Autosave | `autosave` |
 | The original game | Preservation Mode: every enhancement off | `original_game=1` |
 | | Preservation+: the original game with HD 16:9 races | `original_game=2` |
@@ -302,6 +321,8 @@ The game's in-car camera (R1 cycles the views) moves to the driver's seat (`inte
 and gets a car interior drawn at output resolution: headliner, A-pillars and door mirror, a
 dashboard whose rev counter and speedometer follow the car, and a steering wheel that turns with
 yours. Race cars get a racing wheel and a roll cage. Looking back shows the rear window.
+Japanese and British cars are right-hand drive, so you sit on the right; the American cars
+(Chevrolet and Dodge) keep the left-hand seat.
 The game's own bumper view is still there: R1 goes cockpit, bumper, then the two chase views.
 
 ![The cockpit view](docs/screenshots/interior.jpg)
@@ -391,6 +412,13 @@ one is off in Preservation Mode.
 - **Units** (`units=metric`, Options > Display): speed in km/h on the race HUD, weights in kg and
   car sizes in cm on every car screen (torque in kgm, engines in cc, as the Japanese release
   shows them). Power stays in HP. `imperial` keeps the US game's mph, lb and inches.
+- **Jukebox** (Options > **Jukebox** and **Music Discs**): the European (SCES-00984) and Japanese
+  (SCPS-10045) releases have different race music from the US game. Add either disc image, or
+  both, on the **Music Discs** page (*Add or Remove Discs* opens the launcher) and their songs
+  play in races and licence tests. **Music** picks Original (the game's own choice), one region,
+  All Regions or My Playlist; **Play Order** is Shuffle or In Order. Every song of every installed
+  disc can go in My Playlist, and Cross on a song plays it on the page first. Only the music is
+  read from those discs; the game itself still runs from your US disc.
 - **Autosave** (`autosave=1`): the save on memory card slot 1 is written as soon as your progress
   changes (a result, buying or selling a car, fitting parts), with a "Progress saved" card. It
   never writes before your save has been loaded, so a new game cannot replace one.
@@ -440,7 +468,8 @@ In the game's own Options, set the controller to analogue to get proportional st
 
 Every setting is on the game's own **Options** screen, in its own layout, page slide and sounds.
 After the game's Configuration 1 and 2 come **Game Settings**, **Display**, **Picture Quality**,
-**Button Mapping** and **Racing Wheel**: press Left / Right past Configuration 2 to reach them.
+**Driving Controls**, **Menu Controls**, **Racing Wheel**, **Jukebox** and **Music Discs**: press
+Left / Right past Configuration 2 to reach them.
 Cross edits a page, Up / Down picks a row, Left / Right changes a value. Changes take effect at
 once (the resolution at the next start) and are saved to `gtrecomp.ini`. Game Settings also has
 vibration, button prompts and **Exit Game**.
