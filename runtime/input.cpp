@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <xinput.h>
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -918,6 +919,21 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     // decoder would add a 29% dead zone of its own on top of this one.
     g_pad_steer_active = true;
     g_pad_steer = lx;
+    // Steer Left / Right (keys, d-pad) steer the car the same way: with the
+    // stick steering, the game's decoder dropped the d-pad bits. Eased to
+    // full lock in ~0.15 s and back faster, not snapped.
+    {
+        static float key_steer = 0;
+        static auto last = std::chrono::steady_clock::now();
+        auto now = std::chrono::steady_clock::now();
+        float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
+        last = now;
+        float want = !driving ? 0.0f : (pressed("g_steer_right") ? 1.0f : 0.0f) - (pressed("g_steer_left") ? 1.0f : 0.0f);
+        float rate = (want == 0.0f || want * key_steer < 0.0f) ? 12.0f : 6.5f;
+        float d = want - key_steer;
+        key_steer += std::clamp(d, -rate * dt, rate * dt);
+        if (std::fabs(key_steer) > std::fabs(g_pad_steer)) g_pad_steer = key_steer;
+    }
     // a wheel steers directly: no dead zone or curve
     if (wheel.connected && std::fabs(wheel.steer) > std::fabs(lx)) lx = wheel.steer;
     // With analog_triggers the right stick goes to the game as it is (for a

@@ -265,9 +265,23 @@ std::string source_label(const std::string& a) {
     return a;
 }
 
-bool bind_cell_used(int act, int col) { return !(col == 1 && kActs[act].kind == ACT_STEER); }
+bool bind_cell_used(int, int) { return true; }
+
+// Steering's Keyboard cell stands for the Steer Left / Steer Right keys (keys
+// have no axis): it shows both and sets both, left then right.
+int act_index(const char* key) {
+    for (int i = 0; i < NACT; i++)
+        if (!strcmp(kActs[i].key, key)) return i;
+    return -1;
+}
+bool steer_keys_cell(int act, int col) { return col == 1 && kActs[act].kind == ACT_STEER; }
 
 std::string bind_text(int act, int col) {
+    if (steer_keys_cell(act, col)) {
+        std::string l = bind_text(act_index("g_steer_left"), 1), r = bind_text(act_index("g_steer_right"), 1);
+        if (l.empty() && r.empty()) return "";
+        return (l.empty() ? "-" : l) + "/" + (r.empty() ? "-" : r);
+    }
     if (col == 2 && kActs[act].kind != ACT_BUTTON) {
         std::string ax = wheel_axis(kActs[act].kind);
         return ax.empty() || ax == "none" ? "" : source_label("wheel." + ax);
@@ -283,6 +297,11 @@ std::string bind_text(int act, int col) {
 void set_spec(int act, const std::string& s) { put("input", kActs[act].key, s); }
 
 void clear_bind(int act, int col) {
+    if (steer_keys_cell(act, col)) {
+        clear_bind(act_index("g_steer_left"), 1);
+        clear_bind(act_index("g_steer_right"), 1);
+        return;
+    }
     if (col == 2 && kActs[act].kind != ACT_BUTTON) { put("wheel", kAxisKey[kActs[act].kind] + 6, "none"); return; }
     auto alts = split_alts(bind_spec(act));
     alts.erase(std::remove_if(alts.begin(), alts.end(), [&](const std::string& a) { return alt_column(a) == col; }), alts.end());
@@ -345,6 +364,7 @@ void reset_binds(ActSet set) {
 constexpr DWORD CAPTURE_MS = 6000;
 struct Capture {
     int act = -1, col = 0;
+    int then = -1;   // Steering's keys: the action captured next (Steer Right)
     DWORD t0 = 0;
     WORD xprev[4] = {};
     BYTE ltprev[4] = {}, rtprev[4] = {};
@@ -363,8 +383,11 @@ bool g_swallow_pending = false;
 uint64_t g_note_until = 0;
 
 void start_capture(int act, int col) {
+    int then = -1;
+    if (steer_keys_cell(act, col)) act = act_index("g_steer_left"), then = act_index("g_steer_right");
     cap = Capture{};
     cap.act = act;
+    cap.then = then;
     cap.col = col;
     cap.t0 = GetTickCount();
     for (DWORD i = 0; i < 4; i++) {
@@ -507,6 +530,11 @@ void poll_capture() {
     if (got.empty()) return;
     int act = cap.act;
     std::string moved = set_bind(act, cap.col, got);
+    if (cap.then >= 0) {   // Steer Left set: now Steer Right (the key held now is not taken again)
+        start_capture(cap.then, cap.col);
+        fe_play_se(SE_OK);
+        return;
+    }
     cap.act = -1;
     g_swallow_pending = true;
     g_note = std::string(kActs[act].label) + ": " + source_label(got);
