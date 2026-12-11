@@ -164,7 +164,7 @@ be turned on or off on its own.*
 | HD presentation | Race HUD redrawn at full resolution | `hud_style` |
 | | Redrawn title, Arcade, Simulation, dealer, tuning, licence and Options screens | `menu_art` |
 | | Cockpit interior for the in-car view | `interior_view` |
-| Controls | Xbox, DualSense and DualShock 4 pads and keyboard, all remappable | Options > Button Mapping |
+| Controls | Xbox, DualSense and DualShock 4 pads and keyboard, all remappable | Options > Driving Controls / Menu Controls |
 | | Gas and brake each on its own analogue trigger | `analog_triggers` |
 | | DualSense adaptive triggers | `trigger_effects` |
 | | Racing wheels with force feedback | Options > Racing Wheel |
@@ -411,9 +411,12 @@ one is off in Preservation Mode.
   through corners that lightens past the grip limit, braking load, hits, kerbs and bumps, and a
   soft lock at the steering lock you set. Each part has its own strength on the **Racing Wheel**
   page, with test pushes to check the direction.
-- **Remapping:** every game action (steering, gas, brake, Shift Up / Down, E-Brake, Change View,
-  Look Back, Pause and the menu buttons) can be bound to pad, keyboard and wheel inputs on the
-  **Button Mapping** page.
+- **Remapping:** driving and the menus have separate bindings, so a button can shift in a race and
+  still confirm or go back in the menus. Every driving action (steering, gas, brake, Shift Up / Down,
+  E-Brake, Reverse, Change View, Look Back, Pause, Steer Left / Right) is set on the **Driving
+  Controls** page and the menu buttons on the **Menu Controls** page, each for pad, keyboard (any
+  key) and wheel. Older settings files are converted once: the driving actions keep their buttons
+  and the menu buttons go back to their defaults.
 - **Shifting:** by default the pad's A shifts up and X shifts down while you drive, and stay Cross
   and Square everywhere else; a wheel's paddles shift too.
 

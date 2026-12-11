@@ -85,31 +85,44 @@ analog_triggers=1        ; gas and brake each on their own analogue trigger / pe
 ;   pad.ls pad.rs pad.dpup pad.dpdown pad.dpleft pad.dpright
 ;   pad.lx pad.ly pad.rx pad.ry (full axes) or pad.lx- pad.lx+ (half axes)
 ;   key.<name>: A-Z 0-9 UP DOWN LEFT RIGHT SPACE ENTER SHIFT CTRL ALT TAB BACKSPACE
-;               INSERT DELETE HOME END PGUP PGDN F1-F12 NUM0-NUM9 COMMA PERIOD ...
+;               INSERT DELETE HOME END PGUP PGDN F1-F24 NUM0-NUM9 COMMA PERIOD ...
+;               or key.VK<n> for any other key (its Windows virtual-key code)
 ;   wheel.b<n> (wheel button n, from 0), wheel.hat_up / _down / _left / _right,
 ;   wheel.<axis> or wheel.<axis>+ / - (x y z rx ry rz s0 s1)
-; Combine alternatives with |. The launcher's Controls page sets these for you.
+; Combine alternatives with |. Options > Driving Controls / Menu Controls set these for you.
+; Driving and the menus have bindings of their own: the driving ones are used
+; only while you drive (the race reads your controls), the menu ones everywhere
+; else (menus, the pause menu, replays). A button can do one thing in each.
 ;
-; --- analog sticks (dualshock mode) ---
+; --- driving ---
 steer=pad.lx             ; left stick X
 steer_y=pad.ly           ; left stick Y
-gas=pad.rt|pad.ry+       ; right stick up (analogue)
-brake=pad.lt|pad.ry-     ; right stick down (analogue)
+gas=pad.rt|pad.ry+|key.Z ; right trigger, right stick up (analogue)
+brake=pad.lt|pad.ry-|key.A
 right_x=pad.rx
 right_y=pad.ry           ; right stick Y as the game sees it (gas / brake above come on top)
 steer_deadzone=0.08
 steer_curve=1.0          ; >1 = finer control near centre
 trigger_deadzone=0.02
+g_steer_left=pad.dpleft|key.LEFT|wheel.hat_left
+g_steer_right=pad.dpright|key.RIGHT|wheel.hat_right
+g_shift_up=pad.a|key.R|wheel.b4     ; a wheel's paddles
+g_shift_down=pad.x|key.E|wheel.b5
+g_ebrake=pad.b|key.X|wheel.b2
+g_reverse=pad.y|key.S|wheel.b3
+g_view=pad.rb|key.W|wheel.b6
+g_look_back=pad.lb|key.Q|wheel.b7
+g_pause=pad.start|key.ENTER|wheel.b9
 ;
-; --- buttons ---
-d_cross=pad.a|key.Z|wheel.b0
+; --- menus (as the PlayStation's buttons) ---
+d_cross=pad.a|key.Z|wheel.b0       ; confirm
 d_circle=pad.b|key.X|wheel.b2
 d_square=pad.x|key.A|wheel.b1
-d_triangle=pad.y|key.S|wheel.b3
-d_l1=pad.lb|key.Q|wheel.b7          ; look back
-d_r1=pad.rb|key.W|wheel.b6          ; change view
-d_l2=pad.x|key.E|wheel.b5           ; shift down, shift up: a wheel's paddles; the pad's A / X
-d_r2=pad.a|key.R|wheel.b4           ; shift while driving and are Cross / Square everywhere else
+d_triangle=pad.y|key.S|wheel.b3    ; back
+d_l1=pad.lb|key.Q|wheel.b7
+d_r1=pad.rb|key.W|wheel.b6
+d_l2=pad.lt|key.E|wheel.b5
+d_r2=pad.rt|key.R|wheel.b4
 d_l3=pad.ls|wheel.b11
 d_r3=pad.rs|wheel.b10
 d_select=pad.back|key.BACKSPACE|wheel.b8
@@ -192,7 +205,12 @@ const struct KeyName { const char* name; int vk; } kKeys[] = {
     {"NUMPLUS", VK_ADD}, {"NUMMINUS", VK_SUBTRACT}, {"NUMMULT", VK_MULTIPLY}, {"NUMDIV", VK_DIVIDE},
     {"NUMDOT", VK_DECIMAL}, {"COMMA", VK_OEM_COMMA}, {"PERIOD", VK_OEM_PERIOD}, {"MINUS", VK_OEM_MINUS},
     {"EQUALS", VK_OEM_PLUS}, {"SEMICOLON", VK_OEM_1}, {"SLASH", VK_OEM_2}, {"GRAVE", VK_OEM_3},
-    {"LBRACKET", VK_OEM_4}, {"BACKSLASH", VK_OEM_5}, {"RBRACKET", VK_OEM_6}, {"QUOTE", VK_OEM_7}};
+    {"LBRACKET", VK_OEM_4}, {"BACKSLASH", VK_OEM_5}, {"RBRACKET", VK_OEM_6}, {"QUOTE", VK_OEM_7},
+    {"OEM8", VK_OEM_8}, {"OEM102", VK_OEM_102}, {"PAUSE", VK_PAUSE}, {"SCROLLLOCK", VK_SCROLL},
+    {"NUMLOCK", VK_NUMLOCK}, {"PRINTSCREEN", VK_SNAPSHOT}, {"LWIN", VK_LWIN}, {"RWIN", VK_RWIN},
+    {"APPS", VK_APPS}, {"CLEAR", VK_CLEAR},
+    {"F13", VK_F13}, {"F14", VK_F14}, {"F15", VK_F15}, {"F16", VK_F16}, {"F17", VK_F17}, {"F18", VK_F18},
+    {"F19", VK_F19}, {"F20", VK_F20}, {"F21", VK_F21}, {"F22", VK_F22}, {"F23", VK_F23}, {"F24", VK_F24}};
 
 // wheel.b<n>, wheel.hat_<dir>, wheel.<axis>[+-]
 float wheel_source(const std::string& n) {
@@ -224,6 +242,11 @@ int vk_from_name(const std::string& n) {
     if (n.size() == 1 && ((n[0] >= 'A' && n[0] <= 'Z') || (n[0] >= '0' && n[0] <= '9'))) return n[0];
     for (const KeyName& k : kKeys)
         if (n == k.name) return k.vk;
+    // any other key by its virtual-key code (layout keys with no name above)
+    if (n.size() > 2 && n.compare(0, 2, "VK") == 0 && isdigit((unsigned char)n[2])) {
+        int vk = atoi(n.c_str() + 2);
+        return vk > 6 && vk < 256 ? vk : 0;
+    }
     return 0;
 }
 
@@ -302,12 +325,14 @@ uint8_t to_byte(float v) { return (uint8_t)std::clamp((int)std::lround(v * 255.0
 }  // namespace
 
 void config_original_game(int mode);
+std::string config_default(const std::string& key);
 static bool mode_base_set;   // config_original_game has the ini's own values
 void config_load(const std::string& path) {
     mode_base_set = false;
     std::istringstream def(kDefaultIni);
     parse_ini(def);
     std::ifstream in(path);
+    bool split_binds = true;   // the file has driving bindings of its own
     if (in) {
         std::stringstream ss;
         ss << in.rdbuf();
@@ -315,6 +340,11 @@ void config_load(const std::string& path) {
         std::string text = ss.str();
         std::istringstream user(text);
         parse_ini(user);
+        std::istringstream probe(text);
+        std::string l;
+        split_binds = false;
+        while (std::getline(probe, l))
+            if (l.find("g_shift_up") != std::string::npos && l.find('=') != std::string::npos) split_binds = true;
     }
     else {
         std::ofstream out(path);
@@ -355,6 +385,51 @@ void config_load(const std::string& path) {
                 cfg[std::string("input.") + s[0]] = s[2];
                 config_set(path, "input", s[0], s[2]);
             }
+        }
+    }
+    // Files from before driving and the menus had bindings of their own: one
+    // set made both, so a button moved to a driving action left its menu
+    // button (B on Shift Down: no Back). The driving actions take the old
+    // buttons (gas / brake also the old Cross / Square keys), the menus go
+    // back to their defaults, and the file is rewritten.
+    if (!split_binds) {
+        bool config_set(const std::string&, const std::string&, const std::string&, const std::string&);
+        std::vector<std::pair<std::string, std::string>> out;
+        static const char* const kMove[][2] = {
+            {"g_shift_up", "d_r2"}, {"g_shift_down", "d_l2"}, {"g_ebrake", "d_circle"}, {"g_reverse", "d_triangle"},
+            {"g_view", "d_r1"}, {"g_look_back", "d_l1"}, {"g_pause", "d_start"}, {"g_steer_left", "d_left"},
+            {"g_steer_right", "d_right"}};
+        for (auto& m : kMove) out.push_back({m[0], get(std::string("input.") + m[1])});
+        auto alts_of = [](const std::string& key) {
+            std::vector<std::string> v;
+            std::string spec = get("input." + key);
+            size_t p = 0;
+            while (p <= spec.size()) {
+                size_t e = spec.find('|', p);
+                std::string a = spec.substr(p, e == std::string::npos ? std::string::npos : e - p);
+                size_t l = a.find_first_not_of(" \t"), r = a.find_last_not_of(" \t");
+                if (l != std::string::npos) v.push_back(a.substr(l, r - l + 1));
+                if (e == std::string::npos) break;
+                p = e + 1;
+            }
+            return v;
+        };
+        // while driving the old Cross / Square were gas / brake, less what they shared with the shifts
+        static const char* const kPedal[][3] = {{"gas", "d_cross", "d_r2"}, {"brake", "d_square", "d_l2"}};
+        for (auto& pd : kPedal) {
+            auto have = alts_of(pd[0]), shared = alts_of(pd[2]);
+            std::string spec = get(std::string("input.") + pd[0]);
+            for (const std::string& a : alts_of(pd[1]))
+                if (a.rfind("pad.", 0) != 0 && std::find(have.begin(), have.end(), a) == have.end() &&
+                    std::find(shared.begin(), shared.end(), a) == shared.end())
+                    spec += (spec.empty() ? "" : "|") + a;
+            out.push_back({pd[0], spec});
+        }
+        for (auto& kv : std::vector<std::pair<std::string, std::string>>(cfg.begin(), cfg.end()))
+            if (kv.first.rfind("input.d_", 0) == 0) out.push_back({kv.first.substr(6), config_default(kv.first)});
+        for (auto& o : out) {
+            cfg["input." + o.first] = o.second;
+            config_set(path, "input", o.first, o.second);
         }
     }
     g_cfg.disc_path = get("game.disc");
@@ -495,7 +570,10 @@ std::string input_key_name(int vk) {
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, (char)vk);
     for (const KeyName& k : kKeys)
         if (k.vk == vk) return k.name;
-    return "";
+    // mouse buttons and the left / right copies of Shift, Ctrl and Alt (the
+    // plain ones come first) are not keys to bind
+    if (vk <= 6 || (vk >= VK_LSHIFT && vk <= VK_RMENU) || vk == VK_PROCESSKEY || vk == VK_PACKET || vk >= 255) return "";
+    return "VK" + std::to_string(vk);
 }
 std::string config_str(const char* key, const char* def) { return get(key, def); }
 
@@ -762,22 +840,33 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     XINPUT_GAMEPAD saved = xs.Gamepad;
     xs.Gamepad.wButtons &= (WORD)~held_mask;
     struct Restore { XINPUT_GAMEPAD& d; XINPUT_GAMEPAD v; ~Restore() { d = v; } } restore{xs.Gamepad, saved};
-    static const char* names[16] = {"d_select", "d_l3", "d_r3", "d_start", "d_up", "d_right", "d_down", "d_left",
-                                    "d_l2", "d_r2", "d_l1", "d_r1", "d_triangle", "d_circle", "d_cross", "d_square"};
-    // A button both shifts (R2 / L2) and is Cross / Square (by default the
-    // pad's A and X): while the player drives it only shifts, elsewhere (menus,
-    // the pause menu, replays) it is only Cross / Square.
+    // Driving and the menus have bindings of their own: while the player
+    // drives (the race reads their controls) the g_* actions make the game's
+    // buttons (its default controller configuration: R2 / L2 shift, Circle
+    // the hand brake, Triangle reverse, R1 the view, L1 a look back, Start
+    // pause, the d-pad steers; gas and brake below), elsewhere (menus, the
+    // pause menu, replays) the d_* PlayStation buttons do, so a button can
+    // shift in a race and still confirm or go back in the menus.
+    static const char* menu_names[16] = {"d_select", "d_l3", "d_r3", "d_start", "d_up", "d_right", "d_down", "d_left",
+                                         "d_l2", "d_r2", "d_l1", "d_r1", "d_triangle", "d_circle", "d_cross", "d_square"};
+    static const char* drive_names[16] = {nullptr, nullptr, nullptr, "g_pause", nullptr, "g_steer_right", nullptr,
+                                          "g_steer_left", "g_shift_down", "g_shift_up", "g_look_back", "g_view",
+                                          "g_reverse", "g_ebrake", nullptr, nullptr};
     extern bool gt_player_driving();   // gt_controls.cpp
     bool driving = gt_player_driving();
-    uint16_t btn = 0xFFFF;
-    for (int bit = 0; bit < 16; bit++) {
-        const char* other = nullptr;
-        if (driving && bit == 14) other = "d_r2";        // Cross
-        else if (driving && bit == 15) other = "d_l2";   // Square
-        else if (!driving && bit == 9) other = "d_cross";
-        else if (!driving && bit == 8) other = "d_square";
-        if (std::fabs(binding(names[bit], other)) >= 0.5f) btn &= (uint16_t)~(1u << bit);
-    }
+    const char* const* names = driving ? drive_names : menu_names;
+    uint16_t down = 0;
+    for (int bit = 0; bit < 16; bit++)
+        if (names[bit] && pressed(names[bit])) down |= (uint16_t)(1u << bit);
+    // A button held as the player starts or stops driving does nothing until
+    // it is let go (the shift button held over the line does not confirm the
+    // results screen).
+    static bool was_driving = false;
+    static uint16_t carried = 0;
+    if (driving != was_driving) carried = down, was_driving = driving;
+    carried &= down;
+    down &= (uint16_t)~carried;
+    uint16_t btn = (uint16_t)~down;
     // In menus the left stick also moves the cursor.
     bool analog = get("input.controller", "dualshock") != "digital";
     out[0] = 0x00;
@@ -794,6 +883,11 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     float brake = std::max(trig(binding("brake")), pedals ? wheel.brake : 0.0f);
     g_trig_gas = g_cfg.analog_triggers ? gas : 0.0f;
     g_trig_brake = g_cfg.analog_triggers ? brake : 0.0f;
+    // without analog triggers gas / brake are the game's Cross / Square while driving
+    if (driving && !g_cfg.analog_triggers) {
+        if (gas >= 0.5f) out[3] &= (uint8_t)~0x40;
+        if (brake >= 0.5f) out[3] &= (uint8_t)~0x80;
+    }
     extern bool g_wheel_active;   // gt_controls.cpp: the wheel steers the car directly
     extern float g_wheel_steer;
     g_wheel_active = pedals;

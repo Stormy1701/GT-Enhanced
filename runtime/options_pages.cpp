@@ -132,36 +132,49 @@ std::string b01(bool v) { return v ? "1" : "0"; }
 // shows the alternatives in three columns by source, and a capture replaces
 // one column's. The analogue actions' wheel column is the [wheel] axis.
 //
-// The page names each PlayStation button by what the game does with it. In
-// a race the player's controller configuration (0x800CB7B2, read by the
-// decoder 0x80028C10) gives, by default: Cross gas, Square brake, R2 / L2
-// shift up / down, Circle the hand brake, Triangle reverse, R1 the view,
-// L1 a look back; 0x80020BDC turns those bits into the car's controls. In
-// the menus Cross confirms and Triangle goes back. L3 / R3 do nothing in the
-// game and are kept off the page (still reset, and a button moved to another
-// action still leaves them).
+// Driving and the menus each have their own bindings (input.cpp
+// input_pad_report): the driving actions (g_*, and the analogue steer / gas /
+// brake) are used only while the player drives, the menu ones (d_*, the
+// PlayStation's buttons) everywhere else, so a button may be in both sets.
+// Within one set a source is on one action: taking it moves it, and the
+// action it left takes the one it had (a swap), so no action is left with
+// nothing. In a race the driving buttons make the game's default controller
+// configuration (0x800CB7B2, read by the decoder 0x80028C10): R2 / L2 shift
+// up / down, Circle the hand brake, Triangle reverse, R1 the view, L1 a look
+// back; 0x80020BDC turns those bits into the car's controls. L3 / R3 do
+// nothing in the game and are kept off the page (still reset).
 enum ActKind { ACT_BUTTON, ACT_STEER, ACT_GAS, ACT_BRAKE };
-struct Act { const char* key; const char* label; ActKind kind; bool shown = true; };
+enum ActSet { SET_DRIVE, SET_MENU };
+struct Act { const char* key; const char* label; ActKind kind; ActSet set; bool shown = true; };
 const Act kActs[] = {
-    {"steer", "Steering", ACT_STEER},
-    {"gas", "Gas", ACT_GAS},
-    {"brake", "Brake", ACT_BRAKE},
-    {"d_r2", "Shift Up", ACT_BUTTON},
-    {"d_l2", "Shift Down", ACT_BUTTON},
-    {"d_circle", "E-Brake", ACT_BUTTON},
-    {"d_triangle", "Reverse / Back", ACT_BUTTON},
-    {"d_r1", "Change View", ACT_BUTTON},
-    {"d_l1", "Look Back", ACT_BUTTON},
-    {"d_start", "Pause", ACT_BUTTON},
-    {"d_cross", "Gas / Confirm", ACT_BUTTON},
-    {"d_square", "Brake Button", ACT_BUTTON},
-    {"d_up", "Menu Up", ACT_BUTTON},
-    {"d_down", "Menu Down", ACT_BUTTON},
-    {"d_left", "Menu Left", ACT_BUTTON},
-    {"d_right", "Menu Right", ACT_BUTTON},
-    {"d_select", "Select", ACT_BUTTON},
-    {"d_l3", "L3", ACT_BUTTON, false},
-    {"d_r3", "R3", ACT_BUTTON, false},
+    {"steer", "Steering", ACT_STEER, SET_DRIVE},
+    {"gas", "Gas", ACT_GAS, SET_DRIVE},
+    {"brake", "Brake", ACT_BRAKE, SET_DRIVE},
+    {"g_shift_up", "Shift Up", ACT_BUTTON, SET_DRIVE},
+    {"g_shift_down", "Shift Down", ACT_BUTTON, SET_DRIVE},
+    {"g_ebrake", "E-Brake", ACT_BUTTON, SET_DRIVE},
+    {"g_reverse", "Reverse", ACT_BUTTON, SET_DRIVE},
+    {"g_view", "Change View", ACT_BUTTON, SET_DRIVE},
+    {"g_look_back", "Look Back", ACT_BUTTON, SET_DRIVE},
+    {"g_pause", "Pause", ACT_BUTTON, SET_DRIVE},
+    {"g_steer_left", "Steer Left", ACT_BUTTON, SET_DRIVE},
+    {"g_steer_right", "Steer Right", ACT_BUTTON, SET_DRIVE},
+    {"d_cross", "Cross / Confirm", ACT_BUTTON, SET_MENU},
+    {"d_triangle", "Triangle / Back", ACT_BUTTON, SET_MENU},
+    {"d_circle", "Circle", ACT_BUTTON, SET_MENU},
+    {"d_square", "Square", ACT_BUTTON, SET_MENU},
+    {"d_up", "Up", ACT_BUTTON, SET_MENU},
+    {"d_down", "Down", ACT_BUTTON, SET_MENU},
+    {"d_left", "Left", ACT_BUTTON, SET_MENU},
+    {"d_right", "Right", ACT_BUTTON, SET_MENU},
+    {"d_start", "Start", ACT_BUTTON, SET_MENU},
+    {"d_select", "Select", ACT_BUTTON, SET_MENU},
+    {"d_l1", "L1", ACT_BUTTON, SET_MENU},
+    {"d_r1", "R1", ACT_BUTTON, SET_MENU},
+    {"d_l2", "L2", ACT_BUTTON, SET_MENU},
+    {"d_r2", "R2", ACT_BUTTON, SET_MENU},
+    {"d_l3", "L3", ACT_BUTTON, SET_MENU, false},
+    {"d_r3", "R3", ACT_BUTTON, SET_MENU, false},
 };
 constexpr int NACT = (int)(sizeof kActs / sizeof kActs[0]);
 const char* const kAxisKey[4] = {nullptr, "wheel.steer_axis", "wheel.gas_axis", "wheel.brake_axis"};
@@ -210,7 +223,26 @@ std::string source_label(const std::string& a) {
     }
     if (a.rfind("key.", 0) == 0) {
         std::string k = a.substr(4);
-        if (k.rfind("NUM", 0) == 0 && k.size() > 3) return "Num " + k.substr(3);
+        // a key with no name of ours: Windows' name for it on this layout
+        // (the UI font is ASCII, so else its code)
+        if (k == "OEM8" || k == "OEM102" || (k.size() > 2 && k.compare(0, 2, "VK") == 0 && isdigit((unsigned char)k[2]))) {
+            int vk = k == "OEM8" ? VK_OEM_8 : k == "OEM102" ? VK_OEM_102 : atoi(k.c_str() + 2);
+            char nm[64] = {};
+            LONG sc = (LONG)MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC);
+            bool ok = sc && GetKeyNameTextA(sc << 16, nm, sizeof nm) > 0;
+            for (char* q = nm; ok && *q; q++) ok = (unsigned char)*q >= 32 && (unsigned char)*q < 127;
+            if (ok) {
+                std::string n = nm;
+                for (size_t i = 1; i < n.size(); i++) n[i] = (char)tolower((unsigned char)n[i]);
+                return n.size() == 1 ? "Key " + n : n;
+            }
+            return "Key " + std::to_string(vk);
+        }
+        if (k.rfind("NUM", 0) == 0 && k.size() > 3) {
+            std::string n = k.substr(3);
+            for (size_t i = 1; i < n.size(); i++) n[i] = (char)tolower((unsigned char)n[i]);
+            return "Num " + n;
+        }
         for (size_t i = 1; i < k.size(); i++) k[i] = (char)tolower((unsigned char)k[i]);
         return k;
     }
@@ -257,8 +289,10 @@ void clear_bind(int act, int col) {
     set_spec(act, join_alts(alts));
 }
 
-// A new source for one cell. Buttons move: the source leaves any other button
-// action that had it; the action it left comes back ("" none).
+// A new source for one cell. It leaves any other action of the same set
+// (driving or menus) that had it; a button action it left takes this
+// action's old source(s) in that column (a swap). Returns what happened to
+// the other action ("" nothing).
 std::string set_bind(int act, int col, const std::string& src) {
     std::string moved;
     if (col == 2 && kActs[act].kind != ACT_BUTTON) {
@@ -268,31 +302,39 @@ std::string set_bind(int act, int col, const std::string& src) {
         return moved;
     }
     auto alts = split_alts(bind_spec(act));
+    std::vector<std::string> old;
+    for (auto& a : alts)
+        if (alt_column(a) == col && a != src) old.push_back(a);
     alts.erase(std::remove_if(alts.begin(), alts.end(), [&](const std::string& a) { return alt_column(a) == col; }), alts.end());
     alts.push_back(src);
     set_spec(act, join_alts(alts));
-    // Shift Up / Gas-Confirm and Shift Down / Brake Button may share a button:
-    // the pad layer gives it the shift while driving, the other elsewhere.
-    auto shares = [](int a, int b) {
-        auto is = [](int i, const char* k) { return strcmp(kActs[i].key, k) == 0; };
-        return (is(a, "d_r2") && is(b, "d_cross")) || (is(a, "d_cross") && is(b, "d_r2")) ||
-               (is(a, "d_l2") && is(b, "d_square")) || (is(a, "d_square") && is(b, "d_l2"));
-    };
-    if (kActs[act].kind == ACT_BUTTON)
-        for (int i = 0; i < NACT; i++) {
-            if (i == act || kActs[i].kind != ACT_BUTTON || shares(act, i)) continue;
-            auto o = split_alts(bind_spec(i));
-            auto it = std::find(o.begin(), o.end(), src);
-            if (it == o.end()) continue;
-            o.erase(it);
-            set_spec(i, join_alts(o));
-            moved = kActs[i].label;
+    for (int i = 0; i < NACT; i++) {
+        if (i == act || kActs[i].set != kActs[act].set || kActs[i].kind == ACT_STEER) continue;
+        auto o = split_alts(bind_spec(i));
+        auto it = std::find(o.begin(), o.end(), src);
+        if (it == o.end()) continue;
+        o.erase(it);
+        bool swap = kActs[i].kind == ACT_BUTTON && kActs[act].kind == ACT_BUTTON && !old.empty();
+        if (swap)
+            for (auto& a : old)
+                if (std::find(o.begin(), o.end(), a) == o.end()) o.push_back(a);
+        set_spec(i, join_alts(o));
+        std::string l = kActs[i].label;
+        if (swap) {
+            std::string give;
+            for (auto& a : old) give += (give.empty() ? "" : ", ") + source_label(a);
+            moved = l + " is now " + give;
+        } else {
+            moved = "no longer on " + l;
         }
+    }
     return moved;
 }
 
-void reset_binds() {
-    for (int i = 0; i < NACT; i++) set_spec(i, config_default(std::string("input.") + kActs[i].key));
+void reset_binds(ActSet set) {
+    for (int i = 0; i < NACT; i++)
+        if (kActs[i].set == set) set_spec(i, config_default(std::string("input.") + kActs[i].key));
+    if (set != SET_DRIVE) return;
     for (int k = 1; k < 4; k++) put("wheel", kAxisKey[k] + 6, config_default(kAxisKey[k]));
     for (int n = 0; n < 64; n++)   // older files' wheel button table
         if (!config_str(("wheel.button_" + std::to_string(n)).c_str(), "").empty())
@@ -314,6 +356,10 @@ struct Capture {
     bool keys[256] = {};
 } cap;
 std::string g_note;          // a line for the help strip after a capture ("Cross: A")
+// A capture ended: the buttons still held then (the one just captured) are
+// not presses on the page until let go. A captured A is also Cross and X
+// Square in the menus: they started the capture again / cleared the cell.
+bool g_swallow_pending = false;
 uint64_t g_note_until = 0;
 
 void start_capture(int act, int col) {
@@ -453,6 +499,7 @@ void poll_capture() {
         g_note = esc ? "Unchanged." : "Nothing was pressed: unchanged.";
         g_note_until = vblank() + 180;
         cap.act = -1;
+        g_swallow_pending = true;
         fe_play_se(SE_CANCEL);
         return;
     }
@@ -461,8 +508,9 @@ void poll_capture() {
     int act = cap.act;
     std::string moved = set_bind(act, cap.col, got);
     cap.act = -1;
+    g_swallow_pending = true;
     g_note = std::string(kActs[act].label) + ": " + source_label(got);
-    if (!moved.empty()) g_note += "  (no longer on " + moved + ")";
+    if (!moved.empty()) g_note += "  (" + moved + ")";
     g_note_until = vblank() + 240;
     fe_play_se(SE_OK);
 }
@@ -681,19 +729,31 @@ void build_pages() {
                                 })));
         g_pages.push_back(std::move(p));
     }
-    {   // ---- button mapping
-        Page p{"Button Mapping", "Controller, keyboard and racing wheel."};
+    // ---- button mapping: driving and the menus apart
+    for (ActSet set : {SET_DRIVE, SET_MENU}) {
+        Page p = set == SET_DRIVE
+                     ? Page{"Driving Controls", "Used while you drive. The menus keep their own buttons."}
+                     : Page{"Menu Controls", "Menus, the pause menu and replays. Driving has its own buttons."};
         p.pinned = 1;
         p.rows.push_back(Row{COLS, "", ""});
         for (int i = 0; i < NACT; i++) {
-            if (!kActs[i].shown) continue;
+            if (!kActs[i].shown || kActs[i].set != set) continue;
             Row r{BIND, kActs[i].label, ""};
             r.bind = i;
             p.rows.push_back(r);
         }
-        Row reset{ACTION, "Reset to Defaults", "Every action back to its default buttons, keys and wheel inputs."};
+        Row reset{ACTION, "Reset to Defaults",
+                  set == SET_DRIVE ? "Every driving action back to its default buttons, keys and wheel inputs."
+                                   : "Every menu button back to its default buttons, keys and wheel inputs."};
         reset.value = [] { return std::string(); };
-        reset.act = [](int d) { if (d == 0) { reset_binds(); g_note = "Every binding is back to its default."; g_note_until = vblank() + 240; } };
+        reset.act = [set](int d) {
+            if (d == 0) {
+                reset_binds(set);
+                g_note = set == SET_DRIVE ? "Every driving binding is back to its default."
+                                          : "Every menu binding is back to its default.";
+                g_note_until = vblank() + 240;
+            }
+        };
         p.rows.push_back(reset);
         g_pages.push_back(std::move(p));
     }
@@ -949,6 +1009,10 @@ void change(Row& r, int d) {
 
 // One vblank of the pad while the Options screen is up (pressed bits).
 void navigate(uint16_t held) {
+    static uint16_t swallow = 0;
+    if (g_swallow_pending) swallow = held, g_swallow_pending = false;
+    swallow &= held;
+    held &= (uint16_t)~swallow;
     uint16_t edge = held & ~g_prev;
     g_prev = held;
     // directions repeat while held

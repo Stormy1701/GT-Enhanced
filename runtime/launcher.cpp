@@ -563,7 +563,7 @@ void paint_update_box() {
         // where the settings went
         text(L"Every setting is on the game's Options screen.", f_bodyb, Rf(b.left, b.top, b.right, b.top + 22), C::LIT);
         text(L"On the title screen choose Options, then press Left or Right past the game's own pages: Game "
-             L"Settings, Display, Picture Quality, Button Mapping, Racing Wheel, Jukebox and Music Discs follow them.",
+             L"Settings, Display, Picture Quality, Driving Controls, Menu Controls, Racing Wheel, Jukebox and Music Discs follow them.",
              f_body, Rf(b.left, b.top + 28, b.right, b.top + 80), C::TEXT, LEFT, true);
         text(L"This window only comes back to choose another disc image or to offer an update.",
              f_hint, Rf(b.left, b.top + 84, b.right, b.bottom + 8), C::DIM, LEFT, true);
