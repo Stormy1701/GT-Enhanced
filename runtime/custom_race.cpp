@@ -992,6 +992,15 @@ bool gt_player_race_car() {
     return id > 0 && id < (int)g_cars.size() && g_cars[(size_t)id].race && g_cars[(size_t)id].offered;
 }
 
+// The player's car in GTMAIN is left-hand drive: Chevrolet (ids 48..57) and
+// Dodge (58..64, the Vipers and the concept car). Japanese and British cars
+// sit the driver on the right.
+bool gt_player_lhd() {
+    if (strcmp(module(), "gtmain") != 0) return false;
+    int id = mem_r16(SETUP + 6);
+    return id >= 48 && id <= 64;
+}
+
 // ---- the Custom Race screen (windowed build) ----------------------------------
 
 bool custom_race_starting() { return g_phase == START || g_phase == PRESSING; }

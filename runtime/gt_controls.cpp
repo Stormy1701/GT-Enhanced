@@ -293,7 +293,9 @@ extern "C" void hook_race_camera(CPU* c, RecompFunc orig) {
     for (int k = 0; k < 3; k++) saved[k] = mem_r32(CAM_OFFSETS + 4 * k);
     // looking back the eye moves to the car's centre line, so the rear window is square on
     look_back = (int8_t)mem_r8(view + 255) != 0;
-    mem_w32(CAM_OFFSETS + 0, (uint32_t)(int32_t)((look_back ? 0.0f : g_cfg.interior_x) * 65536.0f));
+    // interior_x is the left-hand drive seat; right-hand drive cars mirror it
+    float seat_x = gt_player_lhd() ? g_cfg.interior_x : -g_cfg.interior_x;
+    mem_w32(CAM_OFFSETS + 0, (uint32_t)(int32_t)((look_back ? 0.0f : seat_x) * 65536.0f));
     mem_w32(CAM_OFFSETS + 4, (uint32_t)(int32_t)(g_cfg.interior_y * 65536.0f));
     mem_w32(CAM_OFFSETS + 8, (uint32_t)(int32_t)(g_cfg.interior_z * 65536.0f));
     orig(c);

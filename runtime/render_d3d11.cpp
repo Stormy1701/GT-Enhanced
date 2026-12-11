@@ -2976,7 +2976,39 @@ public:
         }
     }
 
+    // Mirror items [from, to) left to right about x = axis (a right-hand drive
+    // interior from the left-hand drive drawing). Quads keep their colour pairs
+    // (corners 0,1 and 2,3) with the winding put back; strokes run backwards.
+    static void mirror_items(std::vector<UiItem>& out, size_t from, size_t to, float axis) {
+        auto m = [&](float x) { return 2.0f * axis - x; };
+        for (size_t i = from; i < to; i++) {
+            UiItem& it = out[i];
+            it.x0 = m(it.x0);
+            it.x1 = m(it.x1);
+            if (it.kind == UiItem::RECT || it.kind == UiItem::RRECT) std::swap(it.x0, it.x1);
+            for (size_t k = 0; k < it.pts.size(); k += 2) it.pts[k] = m(it.pts[k]);
+            if (it.kind == UiItem::QUAD || it.kind == UiItem::MESH) {
+                for (size_t q = 0; q + 8 <= it.pts.size(); q += 8) {
+                    float* p = &it.pts[q];
+                    std::swap(p[0], p[2]); std::swap(p[1], p[3]);
+                    std::swap(p[4], p[6]); std::swap(p[5], p[7]);
+                }
+            } else if (it.kind == UiItem::STROKE) {
+                size_t n = it.pts.size() / 2;
+                for (size_t a = 0, b = n ? n - 1 : 0; a < b; a++, b--) {
+                    std::swap(it.pts[2 * a], it.pts[2 * b]);
+                    std::swap(it.pts[2 * a + 1], it.pts[2 * b + 1]);
+                }
+            }
+        }
+    }
+
     void build_cockpit(std::vector<UiItem>& out, float X, float Y, float W, float H, float steer, const CarTelemetry& tel) {
+        // Drawn as a left-hand drive car; right-hand drive (Japanese, British
+        // makers) mirrors all but the centred binnacle and steering wheel.
+        const bool rhd = !gt_player_lhd();
+        const size_t first = out.size();
+        size_t gauges0 = first, gauges1 = first;
         auto px = [&](float u) { return X + u * W; };
         auto py = [&](float v) { return Y + v * H; };
         float f = std::max(1.0f, H / 1080.0f);   // one 1080p pixel
@@ -3093,6 +3125,7 @@ public:
         line(out, curve(0.36f, 0.86f, [&](float u) { return cowl(u) + 0.0215f; }, 48), 1.2f * f, grey(52, 120), 1.5f * f);
         line(out, curve(LP_IB - 0.01f, 1.0f, [&](float u) { return cowl(u) + 0.002f; }, 64), 0.006f * H, grey(6), 1.5f * f);
 
+        gauges0 = out.size();
         // ---- instrument binnacle in front of the driver, gauges inside
         const float BU = 0.5f;                     // centred on the driver's line of sight
         float hw = 0.135f;                          // hood half width (u)
@@ -3146,6 +3179,8 @@ public:
             }
         }
 
+
+        gauges1 = out.size();
 
         // ---- near (left) side: door below the belt line, the pillar, the mirror
         // door panel below the belt line, its inner edge slanting down to where it meets the dash
@@ -3210,6 +3245,7 @@ public:
         // ---- steering wheel: centre below the picture, only the top of the rim shows
         static float shown = 0;   // eased, so a digital pad's steering does not snap the wheel round
         shown += (steer - shown) * 0.2f;
+        if (rhd) { mirror_items(out, first, gauges0, X + W * 0.5f); mirror_items(out, gauges1, out.size(), X + W * 0.5f); }
         if (gt_player_race_car()) { racing_wheel(out, px(0.5f), py(0.905f), H, f, shown * 1.5708f, tel); return; }
         float cx = px(0.5f), cy = py(1.10f), R = 0.33f * H, rim = 0.046f * H;
         float ang = shown * 1.5708f;   // up to 90 degrees each way
