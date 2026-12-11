@@ -38,3 +38,7 @@ void jukebox_preview(const std::string& id);     // play this song, or stop it i
 void jukebox_preview_stop();
 std::string jukebox_previewing();                // the song's id, or ""
 void jukebox_preview_mix(int16_t* out, int frames);   // spu.cpp: added to the output (44.1 kHz stereo)
+// The game's own XA music held where it is (the CD drive stops reading it and
+// its buffered sound waits) while songs are heard on the Jukebox page.
+void jukebox_hold_game_music(bool hold);
+bool jukebox_game_music_held();

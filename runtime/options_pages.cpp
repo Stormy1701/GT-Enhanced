@@ -1103,8 +1103,12 @@ bool options_pages_take_launcher_request() {
 }
 
 void options_pages_frame() {
-    if (!jukebox_previewing().empty() && (g_page < 0 || !on_options() || g_pages[(size_t)g_page].title != "Jukebox" || !g_edit))
-        jukebox_preview_stop();
+    // Songs are heard on the Jukebox page only: the menu music pauses at the
+    // first one and plays on when the page is left.
+    bool on_jukebox = g_page >= 0 && on_options() && g_pages[(size_t)g_page].title == "Jukebox";
+    if (!jukebox_previewing().empty() && (!on_jukebox || !g_edit)) jukebox_preview_stop();
+    if (!jukebox_previewing().empty()) jukebox_hold_game_music(true);
+    else if (!on_jukebox) jukebox_hold_game_music(false);
     if (g_page < 0) { if (cap.act >= 0) cap.act = -1; return; }
     poll_capture();
 }

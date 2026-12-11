@@ -352,6 +352,10 @@ void cdrom_read_event(uint64_t due) {
         sched_at(EV_CDROM_READ, due + CPU_HZ / 75);
         return;
     }
+    if ((mode & 0x40) && jukebox_game_music_held()) {   // the menu's XA music waits where it is
+        sched_at(EV_CDROM_READ, due + sector_period());
+        return;
+    }
     read_sector(cur_lba, sector);
     memcpy(last_header, sector + 12, 8);
     cur_lba++;
@@ -397,6 +401,10 @@ uint32_t cdrom_dma_read_word() {
 unsigned g_xa_underruns;   // debug: XA output samples that found the stream empty (GT_FRAMELOG)
 
 void cdrom_audio_mix(int16_t* out, int frames) {
+    if (jukebox_game_music_held() && reading) {   // its buffered sound waits too
+        for (int i = 0; i < frames * 2; i++) out[i] = 0;
+        return;
+    }
     for (int i = 0; i < frames; i++) {
         if (cdda.size() < 2) { if (reading && (mode & 0x40)) g_xa_underruns++; out[i * 2] = out[i * 2 + 1] = 0; continue; }
         int32_t l = cdda.front(); cdda.pop_front();

@@ -348,6 +348,12 @@ void preview_decode(const uint8_t* raw) {
 }  // namespace
 
 void jukebox_preview_stop() { g_pv = Preview{}; }
+static bool g_hold;
+void jukebox_hold_game_music(bool hold) {
+    if (hold != g_hold) rt_log(0, "jukebox: menu music %s", hold ? "paused" : "resumed");
+    g_hold = hold;
+}
+bool jukebox_game_music_held() { return g_hold; }
 std::string jukebox_previewing() { return g_pv.id; }
 
 void jukebox_preview(const std::string& id) {
