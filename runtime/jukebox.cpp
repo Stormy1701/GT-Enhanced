@@ -223,6 +223,7 @@ int music_disc_region(const std::string& path, std::string* why) {
 
 void jukebox_load_discs() {
     g_st = Stream{};
+    jukebox_preview_stop();
     for (int r = 0; r < MR_COUNT; r++) {
         MusicDisc& m = g_md[r];
         m.disc.reset();
@@ -284,6 +285,94 @@ bool jukebox_read(uint32_t lba, uint8_t* raw) {
     raw[18] = (uint8_t)((raw[18] & 0x7E) | 0x24);      // form 2 audio, no end-of-record marks
     memcpy(raw + 20, raw + 16, 4);
     return true;
+}
+
+// ---- preview: a song decoded here and mixed into the output ------------------
+namespace {
+struct Preview {
+    std::string id;
+    int region = -1, song = -1;
+    uint32_t next = 0;                       // its next own sector
+    int32_t old[2] = {0, 0}, older[2] = {0, 0};
+    double phase = 0;
+    int16_t last[2] = {0, 0};
+    std::vector<int16_t> pcm;                // 44.1 kHz stereo, waiting
+    size_t pos = 0;
+} g_pv;
+const int K0[4] = {0, 60, 115, 98}, K1[4] = {0, 0, -52, -55};
+
+// One XA sector (stereo or mono, 37.8 / 18.9 kHz) into g_pv.pcm at 44.1 kHz.
+void preview_decode(const uint8_t* raw) {
+    uint8_t ci = raw[19];
+    bool stereo = ci & 1, half = ci & 4, eight = ci & 0x10;
+    static std::vector<int16_t> l, r;
+    l.clear(), r.clear();
+    for (int g = 0; g < 18; g++) {
+        const uint8_t* base = raw + 24 + g * 128;
+        int blocks = eight ? 4 : 8;
+        for (int blk = 0; blk < blocks; blk++) {
+            uint8_t sf = base[4 + blk];
+            int range = sf & 0x0F, filt = (sf >> 4) & 3;
+            if (range > 12) range = 9;
+            int ch = stereo ? (blk & 1) : 0;
+            auto& dst = (stereo && (blk & 1)) ? r : l;
+            for (int i = 0; i < 28; i++) {
+                int32_t smp;
+                if (eight) smp = (int16_t)(base[16 + i * 4 + blk] << 8) >> range;
+                else {
+                    uint8_t b = base[16 + i * 4 + blk / 2];
+                    int nib = (blk & 1) ? (b >> 4) : (b & 15);
+                    smp = (int16_t)(nib << 12) >> range;
+                }
+                smp += (g_pv.old[ch] * K0[filt] + g_pv.older[ch] * K1[filt] + 32) >> 6;
+                smp = std::clamp(smp, -32768, 32767);
+                g_pv.older[ch] = g_pv.old[ch];
+                g_pv.old[ch] = smp;
+                dst.push_back((int16_t)smp);
+            }
+        }
+    }
+    if (!stereo) r = l;
+    double step = (half ? 18900.0 : 37800.0) / 44100.0;
+    size_t n = std::min(l.size(), r.size());
+    for (; g_pv.phase < (double)n; g_pv.phase += step) {
+        size_t i = (size_t)g_pv.phase;
+        double f = g_pv.phase - (double)i;
+        int16_t l0 = i == 0 ? g_pv.last[0] : l[i - 1], r0 = i == 0 ? g_pv.last[1] : r[i - 1];
+        g_pv.pcm.push_back((int16_t)(l0 + (l[i] - l0) * f));
+        g_pv.pcm.push_back((int16_t)(r0 + (r[i] - r0) * f));
+    }
+    g_pv.phase -= (double)n;
+    if (n) g_pv.last[0] = l[n - 1], g_pv.last[1] = r[n - 1];
+}
+}  // namespace
+
+void jukebox_preview_stop() { g_pv = Preview{}; }
+std::string jukebox_previewing() { return g_pv.id; }
+
+void jukebox_preview(const std::string& id) {
+    bool same = g_pv.id == id;
+    jukebox_preview_stop();
+    if (same) return;
+    for (const JukeboxSong& s : g_list)
+        if (s.id == id) g_pv.id = id, g_pv.region = s.region, g_pv.song = s.number - 1;
+}
+
+void jukebox_preview_mix(int16_t* out, int frames) {
+    if (g_pv.id.empty()) return;
+    MusicDisc& m = g_md[g_pv.region];
+    if (!m.ok || g_pv.song >= (int)m.songs.size()) { jukebox_preview_stop(); return; }
+    const Song& s = m.songs[(size_t)g_pv.song];
+    while (g_pv.pcm.size() - g_pv.pos < (size_t)frames * 2) {
+        if (g_pv.next >= s.own) break;   // the end: what is left plays out
+        uint8_t raw[2352];
+        if (!m.d()->read_sector(s.lba + 4 * g_pv.next++, raw)) break;
+        if (g_pv.pos) g_pv.pcm.erase(g_pv.pcm.begin(), g_pv.pcm.begin() + (long)g_pv.pos), g_pv.pos = 0;
+        preview_decode(raw);
+    }
+    for (int i = 0; i < frames * 2 && g_pv.pos < g_pv.pcm.size(); i++)
+        out[i] = (int16_t)std::clamp(out[i] + g_pv.pcm[g_pv.pos++] * 4 / 5, -32768, 32767);
+    if (g_pv.pos >= g_pv.pcm.size() && g_pv.next >= s.own) jukebox_preview_stop();
 }
 
 // 0x80070034 (entry, volume), GTMAIN: start a music table entry streaming.

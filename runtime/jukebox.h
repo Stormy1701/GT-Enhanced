@@ -32,3 +32,9 @@ const std::vector<JukeboxSong>& jukebox_songs();
 // The CD drive's sectors from the jukebox's region past the end of the disc:
 // false for an ordinary sector (read it from the disc).
 bool jukebox_read(uint32_t lba, uint8_t* raw2352);
+
+// Hearing a song on the Jukebox page: Cross on its row plays it (again: stops).
+void jukebox_preview(const std::string& id);     // play this song, or stop it if it is the one playing
+void jukebox_preview_stop();
+std::string jukebox_previewing();                // the song's id, or ""
+void jukebox_preview_mix(int16_t* out, int frames);   // spu.cpp: added to the output (44.1 kHz stereo)

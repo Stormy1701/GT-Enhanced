@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include "rt.h"
+#include "jukebox.h"
 
 namespace {
 
@@ -296,6 +297,7 @@ void spu_tick_frame() {
         out[s * 2] = clamp16(l);
         out[s * 2 + 1] = clamp16(rr);
     }
+    jukebox_preview_mix(out.data(), n);   // a song heard on the Jukebox page
     host_audio_push(out.data(), n);
     if (g_log_mask & LOG_SPU) {
         static int fr;

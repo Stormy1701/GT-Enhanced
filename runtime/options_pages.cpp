@@ -482,6 +482,8 @@ struct Row {
     std::function<bool()> enabled;
     int bind = -1;                                 // BIND: the action
     int value_x = 200;                             // where the value is printed (native x)
+    std::function<void()> preview;                 // CHOICE: Cross plays this (the Jukebox's songs)
+    std::function<bool()> playing;                 //   and it is playing
     bool selectable() const { return kind == CHOICE || kind == METER || kind == ACTION || kind == BIND; }
     bool on() const { return !enabled || enabled(); }
 };
@@ -786,14 +788,17 @@ void build_pages() {
         };
         for (const JukeboxSong& sg : jukebox_songs()) {
             std::string id = sg.id;
-            p.rows.push_back(choice(sg.name.c_str(), "On: in My Playlist. Choose My Playlist above to play it.", {"Off", "On"},
-                                    [in_list, id] { return in_list(id) ? 1 : 0; },
-                                    [in_list, id](int v) {
-                                        std::string l;   // kept in the list's order
-                                        for (const JukeboxSong& o : jukebox_songs())
-                                            if (o.id == id ? v != 0 : in_list(o.id)) l += (l.empty() ? "" : ",") + o.id;
-                                        put("jukebox", "playlist", l);
-                                    }));
+            Row sr = choice(sg.name.c_str(), "Cross: listen. Left / Right: On puts it in My Playlist.", {"Off", "On"},
+                            [in_list, id] { return in_list(id) ? 1 : 0; },
+                            [in_list, id](int v) {
+                                std::string l;   // kept in the list's order
+                                for (const JukeboxSong& o : jukebox_songs())
+                                    if (o.id == id ? v != 0 : in_list(o.id)) l += (l.empty() ? "" : ",") + o.id;
+                                put("jukebox", "playlist", l);
+                            });
+            sr.preview = [id] { jukebox_preview(id); };
+            sr.playing = [id] { return jukebox_previewing() == id; };
+            p.rows.push_back(sr);
         }
         Row all{ACTION, "Add Every Song", "Every song of every installed disc into My Playlist."};
         all.value = [] { return std::string(); };
@@ -998,6 +1003,7 @@ void navigate(uint16_t held) {
     if (right) change(r, 1);
     if (edge & B_CROSS) {
         if (r.kind == ACTION) { if (r.on() && r.act) { r.act(0); fe_play_se(SE_OK); } }
+        else if (r.kind == CHOICE && r.preview) { r.preview(); fe_play_se(SE_OK); }
         else if (r.kind == CHOICE && r.on()) {   // Cross steps through the choices too
             int n = (int)r.opts.size();
             r.set((std::clamp(r.get(), 0, n - 1) + 1) % n);
@@ -1097,6 +1103,8 @@ bool options_pages_take_launcher_request() {
 }
 
 void options_pages_frame() {
+    if (!jukebox_previewing().empty() && (g_page < 0 || !on_options() || g_pages[(size_t)g_page].title != "Jukebox" || !g_edit))
+        jukebox_preview_stop();
     if (g_page < 0) { if (cap.act >= 0) cap.act = -1; return; }
     poll_capture();
 }
@@ -1203,6 +1211,9 @@ void page_content(FeCanvas& c, int idx, int top, bool live, uint32_t label_bgr, 
             str(r.label, 30, y0, 17, 13, lc);
             std::string v;
             if (r.kind == CHOICE) v = r.opts[(size_t)std::clamp(r.get(), 0, (int)r.opts.size() - 1)];
+            if (r.playing && r.playing()) {   // the song being heard
+                str(blink || !live ? "Playing" : "", 244, y0, 15, 10, C_HEAD_Y);
+            }
             else if (r.value) v = r.value();
             if (r.kind == METER) {
                 int val = r.get(), lit = (int)std::lround(16.0 * val / std::max(1, r.vmax));
@@ -1342,6 +1353,8 @@ void options_pages_draw(FeCanvas& c) {
     else if (g_row >= 0 && p.rows[(size_t)g_row].kind == ACTION)
         c.footer(p.rows[(size_t)g_row].act ? std::vector<std::pair<int, std::string>>{{3, "Choose"}, {0, "Select"}, {1, "Back"}}
                                            : std::vector<std::pair<int, std::string>>{{3, "Choose"}, {1, "Back"}});
+    else if (g_row >= 0 && p.rows[(size_t)g_row].preview)
+        c.footer({{3, "Choose"}, {2, "Playlist"}, {0, p.rows[(size_t)g_row].playing() ? "Stop" : "Listen"}, {1, "Back"}});
     else c.footer({{3, "Choose"}, {2, "Change"}, {1, "Back"}});
 }
 
