@@ -55,6 +55,7 @@ HOOKS = {
         0x80028B18: "hook_gt_map_input",       # (pad, ?) GT mode town map: per-frame input (front_end.cpp HD town map)
         0x80011CF8: "hook_gt_list_pick",       # (row) a list row picked: garage -> 0x80016EB8 (index, screen) (gt_garage.cpp sorted garage)
         0x8001B93C: "hook_gt_page",            # (page) a screen's page set-up: buttons, pointer to the middle (gt_screens.cpp)
+        0x8001EB08: "hook_units_car_spec",     # () car specification page text (gt_units.cpp: the car data's own metric units)
         # Autosave (runtime/autosave.cpp): the save block's garage counters, RAM form <-> card form in place
         0x80010154: "hook_garage_in",          # () garage counters -1: the block as the menus use it
         0x800101AC: "hook_garage_out",         # () garage counters +1: the block as the card / GTMAIN hold it
@@ -87,6 +88,7 @@ HOOKS = {
         0x80053CA0: "hook_ai_corner_speed", # (car) target speed for the next line node (car +1920)
         # HD race HUD (runtime/gt_hud.cpp): the HUD elements, and the text system they print with
         0x8002C2E0: "hook_draw_tach",       # (ot, x, y, car) tachometer: dial, needle, gear, speed
+        0x80023524: "hook_units_max_speed", # () "Max nnn mph" read-out (runtime/gt_units.cpp: km/h when metric)
         0x8002D8C0: "hook_hud_total",       # (ot, x, y) total time
         0x8002D9F8: "hook_hud_laptime",     # (ot, x, y) lap time and earlier laps
         0x8002DBAC: "hook_hud_record",      # (ot, x, y) total record

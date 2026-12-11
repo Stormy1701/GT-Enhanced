@@ -695,7 +695,7 @@ void entry_list(FeCanvas& c, const Pre& p) {
                 for (auto& w : words(ln.l)) {
                     const std::string& s = w.second;
                     if (s.size() > 2 && s.compare(s.size() - 2, 2, "HP") == 0) hp = s.substr(0, s.size() - 2) + " HP";
-                    else if (s.size() > 2 && s.compare(s.size() - 2, 2, "lb") == 0) lb = s.substr(0, s.size() - 2) + " lb";
+                    else if (s.size() > 2 && s.compare(s.size() - 2, 2, "lb") == 0) lb = fe_weight_lb(s.substr(0, s.size() - 2));
                     else if (drive.empty()) drive = s;
                 }
             }

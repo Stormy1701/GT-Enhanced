@@ -196,7 +196,7 @@ struct HostConfig {
     bool trigger_effects = true;  // DualSense adaptive triggers
     bool analog_triggers = true;  // gas / brake from their own analogue sources (gt_controls.cpp)
     int prompts = 0;              // button prompts: 0 auto (last pad used), 1 Xbox, 2 PlayStation
-    bool speed_kph = true;        // race HUD speed in km/h (false: the game's mph)
+    bool metric_units = false;    // Enhanced: km/h, kg, cm (game.units = metric; gt_units.cpp), else the game's mph, lb, in
     bool interior_view = true;    // in-car camera (R1) from the driver's seat, with a cockpit (gt_controls.cpp)
     float interior_x = -0.36f, interior_y = 1.05f, interior_z = -0.35f;   // eye point, m from the car's centre
     bool hd_hills = true;         // races: HD distant-hill panels (hd/hill_<course>_<key>.png, tools/hd_hills.py)

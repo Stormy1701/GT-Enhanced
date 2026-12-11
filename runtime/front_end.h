@@ -154,6 +154,11 @@ char fe_glyph_char(int u, int v, int w, int h);
 // Word wrap to a width (upright face); upper case.
 std::vector<std::string> fe_wrap(const std::string& s, float cap, float width);
 std::string fe_upper(std::string s);
+// gt_units.cpp: metric units in Enhanced Mode (Options > Display > Units)
+bool units_metric();
+std::string fe_weight(int kg);                     // "1,250 kg" or "2,755 lb"
+std::string fe_weight_lb(const std::string& lb);   // a weight the game printed in lb, in the chosen units
+std::string fe_spec_value(const std::string& s);   // a specification page value: mm as cm when metric
 // GT mode: the car in use (GTMENU garage), credits as the game writes them ("12,345 Cr.").
 struct FeGtCar {
     bool ok = false;

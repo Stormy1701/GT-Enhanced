@@ -926,9 +926,7 @@ void car_banner(FeCanvas& c, float x0, float y0, float x1, float y1) {
         float cap = title_text(c, car.name, tx, my - 14 * u, 42 * u, x1 - 420 * u - tx);
         (void)cap;
         c.text(car.grade, tx + 2 * u, my + 30 * u, 21 * u, SOFT, SOFT, -1, 1);
-        char lb[32];
-        snprintf(lb, sizeof lb, "%d lb", (int)std::floor(car.kg * 2.20462));
-        c.stat(x1 - 360 * u, x1 - 40 * u, my + 6 * u, "WEIGHT", lb, 24 * u);
+        c.stat(x1 - 360 * u, x1 - 40 * u, my + 6 * u, "WEIGHT", fe_weight(car.kg), 24 * u);
     } else {
         c.text("No car yet", tx, my - 14 * u, 42 * u, WHITE, rgba(210, 218, 234), -1, 0, 0, 2.5f * u);
         c.text("Buy one at a dealer: the races need a car.", tx + 2 * u, my + 30 * u, 21 * u, SOFT, SOFT, -1, 1);
@@ -1008,7 +1006,7 @@ void garage_car(FeCanvas& c, const FeGtPage& p) {
     for (const Row& r : rows(400)) {
         if (r.s.compare(0, 10, "DRIVETRAIN") == 0) drive = strip(r.s.substr(10));
         else if (r.s.size() > 2 && r.s.compare(r.s.size() - 2, 2, "HP") == 0) hp = strip(r.s.substr(0, r.s.size() - 2)) + " HP";
-        else if (r.s.size() > 2 && r.s.compare(r.s.size() - 2, 2, "lb") == 0) lb = strip(r.s.substr(0, r.s.size() - 2)) + " lb";
+        else if (r.s.size() > 2 && r.s.compare(r.s.size() - 2, 2, "lb") == 0) lb = fe_weight_lb(r.s.substr(0, r.s.size() - 2));
         else if (r.y < 150 && colour.empty()) colour = r.s;
     }
     float px0 = c.X1 - 96 * u - 520 * u, px1 = c.X1 - 96 * u, py0 = 236 * u, py1 = 900 * u;
@@ -1799,8 +1797,7 @@ void collection(FeCanvas& c) {
     }
     snprintf(b, sizeof b, "%d HP", (int)std::floor(sel.car.ps * 0.98632));
     std::string spec = b;
-    snprintf(b, sizeof b, "%d lb", (int)std::floor(sel.car.kg * 2.20462));
-    c.text(spec + "   " + b, lx1 - 34 * u, ny + 76 * u, 17 * u, SOFT, SOFT, 1, 1);
+    c.text(spec + "   " + fe_weight(sel.car.kg), lx1 - 34 * u, ny + 76 * u, 17 * u, SOFT, SOFT, 1, 1);
 
     // ---- the grid: a header per country, then its cars in rows of COLL_COLS
     float gx0 = c.X0 + 580 * u, gx1 = c.X1 - 96 * u, gy0 = 236 * u, gy1 = 900 * u, gap = 20 * u;

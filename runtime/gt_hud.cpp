@@ -34,6 +34,8 @@
 #include <string>
 
 bool arcade_course_without_map();   // arcade_courses.cpp
+void units_tach_begin(uint32_t car, uint16_t& speed, uint8_t& flag, bool& on);   // gt_units.cpp
+void units_tach_end(uint32_t car, uint16_t speed, uint8_t flag, bool on);
 
 bool g_gt_hud_on = false;
 // Frame capture for the course previews (GT_CAPTURE, render_d3d11.cpp): races and
@@ -588,8 +590,13 @@ extern "C" void hook_hud_fastest(CPU* c, RecompFunc orig) { element(c, orig, R_F
 extern "C" void hook_hud_lap(CPU* c, RecompFunc orig) { element(c, orig, R_LAP); }
 extern "C" void hook_hud_position(CPU* c, RecompFunc orig) { element(c, orig, R_POS); }
 extern "C" void hook_draw_tach(CPU* c, RecompFunc orig) {
-    uint32_t ot = c->r[4];
+    uint32_t ot = c->r[4], car = c->r[7];
+    uint16_t speed = 0;
+    uint8_t flag = 0;
+    bool metric = false;
+    units_tach_begin(car, speed, flag, metric);   // km/h: the speed and its label for the call
     element(c, orig, R_TACH);
+    units_tach_end(car, speed, flag, metric);
     // debug: the endurance races' tyre graphic in any race, where the game puts it
     // (GT_TYREHUD=2: and a sweep of wear values, as the wear byte stays 0 outside them)
     static const char* force = dev_env("GT_TYREHUD");

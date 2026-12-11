@@ -967,7 +967,7 @@ struct HudOverlay::Impl {
             for (const Run& r : runs)
                 if (r.x1 <= it.x0 + 1 && it.x0 - r.x1 < 12 && r.y0 <= it.y1 && it.y0 <= r.y1)
                     X0 = r.end + (Y1 - Y0) * 0.45f;
-            unit(it.id == T_MPH && g_cfg.speed_kph ? "KPH" : kTexts[it.id], X0, Y0, 0, Y1);
+            unit(it.id == T_MPH && g_cfg.metric_units ? "KPH" : kTexts[it.id], X0, Y0, 0, Y1);
         }
         submit(ctx);
     }

@@ -679,7 +679,6 @@ std::string thousands(int v) {
     return o;
 }
 int hp_of(int ps) { return (int)std::floor(ps * 0.98632); }
-int lb_of(int kg) { return (int)std::floor(kg * 2.20462); }
 
 // The value a row shows for the sort.
 std::string sort_value(const GCar& g, int sort) {
@@ -690,7 +689,7 @@ std::string sort_value(const GCar& g, int sort) {
     case S_COUNTRY: return fe_upper(kCountry[country_of(g.car.code[0])]);
     case S_POWER: snprintf(b, sizeof b, "%d HP", hp_of(g.car.ps)); return b;
     case S_DRIVE: return g.car.drive >= 0 && g.car.drive < 4 ? kDrive[g.car.drive] : "";
-    case S_WEIGHT: return thousands(lb_of(g.car.kg)) + " lb";
+    case S_WEIGHT: return fe_weight(g.car.kg);
     }
     return "";
 }
@@ -782,7 +781,7 @@ void car_panel(FeCanvas& c, const GCar* g, float x0, float y0, float x1, float y
     c.stat(tx, x1 - 40 * u, sy + 88 * u, "POWERTRAIN", g->car.drive >= 0 && g->car.drive < 4 ? kDrive[g->car.drive] : "-", 20 * u);
     snprintf(b, sizeof b, "%d HP", hp_of(g->car.ps));
     c.stat(tx, x1 - 40 * u, sy + 132 * u, "POWER", b, 20 * u);
-    c.stat(tx, x1 - 40 * u, sy + 176 * u, "WEIGHT", thousands(lb_of(g->car.kg)) + " lb", 20 * u);
+    c.stat(tx, x1 - 40 * u, sy + 176 * u, "WEIGHT", fe_weight(g->car.kg), 20 * u);
     if (sy + 250 * u < y1 && g->idx == car_in_use())
         c.text("The car you drive now", tx, std::min(y1 - 36 * u, sy + 236 * u), 19 * u, rgba(120, 170, 255), rgba(120, 170, 255), -1, 1);
 }

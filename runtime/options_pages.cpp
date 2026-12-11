@@ -615,7 +615,7 @@ void build_pages() {
         g_pages.push_back(std::move(p));
     }
     {   // ---- screen
-        Page p{"Display", "The picture's size and shape, and the race HUD."};
+        Page p{"Display", "The picture's size and shape, the race HUD and the units."};
         p.rows.push_back(head("Screen", C_HEAD_Y));
         p.rows.push_back(choice("Resolution", "The picture is drawn at this size. Takes effect the next time the game starts.",
                                 {kRes[0].name, kRes[1].name, kRes[2].name, kRes[3].name, kRes[4].name, kRes[5].name},
@@ -653,6 +653,12 @@ void build_pages() {
                          });
         pos.enabled = [] { return g_cfg.widescreen; };
         p.rows.push_back(enh(pos));
+        p.rows.push_back(head("Units", C_HEAD_B));
+        p.rows.push_back(enh(choice("Units", "Metric: speed in km/h, weight in kg, sizes in cm (torque in kgm, engines in cc).",
+                                {"Imperial", "Metric"}, [] { return g_cfg.metric_units ? 1 : 0; }, [](int v) {
+                                    g_cfg.metric_units = v != 0;
+                                    put("game", "units", v ? "metric" : "imperial");
+                                })));
         g_pages.push_back(std::move(p));
     }
     {   // ---- picture

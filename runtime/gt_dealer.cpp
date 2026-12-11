@@ -449,7 +449,6 @@ std::string thousands(uint32_t v) {
 }
 // as the game prints them (truncated)
 int hp_of(int ps) { return (int)(ps * 0.98632); }
-int lb_of(int kg) { return (int)(kg * 2.20462); }
 
 // ---- the game's strings, as text rows ------------------------------------------------
 //
@@ -1092,7 +1091,7 @@ void lineup(FeCanvas& c, const View& v) {
         float sy = py1 - 300 * u;
         c.stat(tx, px1 - 40 * u, sy, "PRICE", thousands(shown->price) + " Cr.", 26 * u);
         c.stat(tx, px1 - 40 * u, sy + 62 * u, "POWER", std::to_string(hp_of(shown->ps)) + " HP", 26 * u);
-        c.stat(tx, px1 - 40 * u, sy + 124 * u, "WEIGHT", thousands((uint32_t)lb_of(shown->kg)) + " lb", 26 * u);
+        c.stat(tx, px1 - 40 * u, sy + 124 * u, "WEIGHT", fe_weight(shown->kg), 26 * u);
         bool can = credits >= shown->price;
         c.text(can ? "You can afford this car." : "Not enough credits for this car.", tx, sy + 196 * u, 20 * u,
                can ? GREEN : RED_SOFT, can ? GREEN : RED_SOFT, -1, 1);
@@ -1199,13 +1198,12 @@ void car_info(FeCanvas& c, const View& v) {
     uint32_t price = !is.price.empty() ? (uint32_t)std::strtoul(is.price.c_str(), nullptr, 10) : car.price;
     g_info_price = price;
     std::string hp = !is.hp.empty() ? is.hp : car.ok ? std::to_string(hp_of(car.ps)) : "";
-    std::string lb = !is.lb.empty() ? thousands((uint32_t)std::strtoul(is.lb.c_str(), nullptr, 10))
-                                    : car.ok ? thousands((uint32_t)lb_of(car.kg)) : "";
+    std::string lb = !is.lb.empty() ? fe_weight_lb(is.lb) : car.ok ? fe_weight(car.kg) : "";
     float sy = py0 + 240 * u;
     c.stat(tx, px1 - 40 * u, sy, "PRICE", thousands(price) + " Cr.", 28 * u);
     c.stat(tx, px1 - 40 * u, sy + 54 * u, "DRIVETRAIN", is.drive, 23 * u);
     c.stat(tx, px1 - 40 * u, sy + 100 * u, "POWER", hp.empty() ? "" : hp + " HP", 23 * u);
-    c.stat(tx, px1 - 40 * u, sy + 146 * u, "WEIGHT", lb.empty() ? "" : lb + " lb", 23 * u);
+    c.stat(tx, px1 - 40 * u, sy + 146 * u, "WEIGHT", lb, 23 * u);
     bool can = credits >= price;
     std::string after = can ? "Credits after: " + thousands(credits - price) + " Cr." : "Not enough credits";
     // actions
@@ -1251,7 +1249,7 @@ void car_desc(FeCanvas& c, const View& v) {
         c.text(car.name, tx, py0 + 108 * u, fit(c, car.name, 34 * u, w - 80 * u), WHITE, rgba(210, 218, 234), -1, 0, 0, 2 * u);
         c.text(car.grade, tx, py0 + 148 * u, fit(c, car.grade, 20 * u, w, 1), SOFT, SOFT, -1, 1);
         c.stat(tx, px1 - 36 * u, py0 + 206 * u, "POWER", std::to_string(hp_of(car.ps)) + " HP", 22 * u);
-        c.stat(tx, px1 - 36 * u, py0 + 248 * u, "WEIGHT", thousands((uint32_t)lb_of(car.kg)) + " lb", 22 * u);
+        c.stat(tx, px1 - 36 * u, py0 + 248 * u, "WEIGHT", fe_weight(car.kg), 22 * u);
         c.stat(tx, px1 - 36 * u, py0 + 290 * u, "NEW PRICE", thousands(car.price) + " Cr.", 22 * u);
     }
     // the description
@@ -1411,7 +1409,7 @@ void car_spec(FeCanvas& c, const View& v) {
     struct Row { std::string label, value; };
     std::vector<Row> rows;
     for (const TextRow& t : text_rows(80, 55, 640, 400)) {
-        std::string l = row_text(t, -1e9f, 262), val = row_text(t, 262, 1e9f);
+        std::string l = row_text(t, -1e9f, 262), val = fe_spec_value(row_text(t, 262, 1e9f));
         if (l.empty() && val.empty()) continue;
         rows.push_back({l, val});
     }
@@ -1822,6 +1820,7 @@ void part_dialog(FeCanvas& c, const View& v) {
         if (unit == "KG") unit = "kg";
         if (vals.size() >= 2) {
             std::string a = thousands((uint32_t)atoi(vals[0].c_str())) + " " + unit, b = thousands((uint32_t)atoi(vals[1].c_str())) + " " + unit;
+            if (unit == "lb") a = fe_weight_lb(vals[0]), b = fe_weight_lb(vals[1]);
             c.text(a, tx, y0 + 270 * u, 40 * u, DIM, DIM, -1, 0);
             float wa = c.text_w(a, 40 * u, 0);
             c.quad(tx + wa + 30 * u, y0 + 258 * u, tx + wa + 60 * u, y0 + 270 * u, tx + wa + 30 * u, y0 + 282 * u, tx + wa + 30 * u, y0 + 258 * u, ACCENT, ACCENT);

@@ -38,6 +38,7 @@ interior_x=-0.36         ; its eye point in metres from the car's centre (x righ
 interior_y=1.05
 interior_z=-0.35
 restart_option=1         ; "Restart" in the in-race pause menu (races, time trials, licence tests)
+units=imperial           ; metric = speed in km/h, weight in kg, car sizes in cm (torque kgm, engines cc); imperial = the game's mph, lb, in
 original_game=0          ; 1 = Preservation Mode: every enhancement off (the game as it was on PS1, at its own 320x240);
                          ; 2 = Preservation+: the same, but at the set resolution, and races keep 16:9, the whole track and geometry correction
                          ; (the [video] widescreen / full_track / pgxp settings); from the next start
@@ -374,7 +375,7 @@ void config_load(const std::string& path) {
     g_cfg.smart_ai = getf("game.smart_ai", 1) != 0;
     g_cfg.stable_braking = getf("game.stable_braking", 1) != 0;
     g_cfg.autosave = getf("game.autosave", 1) != 0;
-    g_cfg.speed_kph = get("game.speed_units", "kph") != "mph";
+    g_cfg.metric_units = get("game.units", "imperial") == "metric";
     g_cfg.full_detail_cars = getf("video.full_detail_cars", 1) != 0;
     g_cfg.full_mirror = getf("video.full_mirror", 1) != 0;
     g_cfg.hd_sky = getf("video.hd_sky", 1) != 0;
@@ -443,7 +444,7 @@ void config_original_game(int mode) {
     g_cfg.unlock_all_tracks = g_cfg.arcade_extra = false;
     g_cfg.smart_ai = g_cfg.stable_braking = g_cfg.auto_repair = false;
     g_cfg.autosave = false;
-    g_cfg.speed_kph = false;   // the game's own mph
+    g_cfg.metric_units = false;   // the game's own mph, lb, in
     g_cfg.full_detail_cars = g_cfg.full_mirror = g_cfg.hd_sky = g_cfg.hd_hills = false;
     g_cfg.interior_view = false;
     g_cfg.trigger_effects = g_cfg.analog_triggers = false;

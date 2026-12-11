@@ -174,6 +174,7 @@ be turned on or off on its own.*
 | | Smarter opponents | `smart_ai` |
 | | Stable braking | `stable_braking` |
 | | Restart in the pause menu | `restart_option` |
+| | Metric units: km/h, kg and cm | `units` |
 | | Autosave | `autosave` |
 | The original game | Preservation Mode: every enhancement off | `original_game=1` |
 | | Preservation+: the original game with HD 16:9 races | `original_game=2` |
@@ -387,6 +388,9 @@ one is off in Preservation Mode.
   braking; that shift is halved for your car. Straight-line braking is unchanged.
 - **Restart** (`restart_option=1`): "Restart" in the in-race pause menu for races, time trials
   and licence tests.
+- **Units** (`units=metric`, Options > Display): speed in km/h on the race HUD, weights in kg and
+  car sizes in cm on every car screen (torque in kgm, engines in cc, as the Japanese release
+  shows them). Power stays in HP. `imperial` keeps the US game's mph, lb and inches.
 - **Autosave** (`autosave=1`): the save on memory card slot 1 is written as soon as your progress
   changes (a result, buying or selling a car, fitting parts), with a "Progress saved" card. It
   never writes before your save has been loaded, so a new game cannot replace one.
