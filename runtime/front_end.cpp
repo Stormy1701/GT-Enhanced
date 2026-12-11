@@ -1738,6 +1738,22 @@ int news_current(FeCanvas& c, int n) {
 uint32_t news_pic_tint(int fa) { return fa >= 220 ? 0xFFFFFFFFu : fa >= 120 ? 0x80FFFFFFu : 0x40FFFFFFu; }
 
 // The tabs on the tile's / reader's header, right-aligned at `pr`: L1, a dot per item, R1.
+// How far the tabs reach left of pr (0 with one item).
+float news_tabs_w(FeCanvas& c, int n, float s) {
+    if (n < 2) return 0;
+    bool xb = prompt_style() == 1;
+    float pl = c.text_w(xb ? "LB" : "L1", 13 * s, 1) + 16 * s, pr = c.text_w(xb ? "RB" : "R1", 13 * s, 1) + 16 * s;
+    return pr + 14 * s + n * 18 * s - 4 * s + pl;
+}
+
+// The header title at cap, made smaller if it would run into the tabs.
+void news_title(FeCanvas& c, float px, float pr, float y, float cap, int n, float s) {
+    float room = pr - news_tabs_w(c, n, s) - (n > 1 ? 18 * s : 0) - px;
+    float w = c.text_w("NEWS & ANNOUNCEMENTS", cap, 1);
+    if (w > room && room > 0) cap *= room / w;
+    c.text("NEWS & ANNOUNCEMENTS", px, y, cap, ACCENT, ACCENT, -1, 1);
+}
+
 void news_tabs(FeCanvas& c, int n, int cur, float pr, float y, float s) {
     if (n < 2) return;
     float u = c.u;
@@ -1824,7 +1840,7 @@ float news_tile(FeCanvas& c, float x0, float y0, float x1) {
     c.rrect(x0, y0, x1, y1, 14 * u, rgba(14, 16, 22, 232), rgba(6, 7, 10, 242));
     c.rect(x0 + 14 * u, y0, x1 - 14 * u, y0 + 4 * u, ACCENT, ACCENT_D);
     // header: title, then the tabs
-    c.text("NEWS & ANNOUNCEMENTS", px, hy, 19 * u, ACCENT, ACCENT, -1, 1);
+    news_title(c, px, pr, hy, 19 * u, n, u);
     news_tabs(c, n, cur, pr, hy, u);
     c.line(px, hy + 24 * u, pr, hy + 24 * u, 1.5f * u, rgba(255, 255, 255, 34));
     // the timer: the divider fills up until the next item comes round (not while selected)
@@ -1879,7 +1895,7 @@ void news_reader(FeCanvas& c) {
     c.rrect(x0, y0, x1, y1, 18 * u, rgba(16, 18, 25, 250), rgba(7, 8, 11, 252));
     c.rect(x0 + 18 * u, y0, x1 - 18 * u, y0 + 5 * u, ACCENT, ACCENT_D);
     float hy = y0 + 44 * u;
-    c.text("NEWS & ANNOUNCEMENTS", px, hy, 24 * u, ACCENT, ACCENT, -1, 1);
+    news_title(c, px, pr, hy, 24 * u, n, 1.3f * u);
     news_tabs(c, n, cur, pr, hy, 1.3f * u);
     c.line(px, hy + 30 * u, pr, hy + 30 * u, 1.5f * u, rgba(255, 255, 255, 34));
 
