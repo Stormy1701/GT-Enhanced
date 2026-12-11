@@ -27,7 +27,13 @@ on the PlayStation. It is one setting away, and one button press brings you back
 
 ---
 
-## What's new in 0.9.4
+## What's new in 0.9.41
+
+- **Fixed: keyboard and d-pad steering.** The arrow keys and the d-pad (Steer Left / Steer Right)
+  now steer the car in a race. The Steering row's Keyboard cell on **Driving Controls** shows and
+  sets those two keys.
+
+### 0.9.4
 
 - **Jukebox and the European and Japanese race music:** add your European or Japanese disc
   (either or both) and their race music plays in Enhanced Mode. The new **Jukebox** page picks the
