@@ -28,6 +28,7 @@
 // Game.
 #include "rt.h"
 #include "front_end.h"
+#include "jukebox.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -42,6 +43,8 @@ void options_pages_draw(FeCanvas&) {}
 bool options_pages_pad(uint8_t&, uint8_t&) { return false; }
 void options_pages_frame() {}
 void options_pages_game_strings(FeCanvas&, std::vector<FeString>&, std::vector<FeBox>&) {}
+void options_pages_rebuild() {}
+bool options_pages_take_launcher_request() { return false; }
 #else
 
 #define WIN32_LEAN_AND_MEAN
@@ -531,6 +534,7 @@ const int kLocks[] = {0, 180, 270, 360, 450, 540, 720};
 const char* const kPresRes = "Preservation runs at the original 320x240: it will look soft and blocky on a high resolution display.";
 
 std::vector<Page> g_pages;
+bool g_launcher_request = false;   // Music Discs: open the launcher (host_win32.cpp, between frames)
 bool g_exit_armed = false;   // Quit Game pressed once: the next Cross quits
 
 void build_pages() {
@@ -741,6 +745,89 @@ void build_pages() {
             r.set = [key](int v) { put("wheel", key + 6, std::to_string(v)); };
             p.rows.push_back(r);
         }
+        g_pages.push_back(std::move(p));
+    }
+    {   // ---- the jukebox: which discs' race music plays
+        Page p{"Jukebox", "The music in races and licence tests."};
+        p.blurb_fn = [] {
+            std::string m = config_str("jukebox.mode", "original");
+            if (m == "playlist" && config_str("jukebox.playlist", "").empty())
+                return std::string("My Playlist is empty: the game's own music plays. Turn songs on below.");
+            if (!jukebox_region_installed(MR_EUROPE) && !jukebox_region_installed(MR_JAPAN))
+                return std::string("Add the European or Japanese disc on the Music Discs page for their music.");
+            return std::string("The music in races and licence tests.");
+        };
+        // the choices: the regions installed, all of them together, the playlist
+        std::vector<std::string> keys{"original", "us"}, names{"Original", "USA"};
+        for (int r : {MR_EUROPE, MR_JAPAN})
+            if (jukebox_region_installed(r)) keys.push_back(music_region_key(r)), names.push_back(music_region_name(r));
+        if (keys.size() > 2) keys.push_back("all"), names.push_back("All Regions");
+        keys.push_back("playlist"), names.push_back("My Playlist");
+        auto mode_on = [] { return config_str("jukebox.mode", "original") != "original"; };
+        p.rows.push_back(head("Race Music", C_HEAD_Y));
+        p.rows.push_back(choice("Music", "Original: the game's own choice. A region: its songs. All Regions: every disc's songs.",
+                                names,
+                                [keys] {
+                                    std::string m = config_str("jukebox.mode", "original");
+                                    for (size_t i = 0; i < keys.size(); i++)
+                                        if (keys[i] == m) return (int)i;
+                                    return 0;
+                                },
+                                [keys](int v) { put("jukebox", "mode", keys[(size_t)v]); }));
+        Row ord = choice("Play Order", "Shuffle: a new order each race. In Order: down the list, each race starting one further.",
+                         {"Shuffle", "In Order"}, [] { return config_str("jukebox.order", "shuffle") == "inorder" ? 1 : 0; },
+                         [](int v) { put("jukebox", "order", v ? "inorder" : "shuffle"); });
+        ord.enabled = mode_on;
+        p.rows.push_back(ord);
+        p.rows.push_back(head("My Playlist", C_HEAD_R));
+        auto in_list = [](const std::string& id) {
+            std::string l = "," + config_str("jukebox.playlist", "") + ",";
+            return l.find("," + id + ",") != std::string::npos;
+        };
+        for (const JukeboxSong& sg : jukebox_songs()) {
+            std::string id = sg.id;
+            p.rows.push_back(choice(sg.name.c_str(), "On: in My Playlist. Choose My Playlist above to play it.", {"Off", "On"},
+                                    [in_list, id] { return in_list(id) ? 1 : 0; },
+                                    [in_list, id](int v) {
+                                        std::string l;   // kept in the list's order
+                                        for (const JukeboxSong& o : jukebox_songs())
+                                            if (o.id == id ? v != 0 : in_list(o.id)) l += (l.empty() ? "" : ",") + o.id;
+                                        put("jukebox", "playlist", l);
+                                    }));
+        }
+        Row all{ACTION, "Add Every Song", "Every song of every installed disc into My Playlist."};
+        all.value = [] { return std::string(); };
+        all.act = [](int d) {
+            if (d) return;
+            std::string l;
+            for (const JukeboxSong& o : jukebox_songs()) l += (l.empty() ? "" : ",") + o.id;
+            put("jukebox", "playlist", l);
+        };
+        p.rows.push_back(all);
+        Row clr{ACTION, "Clear Playlist", "Take every song out of My Playlist."};
+        clr.value = [] { return std::string(); };
+        clr.act = [](int d) { if (!d) put("jukebox", "playlist", ""); };
+        p.rows.push_back(clr);
+        g_pages.push_back(std::move(p));
+    }
+    {   // ---- the extra music discs
+        Page p{"Music Discs", "Add the European and Japanese discs for their race music."};
+        p.rows.push_back(head("Music Discs", C_HEAD_Y));
+        for (int r : {MR_USA, MR_EUROPE, MR_JAPAN}) {
+            Row d{INFO, music_region_name(r), ""};
+            d.value = [r] {
+                std::string st = jukebox_disc_status(r);
+                if (!jukebox_region_installed(r)) return st;
+                int n = 0;
+                for (const JukeboxSong& s : jukebox_songs()) n += s.region == r;
+                return (r == MR_USA ? std::string("Game Disc") : st) + ", " + std::to_string(n) + " Songs";
+            };
+            p.rows.push_back(d);
+        }
+        Row open{ACTION, "Add or Remove Discs", "Opens the launcher to choose the European or Japanese disc image."};
+        open.value = [] { return std::string("Open Launcher"); };
+        open.act = [](int d) { if (!d) g_launcher_request = true; };
+        p.rows.push_back(open);
         g_pages.push_back(std::move(p));
     }
 }
@@ -986,6 +1073,27 @@ bool options_pages_pad(uint8_t& lo, uint8_t& hi) {
         hi |= (uint8_t)(mask >> 8);
     }
     return false;
+}
+
+// The discs changed (the launcher closed): the Jukebox's rows again, the same page and row kept.
+void options_pages_rebuild() {
+    if (g_pages.empty()) return;
+    int page = g_page, row = g_row;
+    build_pages();
+    if (page < 0) return;
+    g_page = std::min(page, (int)g_pages.size() - 1);
+    const Page& p = g_pages[(size_t)g_page];
+    g_row = row >= 0 && row < (int)p.rows.size() && p.rows[(size_t)row].selectable() ? row : first_row(p);
+    g_top = 0;
+    if (g_row >= 0) keep_visible();
+    g_slide.on = false;
+    g_prev = 0xFFFF;   // the buttons that closed the launcher are not presses here
+}
+
+bool options_pages_take_launcher_request() {
+    bool r = g_launcher_request;
+    g_launcher_request = false;
+    return r;
 }
 
 void options_pages_frame() {

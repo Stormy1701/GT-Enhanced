@@ -62,6 +62,7 @@ HOOKS = {
         0x8001274C: "hook_garage_dec",         # (block) counters -1 in a block (the save block itself on entry from GTOS)
     },
     "gtmain": {
+        0x80070034: "hook_xa_play",         # (music table entry, volume) stream a song (runtime/jukebox.cpp: the Jukebox)
         0x80025098: "hook_draw_sections",   # (view, ?, mirror) cull + draw the track sections visible from the current one
         0x800288BC: "hook_loading_text",    # () the loading task's draw: "Loading..." centred (front_end.cpp HD loading screen)
         0x8007029C: "hook_prim_buffer",     # (i) select GPU packet arena i for the frame

@@ -70,3 +70,17 @@ bool iso_find(const std::string& name, uint32_t* lba, uint32_t* size) {
     memcpy(&rs, pvd + 156 + 10, 4);
     return find_in_dir(rl, rs, name, lba, size);
 }
+
+// The same lookups on another disc (the extra music discs, jukebox.cpp).
+bool iso_read_file_on(Disc& d, const std::string& name, std::vector<uint8_t>& out) {
+    g_iso_disc = &d;
+    bool ok = iso_read_file(name, out);
+    g_iso_disc = &g_disc;
+    return ok;
+}
+bool iso_find_on(Disc& d, const std::string& name, uint32_t* lba, uint32_t* size) {
+    g_iso_disc = &d;
+    bool ok = iso_find(name, lba, size);
+    g_iso_disc = &g_disc;
+    return ok;
+}

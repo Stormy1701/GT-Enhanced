@@ -1,5 +1,6 @@
 // CD-ROM controller (register level), CD-DA playback position and data FIFO.
 #include "rt.h"
+#include "jukebox.h"
 #include <algorithm>
 #include <deque>
 
@@ -88,6 +89,9 @@ void xa_decode(const uint8_t* raw) {
     while (cdda.size() > 44100 * 2) cdda.pop_front();   // bound latency
 }
 
+// A data-track sector: the disc's, or past its end the jukebox's (jukebox.cpp).
+bool read_sector(uint32_t lba, uint8_t* raw) { return jukebox_read(lba, raw) || g_disc.read_sector(lba, raw); }
+
 uint8_t bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
 int unbcd(uint8_t b) { return (b >> 4) * 10 + (b & 0xF); }
 
@@ -132,7 +136,7 @@ uint8_t get_stat() {
 // end; a stale position past that end restarted it every frame.
 void seek_header() {
     uint8_t raw[2352];
-    if (cur_lba > 0 && g_disc.read_sector(cur_lba - 1, raw)) memcpy(last_header, raw + 12, 8);
+    if (cur_lba > 0 && read_sector(cur_lba - 1, raw)) memcpy(last_header, raw + 12, 8);
 }
 
 void start_reading() {
@@ -348,7 +352,7 @@ void cdrom_read_event(uint64_t due) {
         sched_at(EV_CDROM_READ, due + CPU_HZ / 75);
         return;
     }
-    g_disc.read_sector(cur_lba, sector);
+    read_sector(cur_lba, sector);
     memcpy(last_header, sector + 12, 8);
     cur_lba++;
     sched_at(EV_CDROM_READ, due + sector_period());

@@ -325,6 +325,8 @@ int main(int argc, char** argv) {
     const char* boot_mod = nullptr;
     if (const char* why = load_boot_exe(entry, gp, boot_size, boot_mod)) wrong_disc(why);
     rt_log(0, "boot: %s, entry %08x (%x bytes)", boot_mod, entry, boot_size);
+    void jukebox_load_discs();
+    jukebox_load_discs();   // the extra music discs (Europe, Japan) for the Jukebox
 #ifndef GT_HEADLESS_ONLY
     void custom_race_table_startup();
     custom_race_table_startup();   // no Custom Race car table yet: read it in the background

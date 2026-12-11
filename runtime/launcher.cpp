@@ -31,6 +31,7 @@
 #include "rt.h"
 #include "gtversion.h"
 #include "updater.h"
+#include "jukebox.h"
 
 std::string config_str(const char* key, const char* def);
 int config_int(const char* key, int def);
@@ -56,7 +57,7 @@ constexpr float CARD_X = 24, CARD_R = W - 24, LABEL_X = 48, CTRL_R = W - 48;
 float PILL_T, PILL_B, PLAY_T, PLAY_B;
 void set_height(float h) { H = h, PILL_T = H - 116, PILL_B = H - 82, PLAY_T = H - 64, PLAY_B = H - 16; }
 
-enum Id { ID_NONE, ID_BROWSE, ID_FIND, ID_UPDATE, ID_SKIP, ID_ABOUT, ID_PLAY };
+enum Id { ID_NONE, ID_BROWSE, ID_FIND, ID_UPDATE, ID_SKIP, ID_ABOUT, ID_PLAY, ID_EU_ADD, ID_EU_DEL, ID_JP_ADD, ID_JP_DEL };
 enum Kind { K_BUTTON, K_PLAY, K_LINK };
 
 struct Widget {
@@ -82,6 +83,13 @@ std::string disc;
 enum DiscState { DISC_OK, DISC_NONE, DISC_BAD } disc_state;
 std::wstring disc_msg, disc_detail;
 D2D1_RECT_F disc_box, update_box;
+
+// The extra music discs (Europe, Japan): optional, for the Jukebox (jukebox.cpp).
+// Saved to the ini as soon as they are chosen or removed.
+bool in_game;            // opened from the game's Options (Music Discs): the game disc stays as it is
+struct Extra { int region; std::string path; DiscState state = DISC_NONE; std::wstring msg; D2D1_RECT_F box{}; };
+Extra extra[2] = {{MR_EUROPE}, {MR_JAPAN}};
+constexpr float EXTRA_H = 176;
 
 UpdateInfo uinfo;        // a newer release, when the check found one
 // the update being fetched on a thread: download, then unpack (zip) or run the installer
@@ -320,6 +328,74 @@ void set_disc(const std::string& p) {
     redraw();
 }
 
+void check_extra(Extra& e) {
+    if (e.path.empty()) {
+        e.state = DISC_NONE;
+        e.msg = L"Not added.";
+        return;
+    }
+    std::string why;
+    int r = music_disc_region(e.path, &why);
+    if (r == e.region) {
+        e.state = DISC_OK;
+        e.msg = widen(e.path.substr(e.path.find_last_of("\\/") + 1));
+    } else {
+        e.state = DISC_BAD;
+        e.msg = r < 0 ? widen(why) : L"This is the " + widen(music_region_name(r)) + L" disc, not the " + widen(music_region_name(e.region)) + L" one.";
+    }
+}
+
+void save_extra(Extra& e) { config_set(g_ini, "game", music_disc_key(e.region), e.path); }
+
+// A chosen image: into the slot of its region (a Japanese disc picked for
+// Europe goes to Japan). Returns false if it is no extra disc at all.
+bool set_extra(int slot, const std::string& p) {
+    std::string why;
+    int r = music_disc_region(p, &why);
+    if (r == MR_USA) {
+        flash = L"That is the USA disc: it is already your game disc.", flash_tone = C::WARN_WASH;
+        return false;
+    }
+    if (r < 0) {
+        flash = widen(why) + L" Choose the European or Japanese Gran Turismo disc.", flash_tone = C::BAD_WASH;
+        return false;
+    }
+    Extra& e = extra[r == MR_JAPAN ? 1 : 0];
+    e.path = p;
+    check_extra(e);
+    save_extra(e);
+    flash = widen(music_region_name(r)) + L" disc added: its race music is in the Jukebox.", flash_tone = C::GOOD_WASH;
+    if (slot >= 0 && &e != &extra[slot]) flash = L"That is the " + widen(music_region_name(r)) + L" disc: added there.";
+    if (Widget* w = find(r == MR_JAPAN ? ID_JP_DEL : ID_EU_DEL)) w->enabled = true;
+    redraw();
+    return true;
+}
+
+void browse_extra(int slot) {
+    Extra& e = extra[slot];
+    char path[MAX_PATH] = {};
+    snprintf(path, sizeof path, "%s", (e.path.empty() ? disc : e.path).c_str());
+    OPENFILENAMEA o{};
+    o.lStructSize = sizeof o;
+    o.hwndOwner = wnd;
+    o.lpstrFilter = "Disc image (*.cue, *.chd)\0*.cue;*.chd\0All files\0*.*\0";
+    o.lpstrFile = path;
+    o.nMaxFile = MAX_PATH;
+    std::string title = std::string("Choose your Gran Turismo (") + music_region_name(e.region) + ") disc image";
+    o.lpstrTitle = title.c_str();
+    o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameA(&o)) set_extra(slot, path);
+}
+
+void remove_extra(int slot) {
+    Extra& e = extra[slot];
+    e.path.clear();
+    check_extra(e);
+    save_extra(e);
+    flash = widen(music_region_name(e.region)) + L" disc removed.", flash_tone = 0;
+    if (Widget* w = find(slot ? ID_JP_DEL : ID_EU_DEL)) w->enabled = false;
+}
+
 void browse() {
     char path[MAX_PATH] = {};
     snprintf(path, sizeof path, "%s", disc.c_str());
@@ -350,11 +426,25 @@ void build() {
     float y = PAGE_Y;
     cards.push_back({Rf(CARD_X, y, CARD_R, y + 150), L"YOUR GAME DISC"});
     disc_box = Rf(LABEL_X, y + 46, CTRL_R, y + 138);
-    add(K_BUTTON, ID_BROWSE, Rf(CTRL_R - 180, y + 56, CTRL_R - 14, y + 88), L"Choose image...");
-    add(K_BUTTON, ID_FIND, Rf(CTRL_R - 180, y + 96, CTRL_R - 14, y + 128), L"Search again");
+    add(K_BUTTON, ID_BROWSE, Rf(CTRL_R - 180, y + 56, CTRL_R - 14, y + 88), L"Choose image...").enabled = !in_game;
+    add(K_BUTTON, ID_FIND, Rf(CTRL_R - 180, y + 96, CTRL_R - 14, y + 128), L"Search again").enabled = !in_game;
     y += 150 + 16;
+    // the extra music discs
+    cards.push_back({Rf(CARD_X, y, CARD_R, y + EXTRA_H), L"EXTRA MUSIC DISCS  (OPTIONAL)"});
+    for (int i = 0; i < 2; i++) {
+        Extra& e = extra[i];
+        e.path = config_str((std::string("game.") + music_disc_key(e.region)).c_str(), "");
+        if (e.path.size() >= 2 && e.path.front() == '"' && e.path.back() == '"') e.path = e.path.substr(1, e.path.size() - 2);
+        check_extra(e);
+        float t = y + 66 + 52 * i;
+        e.box = Rf(LABEL_X, t, CTRL_R, t + 44);
+        add(K_BUTTON, i ? ID_JP_ADD : ID_EU_ADD, Rf(CTRL_R - 204, t + 7, CTRL_R - 104, t + 37), L"Choose...");
+        add(K_BUTTON, i ? ID_JP_DEL : ID_EU_DEL, Rf(CTRL_R - 96, t + 7, CTRL_R - 10, t + 37), L"Remove").enabled = !e.path.empty();
+    }
+    y += EXTRA_H + 16;
     float bottom = PILL_T - 24;
-    if (uinfo.newer) {
+    if (in_game) {
+    } else if (uinfo.newer) {
         cards.push_back({Rf(CARD_X, y, CARD_R, bottom), L"UPDATE AVAILABLE"});
         update_box = Rf(LABEL_X, y + 46, CTRL_R, bottom - 12);
         add(K_BUTTON, ID_UPDATE, Rf(CTRL_R - 180, bottom - 50, CTRL_R - 14, bottom - 18),
@@ -365,9 +455,10 @@ void build() {
         update_box = Rf(LABEL_X, y + 46, CTRL_R, bottom - 12);
     }
     add(K_LINK, ID_ABOUT, Rf(CARD_X + 14, PLAY_T + 8, CARD_X + 14 + text_width(L"About", f_link) + 4, PLAY_B - 8), L"About");
-    add(K_PLAY, ID_PLAY, Rf(W - 24 - 232, PLAY_T, W - 24, PLAY_B), L"Play");
-    find(ID_PLAY)->enabled = disc_state == DISC_OK;
-    focus = (int)(find(disc_state == DISC_OK ? (uinfo.newer ? ID_UPDATE : ID_PLAY) : ID_BROWSE) - ws.data());
+    add(K_PLAY, ID_PLAY, Rf(W - 24 - 232, PLAY_T, W - 24, PLAY_B), in_game ? L"Back to Game" : L"Play");
+    find(ID_PLAY)->enabled = in_game || disc_state == DISC_OK;
+    focus = (int)(find(in_game ? (extra[0].state == DISC_OK ? ID_JP_ADD : ID_EU_ADD)
+                       : disc_state == DISC_OK ? (uinfo.newer ? ID_UPDATE : ID_PLAY) : ID_BROWSE) - ws.data());
 }
 
 // ------------------------------------------------------------------ painting
@@ -390,7 +481,7 @@ void paint_header() {
     text(L"Gran Turismo", f_title, Rf(tx, 14, sx - 30, 58), C::LIT);
     text(L"Recompiled for Windows. The game's data comes from your own disc.", f_sub, Rf(tx + 2, 56, sx - 44, 80), C::DIM);
 
-    std::wstring st = disc_state != DISC_OK ? L"DISC NEEDED" : uinfo.newer ? L"UPDATE OUT" : L"READY TO RACE";
+    std::wstring st = in_game ? L"MUSIC DISCS" : disc_state != DISC_OK ? L"DISC NEEDED" : uinfo.newer ? L"UPDATE OUT" : L"READY TO RACE";
     text(st, f_state, Rf(sx - 20, 18, W - 24, 50), disc_state == DISC_OK && !uinfo.newer ? C::LIT : C::ACCENT, RIGHT, false, 1,
          false);   // the italic's overhang is not cut off
     text(L"version " + widen(GT_VERSION), f_ver, Rf(sx - 20, 50, W - 24, 68), C::DIM, RIGHT);
@@ -421,6 +512,28 @@ void paint_disc_box() {
     text(disc_detail, f_hint, Rf(tx, b.top + 58, tr, b.top + 78), C::DIM);
 }
 
+void paint_extra_boxes() {
+    const Card* card = nullptr;
+    for (const Card& c : cards)
+        if (c.title.rfind(L"EXTRA", 0) == 0) card = &c;
+    if (!card) return;
+    text(L"Their own race music, for the Jukebox on the game's Options screen. Add either, both or neither.",
+         f_hint, Rf(LABEL_X, card->r.top + 38, CTRL_R, card->r.top + 58), C::DIM);
+    for (const Extra& e : extra) {
+        const D2D1_RECT_F& b = e.box;
+        UINT32 wash = e.state == DISC_OK ? C::GOOD_WASH : e.state == DISC_NONE ? C::PANEL : C::BAD_WASH;
+        UINT32 edge = e.state == DISC_OK ? C::GOOD_EDGE : e.state == DISC_NONE ? C::CTRL_EDGE : C::BAD_EDGE;
+        round_rect(b, 6, wash, edge);
+        if (e.state == DISC_OK) check_mark(b.left + 14, b.top + 13, 16, C::GOOD);
+        else if (e.state == DISC_BAD) cross_mark(b.left + 16, b.top + 16, 12, C::BAD);
+        else rt->DrawEllipse(D2D1::Ellipse({b.left + 22, b.top + 22}, 7, 7), B(C::DIM), 1.6f);
+        float tx = b.left + 44, tr = b.right - 214;
+        text(widen(music_region_name(e.region)) + (e.region == MR_JAPAN ? L"  (SCPS-10045)" : L"  (SCES-00984)"), f_bodyb,
+             Rf(tx, b.top + 3, tr, b.top + 23), C::LIT);
+        text(e.msg, f_hint, Rf(tx, b.top + 22, tr, b.top + 41), e.state == DISC_BAD ? C::BAD : e.state == DISC_OK ? C::TEXT : C::DIM);
+    }
+}
+
 // First lines of the release notes, Markdown marks dropped.
 std::wstring notes_excerpt(const std::string& md, int max_lines) {
     std::wstring out;
@@ -445,11 +558,12 @@ std::wstring notes_excerpt(const std::string& md, int max_lines) {
 
 void paint_update_box() {
     const D2D1_RECT_F& b = update_box;
+    if (in_game) return;
     if (!uinfo.newer) {
         // where the settings went
         text(L"Every setting is on the game's Options screen.", f_bodyb, Rf(b.left, b.top, b.right, b.top + 22), C::LIT);
         text(L"On the title screen choose Options, then press Left or Right past the game's own pages: Game "
-             L"Settings, Display, Picture Quality, Button Mapping and Racing Wheel follow them.",
+             L"Settings, Display, Picture Quality, Button Mapping, Racing Wheel, Jukebox and Music Discs follow them.",
              f_body, Rf(b.left, b.top + 28, b.right, b.top + 80), C::TEXT, LEFT, true);
         text(L"This window only comes back to choose another disc image or to offer an update.",
              f_hint, Rf(b.left, b.top + 84, b.right, b.bottom + 8), C::DIM, LEFT, true);
@@ -517,6 +631,7 @@ void paint_focus() {
 std::wstring status_line(UINT32& tone) {
     tone = 0;
     if (!flash.empty()) { tone = flash_tone; return flash; }
+    if (in_game) return L"Discs are saved as you choose them. Back to Game when you are done.";
     if (disc_state != DISC_OK) {
         tone = disc_state == DISC_BAD ? C::BAD_WASH : 0;
         return disc_state == DISC_NONE ? L"Choose your disc image to begin." : L"Choose another disc image.";
@@ -549,6 +664,7 @@ void paint() {
     paint_header();
     for (const Card& c : cards) paint_card(c);
     paint_disc_box();
+    paint_extra_boxes();
     paint_update_box();
     for (int i = 0; i < (int)ws.size(); i++) paint_widget(i);
     paint_footer();
@@ -569,6 +685,7 @@ void about() {
 }
 
 void launch_play() {
+    if (in_game) { play = true; DestroyWindow(wnd); return; }
     if (disc_state != DISC_OK) {
         flash = L"Choose your disc image first.", flash_tone = C::BAD_WASH;
         redraw();
@@ -654,6 +771,10 @@ void command(int id) {
         if (Widget* w = find(ID_SKIP)) w->enabled = false;
         break;
     case ID_ABOUT: about(); break;
+    case ID_EU_ADD: browse_extra(0); break;
+    case ID_JP_ADD: browse_extra(1); break;
+    case ID_EU_DEL: remove_extra(0); break;
+    case ID_JP_DEL: remove_extra(1); break;
     case ID_PLAY: launch_play(); return;
     }
     redraw();
@@ -696,8 +817,9 @@ void key(int k, bool shift = false) {
 }
 
 // Controller: D-pad / left stick move, A select, Start plays.
+WORD pad_prev = 0xFFFF;   // buttons held when the window opened are not presses
 void poll_pad() {
-    static WORD prev;
+    WORD& prev = pad_prev;
     static DWORD held_since, last_repeat;
     XINPUT_STATE s{};
     WORD b = 0;
@@ -778,7 +900,10 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (DragQueryFileA((HDROP)wp, 0, p, MAX_PATH)) {
             std::string s = p;
             const char* ext = s.size() > 4 ? s.c_str() + s.size() - 4 : "";
-            if (_stricmp(ext, ".cue") == 0 || _stricmp(ext, ".chd") == 0) set_disc(s), flash.clear();
+            int region = (_stricmp(ext, ".cue") == 0 || _stricmp(ext, ".chd") == 0) ? music_disc_region(s, nullptr) : -2;
+            if (region == MR_EUROPE || region == MR_JAPAN) set_extra(-1, s);
+            else if (region != -2 && in_game) flash = L"Drop the European or Japanese disc's .cue or .chd here.", flash_tone = C::BAD_WASH;
+            else if (region != -2) set_disc(s), flash.clear();
             else flash = L"That is not a .cue or .chd file. Drop the .cue or .chd of your disc image.", flash_tone = C::BAD_WASH;
         }
         DragFinish((HDROP)wp);
@@ -815,6 +940,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
+        if (HWND o = GetWindow(h, GW_OWNER)) EnableWindow(o, TRUE);   // before it goes, so the game gets the focus back
         KillTimer(h, 1);
         PostQuitMessage(0);
         return 0;
@@ -873,14 +999,33 @@ void launcher_disc_rejected(const std::string& path) { config_set("gtrecomp.ini"
 
 // Returns false if the user closed the window instead of starting the game
 // (or an update is being installed). `update`: a newer release to offer, or null.
+static bool run_window(const std::string& ini_path, const UpdateInfo* update, HWND owner);
 bool run_launcher(const std::string& ini_path, const UpdateInfo* update) {
+    in_game = dev_env("GT_LAUNCHER_MUSIC") != nullptr;   // debug: the Music Discs window, as from the game
+    return run_window(ini_path, update, nullptr);
+}
+// From the game's Options (Music Discs): the extra discs only, over the game's
+// window, which waits. Returns when it closes; the discs are in the ini.
+void run_music_discs_launcher(const std::string& ini_path, void* owner) {
+    in_game = true;
+    if (owner) EnableWindow((HWND)owner, FALSE);
+    run_window(ini_path, nullptr, (HWND)owner);
+    if (owner) {
+        EnableWindow((HWND)owner, TRUE);
+        SetForegroundWindow((HWND)owner);
+    }
+    in_game = false;
+}
+
+static bool run_window(const std::string& ini_path, const UpdateInfo* update, HWND owner) {
     g_ini = ini_path;
+    pad_prev = 0xFFFF;
     play = quit_for_update = false;
     ws.clear(), cards.clear();
     hover = pressed = focus = -1;
     uinfo = update ? *update : UpdateInfo{};
     flash.clear();
-    set_height(uinfo.newer ? 650 : 580);
+    set_height(in_game ? 618 : uinfo.newer ? 650 + EXTRA_H + 16 : 580 + EXTRA_H + 16);
 
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2f)) ||
@@ -930,7 +1075,7 @@ bool run_launcher(const std::string& ini_path, const UpdateInfo* update) {
     int ww = r.right - r.left, wh = r.bottom - r.top;
     wnd = CreateWindowW(L"GTRecompLauncher", L"Gran Turismo - Recompiled", style,
                         work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - wh) / 2, ww,
-                        wh, nullptr, nullptr, wc.hInstance, nullptr);
+                        wh, owner, nullptr, wc.hInstance, nullptr);
     BOOL dark = TRUE;
     DwmSetWindowAttribute(wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = RGB(0x1e, 0x26, 0x35);

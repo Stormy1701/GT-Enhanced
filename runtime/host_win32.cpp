@@ -15,6 +15,10 @@
 #include "wheel.h"
 
 void options_pages_frame();   // options_pages.cpp
+void options_pages_rebuild();
+bool options_pages_take_launcher_request();
+void run_music_discs_launcher(const std::string& ini_path, void* owner);   // launcher.cpp
+void jukebox_load_discs();    // jukebox.cpp
 
 void headless_frame();
 void headless_pad_read(int port, uint8_t* out, int maxlen, int* len);
@@ -354,6 +358,23 @@ void run_original_panel() {
     QueryPerformanceCounter(&next_frame);
 }
 
+// Options > Music Discs > Add or Remove Discs: the launcher, over the game's
+// window (the game waits), then the discs again and the Jukebox's rows.
+void run_music_discs() {
+    rt_log(0, "music discs: launcher opened from Options");
+    TriggerFx off;
+    input_set_rumble(0, 0, off, off, 0x0060FF);
+    wheel_ffb(WheelFfb{});
+    bool fs = fullscreen;
+    if (fs) host_set_fullscreen(false);   // the launcher is a small window: not under a borderless game
+    run_music_discs_launcher("gtrecomp.ini", hwnd);
+    if (fs) host_set_fullscreen(true);
+    jukebox_load_discs();
+    options_pages_rebuild();
+    input_suppress_until_release();   // the buttons that closed it
+    QueryPerformanceCounter(&next_frame);
+}
+
 // The Custom Race screen: the game runs on under it (its music too), so the
 // screen takes the menu input once a frame instead of the game.
 void custom_race_frame(const MenuInput& mi) {
@@ -407,6 +428,7 @@ void host_frame(bool) {
         input_menu_state(mi);
         custom_race_frame(mi);
         options_pages_frame();
+        if (options_pages_take_launcher_request()) run_music_discs();
         if (const char* f = dev_env("GT_ORIG_PANEL"); f && frames == (uint64_t)atoi(f)) mi.key_toggle = true;
         if (original_panel_update(mi)) run_original_panel();
     }
