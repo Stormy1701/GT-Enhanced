@@ -27,7 +27,28 @@ on the PlayStation. It is one setting away, and one button press brings you back
 
 ---
 
-## What's new in 0.9.41
+## What's new in 0.9.5
+
+- **2 Player Battle works:** plug in a second controller and it is player 2 on the split screen.
+  The second pad you connect (Xbox pads first, then DualSense / DualShock 4) drives the second
+  car with the same pad bindings as player 1, with its own rumble and a red light bar on a
+  PlayStation pad. The keyboard and a racing wheel stay with player 1. A PlayStation pad that
+  Steam Input or DS4Windows also shows as an Xbox pad isn't taken as a second player.
+- **Split-screen HUD:** each half shows its own lap, position, tachometer and speed in HD, and the
+  other player's wheels and shadow no longer jump sideways in widescreen.
+- **Smoother races** on Special Stage Route 5, Special Stage Route 11 and Autumn Ring: busy frames
+  that dropped the frame rate there are much cheaper to draw.
+- **Smart AI** no longer steers towards the wall it's already running wide to, so opponents stop
+  scraping the same corner every lap.
+- **Crash reports:** if the game crashes, `gtrecomp.log` gets a report (with `gtrecomp_crash.dmp`
+  and `ram_dump.bin` beside it) and the game tells you what to send.
+- **Graphics start-up:** on PCs where the usual window mode isn't available, the game falls back to
+  older ones instead of failing, and if Direct3D 11 can't start at all it says so instead of
+  showing a black window.
+- **Fixed:** the original licence briefing screen flashing up when you choose Try Again, and the
+  GT World Cup description (it has six races).
+
+### 0.9.41
 
 - **Fixed: keyboard and d-pad steering.** The arrow keys and the d-pad (Steer Left / Steer Right)
   now steer the car in a race. The Steering row's Keyboard cell on **Driving Controls** shows and
@@ -453,6 +474,9 @@ one is off in Preservation Mode.
   and the menu buttons go back to their defaults.
 - **Shifting:** by default the pad's A shifts up and X shifts down while you drive, and stay Cross
   and Square everywhere else; a wheel's paddles shift too.
+- **Two players:** for Arcade's 2 Player Battle, the second pad connected (Xbox pads first, then
+  PlayStation pads) is player 2 on controller port 2, with the same pad bindings and its own rumble.
+  The keyboard and a wheel always belong to player 1.
 
 **Default controls**
 
