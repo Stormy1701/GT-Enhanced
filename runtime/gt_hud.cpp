@@ -63,6 +63,7 @@ struct Tach { bool on = false; float x = 0, y = 0, rpm = 0, full = 1; int n = 0,
 struct Tyres { bool on = false; float x = 0, y = 0; float v[4] = {}; };
 struct Frame {
     Tach tach;
+    Tach tach2;   // split screen: the lower half's tachometer
     Tyres tyres;
     std::vector<Glyph> glyphs;
     std::vector<Box> boxes;
@@ -78,7 +79,17 @@ struct Frame {
     int bar_sel = 0;
     int16_t bar_box[2][4] = {};
 };
-Frame building, shown;
+// The frame being built, the one on screen. In the 2 Player Battle the game
+// draws each half of the screen as a frame of its own (0x8002B8A0 with
+// player 1 / 2, each ended by 0x8007029C): each half is built apart
+// (frames[1] / frames[2]) and the HUD shows the last of both together.
+Frame frames[3], shown;
+Frame split_last[2];        // the last complete frame of each half
+uint64_t split_at[2] = {~0ull, ~0ull};
+int cur_frame = 0;          // 0 full screen, 1 / 2 split screen player 1 / 2
+int hud_yoff = 0;           // native px the half being drawn is moved down
+bool split_on = false;      // the split screen was drawn lately
+#define building frames[cur_frame]
 uint8_t role = R_NONE;
 uint8_t font_size = 1;
 // packet ranges (24-bit) of the glyph sprites printed by the running element
@@ -123,6 +134,7 @@ void record(const std::string& text, uint32_t p0, uint32_t p1) {
         if (ci >= text.size()) break;
         int16_t x = (int16_t)mem_r16(p + 8), y = (int16_t)mem_r16(p + 10);
         int w = mem_r16(p + 16), h = mem_r16(p + 18);
+        y = (int16_t)(y + hud_yoff);
         building.glyphs.push_back({text[ci], role, font_size, x, y, (int16_t)(x + w), (int16_t)(y + h), mem_r32(p + 4) & 0xFFFFFF});
         ci++;
     }
@@ -245,7 +257,7 @@ void element(CPU* c, RecompFunc orig, Role r) {
         t.full = (float)(int16_t)mem_r16(car + 2348);
         t.rpm = (float)(int16_t)mem_r16(car + 78);
         t.x = (float)ex;
-        t.y = (float)ey;
+        t.y = (float)(ey + hud_yoff);
         t.on = dial = t.n >= 2 && t.n <= 64 && t.full > 0;
     }
     // Results boxes (0x8006F4D0: 24-byte flat quads): drawn in HD with the
@@ -264,7 +276,7 @@ void element(CPU* c, RecompFunc orig, Role r) {
                 x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
             }
             if (blog) rt_log(0, "box: %d,%d-%d,%d cmd=%02x rgb=%06x", x0, y0, x1, y1, cmd, mem_r32(p + 4) & 0xFFFFFF);
-            building.boxes.push_back({x0, y0, x1, y1, mem_r32(p + 4) & 0xFFFFFF, (cmd & 2) != 0});
+            building.boxes.push_back({x0, (int16_t)(y0 + hud_yoff), x1, (int16_t)(y1 + hud_yoff), mem_r32(p + 4) & 0xFFFFFF, (cmd & 2) != 0});
             boxes.push_back(p & 0xFFFFFF);
         }
     }
@@ -349,7 +361,10 @@ bool course_path() {
 }  // namespace
 
 void gt_hud_reset() {
-    building = Frame{};
+    for (Frame& f : frames) f = Frame{};
+    for (Frame& f : split_last) f = Frame{};
+    split_at[0] = split_at[1] = ~0ull;
+    split_on = false;
     shown = Frame{};
     role = R_NONE;
     glyph_pkts.clear();
@@ -358,9 +373,16 @@ void gt_hud_reset() {
 
 bool gt_hud_screen_packet(uint32_t pkt) {
     pkt &= 0xFFFFFF;
-    for (const Frame* f : {&shown, &building})
-        for (const auto& r : f->elem_pkts)
-            if (pkt >= r.first && pkt < r.second) return true;
+    // Split screen: each half's list is drawn before the next half starts
+    // (0x8002B8A0 then DrawSync), so only the frames being built count; the
+    // halves share packet memory, and a range of the half drawn before made
+    // the renderer squeeze the other half's car packets as HUD (the other
+    // player's wheels and shadow jumped sideways every other frame).
+    const Frame* none = nullptr;
+    for (const Frame* f : std::initializer_list<const Frame*>{split_on ? none : &shown, &frames[0], &frames[1], &frames[2]})
+        if (f)
+            for (const auto& r : f->elem_pkts)
+                if (pkt >= r.first && pkt < r.second) return true;
     return false;
 }
 
@@ -442,9 +464,59 @@ void gt_hud_commit(uint64_t now) {
         if (g_bar_from == ~0ull || now - g_bar_last > 20) g_bar_from = now;
         g_bar_last = now;
     }
-    shown = std::move(building);
-    building = Frame{};
+    // a split-screen half ended: kept as that half's latest; the screen
+    // shows both halves' latest (a half not drawn lately is left out)
+    bool split = false;
+    for (int h = 0; h < 2; h++) {
+        Frame& f = frames[1 + h];
+        if (f.any || !f.elem_pkts.empty()) {
+            split_last[h] = std::move(f);
+            split_at[h] = now;
+        }
+        f = Frame{};
+        split |= split_at[h] != ~0ull && now - split_at[h] <= 8;
+    }
+    split_on = split;
+    if (!split) {
+        shown = std::move(frames[0]);
+    } else {
+        // the top half (player 2) first, then the lower half (player 1)
+        Frame m = std::move(frames[0]);
+        for (int h : {1, 0}) {
+            if (split_at[h] == ~0ull || now - split_at[h] > 8) continue;
+            const Frame& f = split_last[h];
+            m.any |= f.any;
+            m.glyphs.insert(m.glyphs.end(), f.glyphs.begin(), f.glyphs.end());
+            m.boxes.insert(m.boxes.end(), f.boxes.begin(), f.boxes.end());
+            // the packet ranges only of the half just ended: the other half's are
+            // from the frame before, and that memory now holds this frame's car
+            // and track packets (a stale range made the renderer squeeze them as
+            // HUD: the other player's wheels and shadow jumped sideways)
+            if (split_at[h] == now) m.elem_pkts.insert(m.elem_pkts.end(), f.elem_pkts.begin(), f.elem_pkts.end());
+            if (f.tach.on) (m.tach.on ? m.tach2 : m.tach) = f.tach;
+            if (f.tyres.on && !m.tyres.on) m.tyres = f.tyres;
+            if (f.map && !m.map) { m.map = true; m.map_x = f.map_x; m.map_y = f.map_y; m.dots = f.dots; }
+            if (f.bar && !m.bar) {
+                m.bar = true;
+                m.bar_opt[0] = f.bar_opt[0]; m.bar_opt[1] = f.bar_opt[1];
+                m.bar_sel = f.bar_sel;
+                std::copy(&f.bar_box[0][0], &f.bar_box[0][0] + 8, &m.bar_box[0][0]);
+            }
+        }
+        shown = std::move(m);
+    }
+    frames[0] = Frame{};
     licence_targets(lic_targets);
+}
+
+// 0x8002B8A0 (player) draws one view of the race: 0 the whole screen, 1 / 2
+// the 2 Player Battle's lower / upper half. Each half is drawn with the
+// game's own 320x240 coordinates and moved into place by its drawing offset
+// (set after the HUD, 0x8006F478: player 1 at y + 120), so its HUD is
+// recorded 120 px lower for player 1.
+void gt_hud_viewport(int player) {
+    cur_frame = player == 1 || player == 2 ? player : 0;
+    hud_yoff = player == 1 ? 120 : 0;
 }
 
 // ---- text capture -------------------------------------------------------------
@@ -707,14 +779,14 @@ extern "C" void hook_hud_map(CPU* c, RecompFunc orig) {
             float x = (float)(int16_t)mem_r16(p + 8 + 4 * v), y = (float)(int16_t)mem_r16(p + 10 + 4 * v);
             x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
         }
-        building.dots.push_back({(x0 + x1) * 0.5f, (y0 + y1) * 0.5f, rgb});
+        building.dots.push_back({(x0 + x1) * 0.5f, (y0 + y1) * 0.5f + (float)hud_yoff, rgb});
     }
     if (!sprite) { building.dots.clear(); return; }
     unlink(ot, old_head, [&](uint32_t a) { return std::find(drop.begin(), drop.end(), a) != drop.end(); });
     building.map = true;
     building.any = true;
     building.map_x = ox;
-    building.map_y = oy;
+    building.map_y = oy + (float)hud_yoff;
 }
 
 // ---- tyre graphic (endurance races) ------------------------------------------------
@@ -760,7 +832,7 @@ extern "C" void hook_hud_tyres(CPU* c, RecompFunc orig) {
     Tyres& t = building.tyres;
     t.on = true;
     t.x = x;
-    t.y = y;
+    t.y = y + (float)hud_yoff;
     for (int w = 0; w < 4; w++) t.v[w] = (float)(int8_t)mem_r8(car + 215 + 68 * w);
     building.any = true;
 }
@@ -1139,6 +1211,7 @@ bool gt_hud_build(std::vector<UiItem>& out, const HudOverlay& ov, float vx, floa
         }
     }
     if (f.tach.on) tach(out, f.tach, origin(f.tach.x), vy, s);
+    if (f.tach2.on) tach(out, f.tach2, origin(f.tach2.x), vy, s);
     if (f.tyres.on) tyre_graphic(out, f.tyres, origin(f.tyres.x), vy, s);
     // Licence test: the gold / silver / bronze target times in the bottom
     // left, each behind the licence screens' trophy in its metal, in the HUD's orange.

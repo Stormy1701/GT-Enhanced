@@ -1,4 +1,5 @@
-// SIO0 (controller port) with a DualShock pad on port 1.
+// SIO0 (controller ports): a DualShock pad on port 1, and on port 2 when a
+// second controller is plugged in (player 2 of the 2 Player Battle).
 //
 // Gran Turismo uses PsyQ's direct libpad: it drives the serial port itself
 // from interrupt callbacks instead of the BIOS pad driver. Each byte the game
@@ -15,6 +16,7 @@
 #include <algorithm>
 
 void input_pad_motors(uint8_t small, uint8_t large);
+void input_pad2_motors(uint8_t small, uint8_t large);   // port 2's
 bool custom_race_pad(uint16_t& pressed);              // custom_race.cpp
 bool fe_circle_is_back();                             // front_end.cpp
 bool gt_collection_pad(uint8_t& lo, uint8_t& hi);     // gt_race.cpp
@@ -46,21 +48,22 @@ struct Pad {
     uint8_t reply[9]{};
     int len = 0;               // packet length (including the 0x01 address byte)
     uint8_t arg[9]{};          // bytes received from the host
-} pad;
+} pads[2];
 
-uint8_t pad_id() {
+uint8_t pad_id(const Pad& pad) {
     if (pad.config) return 0xF3;
     return pad.analog ? 0x73 : 0x41;
 }
 
 // Fill pad.reply[3..] for the command now known (pad.cmd).
-void pad_begin_command() {
+void pad_begin_command(Pad& pad, int port) {
     uint8_t host[16]{};
     int n = 0;
-    host_pad_read(0, host, (int)sizeof host, &n);
+    host_pad_read(port, host, (int)sizeof host, &n);
     uint8_t lo = n >= 4 ? host[2] : 0xFF, hi = n >= 4 ? host[3] : 0xFF;
-    // a Custom Race starting: the runtime presses through the menus
-    if (uint16_t pr = 0; !g_cfg.original_game && custom_race_pad(pr)) {
+    // the runtime's own screens and menus take player 1's pad only
+    if (port != 0) {
+    } else if (uint16_t pr = 0; !g_cfg.original_game && custom_race_pad(pr)) {
         lo = (uint8_t)~pr;
         hi = (uint8_t)(~pr >> 8);
         n = 4;
@@ -79,7 +82,7 @@ void pad_begin_command() {
     // Debug: GT_AUTOSHIFT=rpm presses R2 (shift up) whenever the player's car revs past rpm
     // (with GT_AUTOPILOT a manual car is driven like an automatic, to test gearboxes)
     static const int autoshift = [] { const char* e = getenv("GT_AUTOSHIFT"); return e ? atoi(e) : 0; }();
-    if (autoshift > 0) {
+    if (autoshift > 0 && port == 0) {
         static uint64_t last;
         uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
         CarTelemetry t = gt_car_telemetry();
@@ -96,7 +99,7 @@ void pad_begin_command() {
     uint8_t* r = pad.reply;
     std::fill(r, r + 9, 0x00);
     r[0] = 0xFF;
-    r[1] = pad_id();
+    r[1] = pad_id(pad);
     r[2] = 0x5A;
     bool wide = pad.analog || pad.config;
     pad.len = wide ? 9 : 5;
@@ -120,19 +123,28 @@ void pad_begin_command() {
     }
 }
 
-// Exchange one byte with the pad. Returns the reply; *ack = device wants more.
-uint8_t pad_exchange(uint8_t in, bool* ack) {
+// A controller is plugged into port 2 (the host has a second pad).
+bool port2_connected() {
+    uint8_t host[16]{};
+    int n = 0;
+    host_pad_read(1, host, (int)sizeof host, &n);
+    return n >= 4;
+}
+
+// Exchange one byte with the pad on `port`. Returns the reply; *ack = device wants more.
+uint8_t pad_exchange(int port, uint8_t in, bool* ack) {
+    Pad& pad = pads[port];
     *ack = false;
     int p = pad.pos;
     if (p < 0) return 0xFF;
     uint8_t out = 0xFF;
     if (p == 0) {                       // address
-        if (in != 0x01) { pad.pos = -1; return 0xFF; }
+        if (in != 0x01 || (port == 1 && !port2_connected())) { pad.pos = -1; return 0xFF; }
         out = 0xFF;
         pad.len = 3;
     } else if (p == 1) {                // command
         pad.cmd = in;
-        pad_begin_command();
+        pad_begin_command(pad, port);
         out = pad.reply[1];
     } else {
         pad.arg[std::min(p, 8)] = in;
@@ -162,7 +174,7 @@ uint8_t pad_exchange(uint8_t in, bool* ack) {
                 else if (pad.motor_map[k] == 0x01) lg = v;
             }
             if (pad.analog || pad.config) {
-                if (sm != pad.motor_small || lg != pad.motor_large) input_pad_motors(sm, lg);
+                if (sm != pad.motor_small || lg != pad.motor_large) (port ? input_pad2_motors : input_pad_motors)(sm, lg);
                 pad.motor_small = sm; pad.motor_large = lg;
             }
             break;
@@ -179,7 +191,8 @@ uint8_t pad_exchange(uint8_t in, bool* ack) {
     return out;
 }
 
-bool selected_port1() { return (ctrl & 0x0002) && !(ctrl & 0x2000); }
+// The port /JOY selects: 0 (port 1), 1 (port 2), -1 none.
+int selected_port() { return (ctrl & 0x0002) ? ((ctrl & 0x2000) ? 1 : 0) : -1; }
 
 uint64_t byte_cycles() {
     // baud reload * multiplier (mode bits 0-1: 1, 16, 64) * 8 bits; libpad uses ~250 kHz
@@ -197,7 +210,7 @@ void sio_event() {
         tx_busy = false;
         bool ack = false;
         uint8_t r = 0xFF;
-        if (selected_port1()) r = pad_exchange(tx_pending, &ack);
+        if (int port = selected_port(); port >= 0) r = pad_exchange(port, tx_pending, &ack);
         if (rx_count < 8) rx_fifo[rx_count++] = r;
         if (ack) {
             ack_this = true;
@@ -244,26 +257,26 @@ uint32_t sio_read(uint32_t off, int) {
 void sio_write(uint32_t off, uint32_t v, int) {
     switch (off) {
     case 0x0:
-        LOG(LOG_PAD, "sio tx %02x ctrl=%04x pos=%d", v & 0xFF, ctrl, pad.pos);
+        LOG(LOG_PAD, "sio tx %02x ctrl=%04x pos=%d/%d", v & 0xFF, ctrl, pads[0].pos, pads[1].pos);
         tx_pending = (uint8_t)v;
         tx_busy = true;
         ack_level = false;
-        if (selected_port1() && pad.pos < 0 && v == 0x01) pad.pos = 0;
+        if (int port = selected_port(); port >= 0 && pads[port].pos < 0 && v == 0x01) pads[port].pos = 0;
         sched_in(EV_SIO, byte_cycles());
         break;
     case 0x8: mode = (uint16_t)v; break;
     case 0xA: {
         LOG(LOG_PAD, "sio ctrl %04x", v);
-        bool was_sel = selected_port1();
+        int was_sel = selected_port();
         if (v & 0x40) {   // reset
             ctrl = 0; mode = 0; baud = 0; rx_count = 0; irq_flag = false; ack_level = false; tx_busy = false;
-            pad.pos = -1;
+            pads[0].pos = pads[1].pos = -1;
             return;
         }
         if (v & 0x10) { irq_flag = false; }   // acknowledge
         ctrl = (uint16_t)(v & ~0x50u);
-        if (!(ctrl & 0x0002)) { pad.pos = -1; ack_level = false; }   // /JOY released: packet aborted
-        else if (!was_sel && selected_port1()) pad.pos = -1;
+        if (!(ctrl & 0x0002)) { pads[0].pos = pads[1].pos = -1; ack_level = false; }   // /JOY released: packet aborted
+        else if (was_sel != selected_port()) pads[selected_port()].pos = -1;
         if (!(ctrl & 0x0004)) {}   // RX enable ignored
         break;
     }

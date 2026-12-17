@@ -29,7 +29,11 @@ struct Dev {
     HidPadState st{};
     uint8_t last_out[128]{};
     DWORD last_out_tick = 0;
-} dev;
+    std::wstring path;
+};
+// Up to two pads (the second is player 2 in a 2 Player Battle); a slot keeps
+// its pad until it is unplugged (a pending read points into the slot).
+Dev devs[2];
 
 DWORD next_scan = 0;
 bool scan_pending = true;
@@ -48,7 +52,7 @@ uint32_t crc32(uint32_t crc, const uint8_t* p, size_t n) {
     return ~crc;
 }
 
-void close_dev() {
+void close_dev(Dev& dev) {
     if (dev.h != INVALID_HANDLE_VALUE) {
         CancelIo(dev.h);
         CloseHandle(dev.h);
@@ -58,7 +62,7 @@ void close_dev() {
     dev = Dev{};
 }
 
-bool try_open(const wchar_t* path) {
+bool try_open(Dev& dev, const wchar_t* path) {
     HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OVERLAPPED, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -75,6 +79,7 @@ bool try_open(const wchar_t* path) {
     HidD_FreePreparsedData(pp);
     if (caps.UsagePage != 1 || (caps.Usage != 5 && caps.Usage != 4)) { CloseHandle(h); return false; }
     dev.h = h;
+    dev.path = path;
     dev.kind = kind;
     dev.in_len = caps.InputReportByteLength;
     dev.out_len = caps.OutputReportByteLength;
@@ -108,14 +113,17 @@ void scan() {
         std::wstring lower = p;
         for (auto& ch : lower) ch = (wchar_t)towlower(ch);
         if (lower.find(L"vid_054c") == std::wstring::npos && lower.find(L"054c") == std::wstring::npos) continue;
-        if (try_open(p.c_str())) break;
+        if (devs[0].path == p || devs[1].path == p) continue;   // already open
+        Dev* free_slot = devs[0].h == INVALID_HANDLE_VALUE ? &devs[0] : devs[1].h == INVALID_HANDLE_VALUE ? &devs[1] : nullptr;
+        if (!free_slot) break;
+        try_open(*free_slot, p.c_str());
     }
     SetupDiDestroyDeviceInfoList(set);
 }
 
 float stick(uint8_t v) { return std::clamp(((float)v - 128.0f) / 127.0f, -1.0f, 1.0f); }
 
-void parse(const uint8_t* r, int n) {
+void parse(Dev& dev, const uint8_t* r, int n) {
     HidPadState& s = dev.st;
     const uint8_t* d = nullptr;   // points at the left stick X byte
     int layout = 0;               // 0: DualSense full (sticks, triggers, then buttons), 1: DS4-style (sticks, buttons, triggers)
@@ -159,7 +167,7 @@ void parse(const uint8_t* r, int n) {
     s.kind = dev.kind;
 }
 
-bool send(const uint8_t* buf, int len) {
+bool send(Dev& dev, const uint8_t* buf, int len) {
     if (dev.h == INVALID_HANDLE_VALUE) return false;
     if (dev.writing) {
         if (!HasOverlappedIoCompleted(&dev.wr)) return false;
@@ -207,10 +215,39 @@ void hidpad_devices_changed() {
     next_scan = GetTickCount() + 500;
 }
 
-void hidpad_poll(HidPadState& out) {
+namespace {
+void poll_dev(Dev& dev, HidPadState& out) {
+    if (dev.h == INVALID_HANDLE_VALUE) { out = HidPadState{}; return; }
+    for (int guard = 0; guard < 32; guard++) {
+        if (!dev.reading) {
+            ResetEvent(dev.rd.hEvent);
+            DWORD n = 0;
+            if (ReadFile(dev.h, dev.rbuf, (DWORD)std::min<int>(dev.in_len, sizeof dev.rbuf), &n, &dev.rd)) {
+                parse(dev, dev.rbuf, (int)n);
+                continue;
+            }
+            if (GetLastError() != ERROR_IO_PENDING) { rt_log(0, "controller disconnected"); close_dev(dev); out = HidPadState{}; return; }
+            dev.reading = true;
+        }
+        DWORD n = 0;
+        if (!GetOverlappedResult(dev.h, &dev.rd, &n, FALSE)) {
+            if (GetLastError() == ERROR_IO_INCOMPLETE) break;
+            rt_log(0, "controller disconnected");
+            close_dev(dev);
+            out = HidPadState{};
+            return;
+        }
+        dev.reading = false;
+        parse(dev, dev.rbuf, (int)n);
+    }
+    out = dev.st;
+}
+}  // namespace
+
+void hidpad_poll(HidPadState& out, HidPadState* second) {
     static bool init = false;
     if (!init) { crc_init(); init = true; }
-    if (dev.h == INVALID_HANDLE_VALUE) {
+    if (devs[0].h == INVALID_HANDLE_VALUE || devs[1].h == INVALID_HANDLE_VALUE) {
         DWORD now = GetTickCount();
         // the scan (SetupDi enumeration) runs at start and after a device
         // change (hidpad_devices_changed), not on a timer
@@ -218,34 +255,14 @@ void hidpad_poll(HidPadState& out) {
             scan_pending = false;
             scan();
         }
-        if (dev.h == INVALID_HANDLE_VALUE) { out = HidPadState{}; return; }
     }
-    for (int guard = 0; guard < 32; guard++) {
-        if (!dev.reading) {
-            ResetEvent(dev.rd.hEvent);
-            DWORD n = 0;
-            if (ReadFile(dev.h, dev.rbuf, (DWORD)std::min<int>(dev.in_len, sizeof dev.rbuf), &n, &dev.rd)) {
-                parse(dev.rbuf, (int)n);
-                continue;
-            }
-            if (GetLastError() != ERROR_IO_PENDING) { rt_log(0, "controller disconnected"); close_dev(); out = HidPadState{}; return; }
-            dev.reading = true;
-        }
-        DWORD n = 0;
-        if (!GetOverlappedResult(dev.h, &dev.rd, &n, FALSE)) {
-            if (GetLastError() == ERROR_IO_INCOMPLETE) break;
-            rt_log(0, "controller disconnected");
-            close_dev();
-            out = HidPadState{};
-            return;
-        }
-        dev.reading = false;
-        parse(dev.rbuf, (int)n);
-    }
-    out = dev.st;
+    HidPadState tmp;
+    poll_dev(devs[0], out);
+    poll_dev(devs[1], second ? *second : tmp);
 }
 
-void hidpad_output(const HidPadOutput& o) {
+void hidpad_output(const HidPadOutput& o, int index) {
+    Dev& dev = devs[index & 1];
     if (dev.h == INVALID_HANDLE_VALUE) return;
     uint8_t rep[128] = {};
     int len = 0;
@@ -275,7 +292,7 @@ void hidpad_output(const HidPadOutput& o) {
         c[38] = 0x02 | 0x04;                            // light bar setup, compatible vibration v2
         c[41] = 0x02;                                   // fade out the start-up light
         c[42] = 0x00;                                   // brightness: high
-        c[43] = 0x04;                                   // player LED: centre
+        c[43] = index ? 0x0A : 0x04;                    // player LEDs: centre (player 1), two (player 2)
         c[44] = (uint8_t)(o.rgb & 255);
         c[45] = (uint8_t)((o.rgb >> 8) & 255);
         c[46] = (uint8_t)((o.rgb >> 16) & 255);
@@ -312,20 +329,23 @@ void hidpad_output(const HidPadOutput& o) {
         crc = ~crc;
         memcpy(rep + len - 4, &crc, 4);
     }
-    if (send(rep, len)) {
+    if (send(dev, rep, len)) {
         memcpy(dev.last_out, plain, len);
         dev.last_out_tick = now;
     }
 }
 
 void hidpad_shutdown() {
-    if (dev.h == INVALID_HANDLE_VALUE) return;
-    HidPadOutput off;
-    off.triggers = true;
-    off.rgb = 0x000000;
-    dev.last_out_tick = 0;
-    memset(dev.last_out, 0xFF, sizeof dev.last_out);
-    hidpad_output(off);
-    if (dev.writing) WaitForSingleObject(dev.wr.hEvent, 100);
-    close_dev();
+    for (int i = 0; i < 2; i++) {
+        Dev& dev = devs[i];
+        if (dev.h == INVALID_HANDLE_VALUE) continue;
+        HidPadOutput off;
+        off.triggers = true;
+        off.rgb = 0x000000;
+        dev.last_out_tick = 0;
+        memset(dev.last_out, 0xFF, sizeof dev.last_out);
+        hidpad_output(off, i);
+        if (dev.writing) WaitForSingleObject(dev.wr.hEvent, 100);
+        close_dev(dev);
+    }
 }

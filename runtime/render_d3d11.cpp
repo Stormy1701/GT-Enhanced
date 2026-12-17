@@ -510,7 +510,19 @@ public:
 
     uint16_t* vram() override { return soft->vram(); }
 
+    // The Windows version, for player reports (gtrecomp.log). RtlGetVersion
+    // reports the real one; GetVersionEx lies without a manifest entry.
+    static void log_windows_version() {
+        typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW*);
+        auto fn = (RtlGetVersionFn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
+        OSVERSIONINFOW v{};
+        v.dwOSVersionInfoSize = sizeof v;
+        if (fn && fn(&v) == 0)
+            rt_log(LOG_GPU, "Windows %lu.%lu build %lu", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
+    }
+
     bool init() {
+        log_windows_version();
         DXGI_SWAP_CHAIN_DESC1 sd{};
         sd.Width = (UINT)out_w;
         sd.Height = (UINT)out_h;
@@ -544,10 +556,29 @@ public:
                    (unsigned long long)(ad.DedicatedVideoMemory >> 20), ad.VendorId, drv);
         }
         adapter->GetParent(__uuidof(IDXGIFactory2), (void**)&factory);
-        HRESULT hr = factory->CreateSwapChainForHwnd(dev, hwnd, &sd, nullptr, nullptr, &swap);
+        if (!factory) {   // Windows 7 without the Platform Update
+            adapter->Release(); dxgi_dev->Release();
+            rt_log(LOG_GPU, "no IDXGIFactory2 (DXGI 1.2 missing)");
+            return false;
+        }
+        // Flip-discard needs Windows 10, flip-sequential Windows 8; the classic
+        // blit model works everywhere (a Windows 7/8.1 player got 887a0001).
+        struct { DXGI_SWAP_EFFECT fx; UINT buffers; const char* name; } modes[] = {
+            {DXGI_SWAP_EFFECT_FLIP_DISCARD, 2, "flip-discard"},
+            {DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 2, "flip-sequential"},
+            {DXGI_SWAP_EFFECT_DISCARD, 1, "blit"},
+        };
+        HRESULT hr = E_FAIL;
+        for (auto& m : modes) {
+            sd.SwapEffect = m.fx;
+            sd.BufferCount = m.buffers;
+            hr = factory->CreateSwapChainForHwnd(dev, hwnd, &sd, nullptr, nullptr, &swap);
+            if (SUCCEEDED(hr)) { rt_log(LOG_GPU, "swapchain: %s", m.name); break; }
+            rt_log(LOG_GPU, "CreateSwapChain (%s) failed %08lx", m.name, hr);
+        }
         factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
         factory->Release(); adapter->Release(); dxgi_dev->Release();
-        if (FAILED(hr)) { rt_log(LOG_GPU, "CreateSwapChain failed %08lx", hr); return false; }
+        if (FAILED(hr)) return false;
         make_backbuffer();
 
         D3D11_TEXTURE2D_DESC td{};
@@ -3523,8 +3554,13 @@ void render_settings_changed() { g_settings_changed = true; }
 Renderer* make_d3d11_renderer(void* hwnd, int w, int h) {
     g_d3d = new D3D11Renderer((HWND)hwnd, w, h);
     if (!g_d3d->ok) {
-        rt_log(LOG_GPU, "falling back to software renderer");
-        return g_d3d->soft;
+        // The software renderer can't put a picture in the window, so a silent
+        // fallback is just a black screen: say so and stop instead.
+        rt_log(LOG_GPU, "Direct3D 11 could not start");
+        host_error_box("Direct3D 11 could not start, so the game can't draw to its window.\n\n"
+                       "Update your graphics driver and Windows, then try again. "
+                       "Details are in gtrecomp.log.");
+        exit(1);
     }
     return g_d3d;
 }

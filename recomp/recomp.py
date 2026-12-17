@@ -114,7 +114,7 @@ HOOKS = {
         0x8003A168: "hook_pit_settings",    # (car) pit car-settings screen ("Pit in"); 0 = set the race up again
         0x8002E3E4: "hook_pit_resetup",     # () race set-up step (last before the pit path's race-type test)
         0x800205D0: "hook_race_teardown",   # () race teardown before the full set-up again
-        0x8002B8A0: "hook_race_scene",      # (player) 3D scene from the view at *(0x800B6668) (gt_photo.cpp)
+        0x8002B8A0: "hook_race_scene",      # (player) 3D scene from the view at *(0x800B6668); 1 / 2 = split-screen halves (gt_photo.cpp)
         0x8001D8A0: "hook_race_camera",     # (view) race camera from the car + per-mode offset (0x8008F268)
         0x8002D198: "hook_pause_menu",      # () in-race pause menu: box + centred items (Continue / Exit ...)
         0x8001F5C8: "hook_pick_opponents",  # (pools, count, player car - 1, ?) opponents: codes into 0x800B6680 (custom_race.cpp)
@@ -181,6 +181,7 @@ KEEP_IN_PLUS = {
     "hook_hud_lap", "hook_hud_position", "hook_hud_title", "hook_hud_count", "hook_hud_map", "hook_hud_tyres",
     "hook_hud_lap_popup", "hook_hud_replay_title", "hook_hud_results", "hook_hud_result_bars",
     "hook_hud_result_choice", "hook_hud_big_word", "hook_hud_message", "hook_hud_split", "hook_pause_menu",
+    "hook_race_scene",   # tells the HUD hooks which half of the 2 Player Battle's screen is drawn
 }
 assert KEEP_IN_PLUS <= {h for hs in HOOKS.values() for h in hs.values()}, KEEP_IN_PLUS - {h for hs in HOOKS.values() for h in hs.values()}
 

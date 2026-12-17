@@ -35,7 +35,7 @@ struct HidPadOutput {
     uint32_t rgb = 0x1060FF;       // light bar 0xBBGGRR
 };
 
-void hidpad_poll(HidPadState& out);
+void hidpad_poll(HidPadState& out, HidPadState* second = nullptr);   // second: the other pad, if two are plugged in
 void hidpad_devices_changed();   // WM_DEVICECHANGE: rescan for a DualSense / DualShock 4
-void hidpad_output(const HidPadOutput& o);
+void hidpad_output(const HidPadOutput& o, int index = 0);
 void hidpad_shutdown();

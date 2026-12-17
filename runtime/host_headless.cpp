@@ -89,6 +89,16 @@ void headless_frame() {
 }
 
 void headless_pad_read(int port, uint8_t* out, int maxlen, int* len) {
+    // Debug: GT_FAKE_PAD2=F plugs a digital pad into port 2 that presses what the script presses
+    // (the 2 Player Battle), and from frame F on (F > 0) holds Cross (gas)
+    static const char* pad2 = dev_env("GT_FAKE_PAD2");
+    if (port == 1 && pad2 && maxlen >= 4) {
+        uint64_t gas_from = strtoull(pad2, nullptr, 10);
+        uint16_t b = (uint16_t)~(headless_buttons() | (gas_from > 1 && frame_no >= gas_from ? 1u << 14 : 0u));
+        out[0] = 0x00; out[1] = 0x41; out[2] = (uint8_t)b; out[3] = (uint8_t)(b >> 8);
+        *len = 4;
+        return;
+    }
     if (port != 0 || maxlen < 4) { out[0] = 0xFF; *len = 1; return; }
     // Debug: GT_FAKE_NEGCON=F,I,II reports a NeGcon from frame F on (I/II analogue 0-255).
     if (const char* e = dev_env("GT_FAKE_NEGCON")) {
@@ -170,6 +180,7 @@ void host_pad_read(int port, uint8_t* out, int maxlen, int* len) { headless_pad_
 
 #ifdef GT_HEADLESS_ONLY
 void input_pad_motors(uint8_t, uint8_t) {}
+void input_pad2_motors(uint8_t, uint8_t) {}
 void gameplay_notify(const std::string& t) { rt_log(0, "%s", t.c_str()); }
 void ui_save_popup(const std::string& title, const std::string& detail) { rt_log(0, "%s: %s", title.c_str(), detail.c_str()); }
 #endif

@@ -190,6 +190,11 @@ float getf(const std::string& k, float def) {
 // ---- sources -----------------------------------------------------------
 XINPUT_STATE xs;
 bool xs_ok;
+// Player 2 (controller port 2, the 2 Player Battle): a second pad of its own.
+// It uses the same pad.* bindings; keys and a wheel stay player 1's.
+XINPUT_GAMEPAD xs2;
+bool xs2_ok;
+bool reading_p2;   // source() is reading player 2's pad
 bool focused = true;
 WheelState wheel;
 
@@ -257,6 +262,7 @@ float axis(SHORT v) { return std::max(-1.0f, (float)v / 32767.0f); }
 bool key_held_over(int vk);   // a key that closed the settings menu, not yet released
 
 float source(const std::string& s) {
+    if (reading_p2 && s.rfind("pad.", 0) != 0) return 0.0f;
     if (s.rfind("key.", 0) == 0) {
         int vk = vk_from_name(s.substr(4));
         return (focused && vk && (GetAsyncKeyState(vk) & 0x8000) && !key_held_over(vk)) ? 1.0f : 0.0f;
@@ -637,7 +643,11 @@ void input_set_focus(bool f) { focused = f; wheel_set_focus(f); }
 namespace {
 HidPadState hid;
 WORD wheel_menu = 0;         // menu buttons held on the wheel (its bindings, as XInput bits)
-int xi_index = -1;           // XInput pad in use
+int xi_index = -1;           // XInput pad in use (player 1)
+int xi_index2 = -1;          // player 2's XInput pad
+HidPadState hid2;            // a second PlayStation pad
+int hid_p1 = 0;              // which PlayStation pad (0 / 1) is player 1's, -1 none
+int hid_p2 = -1;             // player 2's PlayStation pad, -1 none
 int active_type = 0;         // 1 XInput, 2 PlayStation
 // Buttons / keys that closed the settings menu: each is hidden from the game
 // until it is released. (Waiting for every input to be idle kept the game
@@ -657,40 +667,92 @@ bool key_held_over(int vk) { return std::find(held_keys.begin(), held_keys.end()
 SHORT to_short(float v) { return (SHORT)std::clamp((int)std::lround(v * 32767.0f), -32768, 32767); }
 }  // namespace
 
+namespace {
+// A PlayStation pad seen through XInput as well (Steam Input, DS4Windows)
+// must not count as a second player: a raw pad is taken as its own device
+// once it has been used while no XInput pad was (or the other way round).
+bool hid_distinct[2];
+int split_frames[2];
+void note_distinct(int k, bool hid_in, bool x_in) {
+    if (hid_distinct[k]) return;
+    split_frames[k] = hid_in != x_in ? split_frames[k] + 1 : 0;
+    if (split_frames[k] >= 6) hid_distinct[k] = true;
+}
+
+XINPUT_GAMEPAD from_hid(const HidPadState& hp) {
+    XINPUT_GAMEPAD h{};
+    uint32_t b = hp.buttons;
+    auto map = [&](uint32_t bit, WORD w) { if (b & bit) h.wButtons |= w; };
+    map(HidPadState::CROSS, XINPUT_GAMEPAD_A); map(HidPadState::CIRCLE, XINPUT_GAMEPAD_B);
+    map(HidPadState::SQUARE, XINPUT_GAMEPAD_X); map(HidPadState::TRIANGLE, XINPUT_GAMEPAD_Y);
+    map(HidPadState::L1, XINPUT_GAMEPAD_LEFT_SHOULDER); map(HidPadState::R1, XINPUT_GAMEPAD_RIGHT_SHOULDER);
+    map(HidPadState::L3, XINPUT_GAMEPAD_LEFT_THUMB); map(HidPadState::R3, XINPUT_GAMEPAD_RIGHT_THUMB);
+    map(HidPadState::SHARE, XINPUT_GAMEPAD_BACK); map(HidPadState::TOUCHPAD, XINPUT_GAMEPAD_BACK);
+    map(HidPadState::OPTIONS, XINPUT_GAMEPAD_START);
+    map(HidPadState::UP, XINPUT_GAMEPAD_DPAD_UP); map(HidPadState::DOWN, XINPUT_GAMEPAD_DPAD_DOWN);
+    map(HidPadState::LEFT, XINPUT_GAMEPAD_DPAD_LEFT); map(HidPadState::RIGHT, XINPUT_GAMEPAD_DPAD_RIGHT);
+    h.sThumbLX = to_short(hp.lx); h.sThumbLY = to_short(hp.ly);
+    h.sThumbRX = to_short(hp.rx); h.sThumbRY = to_short(hp.ry);
+    h.bLeftTrigger = (BYTE)std::lround(hp.lt * 255); h.bRightTrigger = (BYTE)std::lround(hp.rt * 255);
+    return h;
+}
+
+void merge_pad(XINPUT_GAMEPAD& g, const XINPUT_GAMEPAD& h) {
+    g.wButtons |= h.wButtons;
+    auto pick = [](SHORT a, SHORT b2) { return std::abs(b2) > std::abs(a) ? b2 : a; };
+    g.sThumbLX = pick(g.sThumbLX, h.sThumbLX); g.sThumbLY = pick(g.sThumbLY, h.sThumbLY);
+    g.sThumbRX = pick(g.sThumbRX, h.sThumbRX); g.sThumbRY = pick(g.sThumbRY, h.sThumbRY);
+    g.bLeftTrigger = std::max(g.bLeftTrigger, h.bLeftTrigger);
+    g.bRightTrigger = std::max(g.bRightTrigger, h.bRightTrigger);
+}
+}  // namespace
+
 void input_poll() {
-    XINPUT_STATE x{};
-    bool have_x = false;
-    for (DWORD i = 0; i < XUSER_MAX_COUNT; i++)
-        if (XInputGetState(i, &x) == ERROR_SUCCESS) { have_x = true; xi_index = (int)i; break; }
-    if (!have_x) xi_index = -1;
-    hidpad_poll(hid);
-    // Both kinds of pad feed the same virtual pad (XInput layout).
-    XINPUT_GAMEPAD g{};
-    if (have_x) g = x.Gamepad;
-    if (have_x && any_input(x.Gamepad)) active_type = 1;
-    if (hid.connected) {
-        XINPUT_GAMEPAD h{};
-        uint32_t b = hid.buttons;
-        auto map = [&](uint32_t bit, WORD w) { if (b & bit) h.wButtons |= w; };
-        map(HidPadState::CROSS, XINPUT_GAMEPAD_A); map(HidPadState::CIRCLE, XINPUT_GAMEPAD_B);
-        map(HidPadState::SQUARE, XINPUT_GAMEPAD_X); map(HidPadState::TRIANGLE, XINPUT_GAMEPAD_Y);
-        map(HidPadState::L1, XINPUT_GAMEPAD_LEFT_SHOULDER); map(HidPadState::R1, XINPUT_GAMEPAD_RIGHT_SHOULDER);
-        map(HidPadState::L3, XINPUT_GAMEPAD_LEFT_THUMB); map(HidPadState::R3, XINPUT_GAMEPAD_RIGHT_THUMB);
-        map(HidPadState::SHARE, XINPUT_GAMEPAD_BACK); map(HidPadState::TOUCHPAD, XINPUT_GAMEPAD_BACK);
-        map(HidPadState::OPTIONS, XINPUT_GAMEPAD_START);
-        map(HidPadState::UP, XINPUT_GAMEPAD_DPAD_UP); map(HidPadState::DOWN, XINPUT_GAMEPAD_DPAD_DOWN);
-        map(HidPadState::LEFT, XINPUT_GAMEPAD_DPAD_LEFT); map(HidPadState::RIGHT, XINPUT_GAMEPAD_DPAD_RIGHT);
-        h.sThumbLX = to_short(hid.lx); h.sThumbLY = to_short(hid.ly);
-        h.sThumbRX = to_short(hid.rx); h.sThumbRY = to_short(hid.ry);
-        h.bLeftTrigger = (BYTE)std::lround(hid.lt * 255); h.bRightTrigger = (BYTE)std::lround(hid.rt * 255);
-        if (any_input(h)) active_type = 2;
-        g.wButtons |= h.wButtons;
-        auto pick = [](SHORT a, SHORT b2) { return std::abs(b2) > std::abs(a) ? b2 : a; };
-        g.sThumbLX = pick(g.sThumbLX, h.sThumbLX); g.sThumbLY = pick(g.sThumbLY, h.sThumbLY);
-        g.sThumbRX = pick(g.sThumbRX, h.sThumbRX); g.sThumbRY = pick(g.sThumbRY, h.sThumbRY);
-        g.bLeftTrigger = std::max(g.bLeftTrigger, h.bLeftTrigger);
-        g.bRightTrigger = std::max(g.bRightTrigger, h.bRightTrigger);
+    // The pads plugged in, in order: XInput slots, then the PlayStation pads.
+    // The first is player 1, the second player 2; any others also drive
+    // player 1, as do the keyboard and a wheel.
+    struct Dev { XINPUT_GAMEPAD g; int xi; int hid; };
+    Dev devs[XUSER_MAX_COUNT + 2];
+    int nd = 0;
+    bool x_input = false;
+    for (DWORD i = 0; i < XUSER_MAX_COUNT; i++) {
+        XINPUT_STATE x{};
+        if (XInputGetState(i, &x) != ERROR_SUCCESS) continue;
+        devs[nd++] = {x.Gamepad, (int)i, -1};
+        x_input = x_input || any_input(x.Gamepad);
     }
+    int n_xi = nd;
+    HidPadState hp[2];
+    hidpad_poll(hp[0], &hp[1]);
+    hid = hp[0].connected ? hp[0] : hp[1];   // the Options screen's button mapping reads it
+    hid2 = hp[1];
+    for (int k = 0; k < 2; k++) {
+        if (!hp[k].connected) { hid_distinct[k] = false; split_frames[k] = 0; continue; }
+        XINPUT_GAMEPAD h = from_hid(hp[k]);
+        note_distinct(k, any_input(h), x_input);
+        devs[nd++] = {h, -1, k};
+    }
+    // which device is player 2's: the second one, unless it is (maybe) the
+    // XInput copy of a PlayStation pad
+    int p2 = -1;
+    for (int d = 1; d < nd && p2 < 0; d++)
+        if (devs[d].hid < 0 || n_xi == 0 || hid_distinct[devs[d].hid]) p2 = d;
+    XINPUT_GAMEPAD g{};
+    xi_index = xi_index2 = -1;
+    hid_p1 = hid_p2 = -1;
+    bool any_p1 = false;
+    for (int d = 0; d < nd; d++) {
+        if (d == p2) continue;
+        merge_pad(g, devs[d].g);
+        any_p1 = true;
+        if (devs[d].xi >= 0 && xi_index < 0) xi_index = devs[d].xi;
+        if (devs[d].hid >= 0 && hid_p1 < 0) hid_p1 = devs[d].hid;
+        if (any_input(devs[d].g)) active_type = devs[d].hid >= 0 ? 2 : 1;
+    }
+    xs2_ok = p2 >= 0;
+    xs2 = xs2_ok ? devs[p2].g : XINPUT_GAMEPAD{};
+    if (xs2_ok) { xi_index2 = devs[p2].xi; hid_p2 = devs[p2].hid; }
+    bool have_x = any_p1;
     wheel_poll(wheel);
     if (wheel.connected) {
         static const std::map<std::string, WORD> names = {
@@ -708,7 +770,7 @@ void input_poll() {
         }
         if (wheel.buttons || wheel.gas > 0.2f || wheel.brake > 0.2f || std::fabs(wheel.steer) > 0.2f) active_type = 1;
     }
-    xs_ok = have_x || hid.connected || wheel.connected;
+    xs_ok = have_x || wheel.connected;
     xs.Gamepad = g;
     // the wheel's own bindings also drive the settings menu
     wheel_menu = 0;
@@ -805,7 +867,7 @@ void input_set_rumble(float strong, float weak, const TriggerFx& l2, const Trigg
         XInputSetState((DWORD)xi_index, &v);
         ls = s16; lw = w16; li = xi_index;
     }
-    if (hid.connected) {
+    if (hid_p1 >= 0) {
         HidPadOutput o;
         o.strong = strong;
         o.weak = weak;
@@ -814,33 +876,79 @@ void input_set_rumble(float strong, float weak, const TriggerFx& l2, const Trigg
         o.l2 = fx ? l2 : TriggerFx{};
         o.r2 = fx ? r2 : TriggerFx{};
         o.rgb = rgb;
-        hidpad_output(o);
+        hidpad_output(o, hid_p1);
+    }
+    // player 2's pad: the game's motors for port 2 (no trigger effects)
+    extern float g_motor2_strong, g_motor2_weak;
+    float s2 = focused ? std::clamp(g_motor2_strong * k, 0.0f, 1.0f) : 0.0f;
+    float w2 = focused ? std::clamp(g_motor2_weak * k, 0.0f, 1.0f) : 0.0f;
+    static WORD ls2 = 0xFFFF, lw2 = 0xFFFF;
+    static int li2 = -2;
+    WORD s2_16 = (WORD)std::lround(s2 * 65535), w2_16 = (WORD)std::lround(w2 * 65535);
+    if (xi_index2 >= 0 && (s2_16 != ls2 || w2_16 != lw2 || xi_index2 != li2)) {
+        XINPUT_VIBRATION v{s2_16, w2_16};
+        XInputSetState((DWORD)xi_index2, &v);
+        ls2 = s2_16; lw2 = w2_16; li2 = xi_index2;
+    }
+    if (hid_p2 >= 0) {
+        HidPadOutput o;
+        o.strong = s2;
+        o.weak = w2;
+        o.triggers = true;   // trigger effects off
+        o.rgb = 0x0000C0;    // red light bar for player 2
+        hidpad_output(o, hid_p2);
     }
 }
 
 // DualShock motors as the game sets them (sio_pad.cpp): small = on/off high-frequency motor, large = 0-255.
 float g_motor_strong, g_motor_weak;   // sent every frame by host_win32.cpp
+float g_motor2_strong, g_motor2_weak;  // port 2's (player 2's pad)
 void input_pad_motors(uint8_t small, uint8_t large) {
     g_motor_strong = large / 255.0f;
     g_motor_weak = small ? 1.0f : 0.0f;
 }
+void input_pad2_motors(uint8_t small, uint8_t large) {
+    g_motor2_strong = large / 255.0f;
+    g_motor2_weak = small ? 1.0f : 0.0f;
+}
 
 void input_shutdown() {
-    if (xi_index >= 0) {
+    for (int i : {xi_index, xi_index2}) {
+        if (i < 0) continue;
         XINPUT_VIBRATION v{0, 0};
-        XInputSetState((DWORD)xi_index, &v);
+        XInputSetState((DWORD)i, &v);
     }
     hidpad_shutdown();
     wheel_shutdown();
 }
 
+static void pad_report(bool p2, uint8_t* out, int* len);
+
+// Port 1: player 1 (every device but player 2's pad). Port 2: player 2's
+// pad; with no second pad nothing is plugged into port 2.
 void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
-    if (port != 0 || maxlen < 8) { out[0] = 0xFF; *len = 1; return; }
-    // Until the buttons that closed a runtime screen are released the game
-    // does not see them.
+    if (port < 0 || port > 1 || maxlen < 8 || (port == 1 && !xs2_ok)) { out[0] = 0xFF; *len = 1; return; }
     XINPUT_GAMEPAD saved = xs.Gamepad;
-    xs.Gamepad.wButtons &= (WORD)~held_mask;
-    struct Restore { XINPUT_GAMEPAD& d; XINPUT_GAMEPAD v; ~Restore() { d = v; } } restore{xs.Gamepad, saved};
+    bool saved_ok = xs_ok;
+    struct Restore {
+        XINPUT_GAMEPAD& d; XINPUT_GAMEPAD v; bool& ok; bool okv;
+        ~Restore() { d = v; ok = okv; reading_p2 = false; }
+    } restore{xs.Gamepad, saved, xs_ok, saved_ok};
+    if (port == 1) {
+        // player 2's pad read through the same bindings (pad.* sources only)
+        xs.Gamepad = xs2;
+        xs_ok = true;
+        reading_p2 = true;
+    } else {
+        // Until the buttons that closed a runtime screen are released the game
+        // does not see them.
+        xs.Gamepad.wButtons &= (WORD)~held_mask;
+    }
+    pad_report(port == 1, out, len);
+}
+
+// (outside the unnamed namespace: its block-scope externs name the globals)
+static void pad_report(bool p2, uint8_t* out, int* len) {
     // Driving and the menus have bindings of their own: while the player
     // drives (the race reads their controls) the g_* actions make the game's
     // buttons (its default controller configuration: R2 / L2 shift, Circle
@@ -862,8 +970,10 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     // A button held as the player starts or stops driving does nothing until
     // it is let go (the shift button held over the line does not confirm the
     // results screen).
-    static bool was_driving = false;
-    static uint16_t carried = 0;
+    static bool was_driving_[2];
+    static uint16_t carried_[2];
+    bool& was_driving = was_driving_[p2];
+    uint16_t& carried = carried_[p2];
     if (driving != was_driving) carried = down, was_driving = driving;
     carried &= down;
     down &= (uint16_t)~carried;
@@ -879,24 +989,31 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     auto trig = [&](float v) { v = std::fabs(v); return v <= tdz ? 0.0f : (v - tdz) / (1.0f - tdz); };
     extern float g_trig_gas, g_trig_brake;   // gt_controls.cpp: gas / brake on their own
     // the wheel's pedals drive gas and brake whatever the pad bindings are
-    bool pedals = wheel.connected;
+    bool pedals = wheel.connected && !p2;
     float gas = std::max(trig(binding("gas")), pedals ? wheel.gas : 0.0f);
     float brake = std::max(trig(binding("brake")), pedals ? wheel.brake : 0.0f);
-    g_trig_gas = g_cfg.analog_triggers ? gas : 0.0f;
-    g_trig_brake = g_cfg.analog_triggers ? brake : 0.0f;
+    // Player 2's car takes its controls from the game's own decoder (the
+    // runtime's direct gas / brake / steering are player 1's).
+    bool direct = !p2 && g_cfg.analog_triggers;
+    if (!p2) {
+        g_trig_gas = g_cfg.analog_triggers ? gas : 0.0f;
+        g_trig_brake = g_cfg.analog_triggers ? brake : 0.0f;
+    }
     // without analog triggers gas / brake are the game's Cross / Square while driving
-    if (driving && !g_cfg.analog_triggers) {
+    if (driving && !direct) {
         if (gas >= 0.5f) out[3] &= (uint8_t)~0x40;
         if (brake >= 0.5f) out[3] &= (uint8_t)~0x80;
     }
     extern bool g_wheel_active;   // gt_controls.cpp: the wheel steers the car directly
     extern float g_wheel_steer;
-    g_wheel_active = pedals;
-    g_wheel_steer = pedals ? wheel.steer : 0.0f;
     extern bool g_pad_steer_active;   // gt_controls.cpp: an analogue stick steers the car directly
     extern float g_pad_steer;
-    g_pad_steer_active = false;
-    g_pad_steer = 0.0f;
+    if (!p2) {
+        g_wheel_active = pedals;
+        g_wheel_steer = pedals ? wheel.steer : 0.0f;
+        g_pad_steer_active = false;
+        g_pad_steer = 0.0f;
+    }
     if (!analog) {
         // digital: the left stick works as the d-pad
         float x = binding("steer"), y = binding("steer_y");
@@ -915,6 +1032,15 @@ void input_pad_report(int port, uint8_t* out, int maxlen, int* len) {
     };
     auto stick = [](float v) { return (uint8_t)std::clamp((int)std::lround(128.0f + v * 127.5f), 0, 255); };
     float lx = shape(binding("steer")), ly = shape(binding("steer_y"));
+    if (p2) {
+        // player 2: the sticks as they are, gas / brake on the right stick
+        out[4] = stick(binding("right_x"));
+        out[5] = stick(std::clamp(brake - gas, -1.0f, 1.0f));
+        out[6] = stick(lx);
+        out[7] = stick(-ly);
+        *len = 8;
+        return;
+    }
     // The stick steers the car directly too (gt_controls.cpp): the game's own
     // decoder would add a 29% dead zone of its own on top of this one.
     g_pad_steer_active = true;
