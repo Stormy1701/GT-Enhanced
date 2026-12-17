@@ -150,6 +150,10 @@ const char* load_boot_exe(uint32_t& entry, uint32_t& gp, uint32_t& size, const c
 
 int run_prepare(const std::string& disc);   // prepare.cpp
 
+#ifdef _WIN32
+void crash_handler_install();   // crash_win32.cpp
+#endif
+
 int main(int argc, char** argv) {
     // One folder for everything the game writes (settings, saves, screenshots, the log),
     // which are all relative to the working directory: --data DIR, or the folder
@@ -174,6 +178,9 @@ int main(int argc, char** argv) {
             if (ec) fprintf(stderr, "cannot use data folder %s: %s\n", data.c_str(), ec.message().c_str());
         }
     }
+#ifdef _WIN32
+    crash_handler_install();   // after the data folder: the report goes next to gtrecomp.log
+#endif
     // RecompLauncher's setup step: check the disc image, set up the data folder, exit.
     for (int i = 1; i < argc; i++)
         if (std::string(argv[i]) == "--prepare") {

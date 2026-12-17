@@ -37,6 +37,13 @@ extern std::string g_capture_path;
 extern std::string g_gameshot_path;   // custom_race.cpp (GT_CARSHOTS)
 extern float g_gameshot_rect[4];
 
+// Debug (GT_HOSTLOG): host time per bucket (cpu.cpp prof_*)
+struct ProfScope {
+    int k; uint64_t t0;
+    explicit ProfScope(int k_) : k(k_), t0(prof_now()) {}
+    ~ProfScope() { prof_add(k, t0); }
+};
+
 namespace {
 volatile bool g_settings_changed = false;   // render_settings_changed (Options screen)
 
@@ -1208,6 +1215,7 @@ public:
     }
 
     void flush() {
+        ProfScope prof(0);
         flush_gen++;
         // Mid-list flush (a VRAM copy / fill / upload inside the list): the 2D
         // primitives so far get no later 3D primitive to demote them, so they
@@ -1218,7 +1226,7 @@ public:
         if (!ok || batches.empty()) { verts.clear(); batches.clear(); weld_tris.clear(); return; }
         if (!dirty.empty()) upload_dirty();
         static const bool no_weld = dev_env("GT_NOWELD") != nullptr;   // (debug: compare without)
-        if (!weld_tris.empty() && !no_weld) weld_tjunctions();
+        if (!weld_tris.empty() && !no_weld) { ProfScope pw(1); weld_tjunctions(); }
         D3D11_MAPPED_SUBRESOURCE m;
         ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
         memcpy(m.pData, verts.data(), verts.size() * sizeof(HwVtx));
@@ -1368,6 +1376,7 @@ public:
         // the corner nearest to a that lies strictly inside edge a-b, within TOL of it
         LARGE_INTEGER tb;
         QueryPerformanceCounter(&tb);
+        long long scans = 0; int maxrun = 0; float pile_x = 0, pile_y = 0, pile_w = 0;
         auto find_t = [&](const HwVtx& a, const HwVtx& b, const HwVtx& c, float* px, float* py, float* best_t) {
             float dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
             // (distant scenery: a gap there is sub-pixel, and its crowded corners
@@ -1377,18 +1386,31 @@ public:
             float len = std::sqrt(l2), ex = TOL / len;
             bool found = false;
             *best_t = 2.0f;
+            // A corner on the road's seams links to a handful of others. Some
+            // views pile hundreds of corners onto one screen point (SSR5: up
+            // to 1,600, and scanning them for every edge there took 45 ms of
+            // a frame); such a point is no T-junction, so it is left alone.
+            constexpr int MAX_LINKS = 32;
             for (const HwVtx* e : {&a, &b}) {
                 uint64_t k = weld_key(e->x, e->y);
+                int run = 0;
+                float bt = *best_t, bx = 0, by = 0;
+                bool hit = false;
                 for (int i = weld_head[weld_hash(k) & (hs - 1)]; i >= 0; i = weld_links[i].next) {
                     const WeldLink& L = weld_links[i];
-                    if (L.key != k || (L.x == c.x && L.y == c.y)) continue;   // (a sliver's own corner)
+                    scans++;
+                    if (L.key != k) continue;
+                    if (++run > MAX_LINKS) { hit = false; pile_x = e->x; pile_y = e->y; pile_w = e->w; break; }
+                    maxrun = std::max(maxrun, run);
+                    if (L.x == c.x && L.y == c.y) continue;   // (a sliver's own corner)
                     float qx = L.x - a.x, qy = L.y - a.y;
                     float t = (qx * dx + qy * dy) / l2;
-                    if (t <= ex || t >= 1.0f - ex || t >= *best_t) continue;
+                    if (t <= ex || t >= 1.0f - ex || t >= bt) continue;
                     if (std::fabs(qx * dy - qy * dx) > TOL * len) continue;
-                    *best_t = t; *px = L.x; *py = L.y;
-                    found = true;
+                    bt = t; bx = L.x; by = L.y;
+                    hit = true;
                 }
+                if (hit) { *best_t = bt; *px = bx; *py = by; found = true; }
             }
             return found;
         };
@@ -1464,6 +1486,7 @@ public:
             double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
             worst = std::max(worst, ms);
             double build = (double)(tb.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+            if (ms > 4.0) rt_log(LOG_GPU, "weld slow: %zu tris, %zu verts, %zu links, %d splits, %.2f ms (build %.2f), %lld link scans, longest corner %d, a crowded one at %.2f,%.2f w %.1f", weld_tris.size(), verts.size(), weld_links.size(), splits, ms, build, scans, maxrun, pile_x, pile_y, pile_w);
             if (++n % 60 == 0) { rt_log(LOG_GPU, "weld: %zu tris checked of %zu verts, %zu links, %d splits, %.2f ms (build %.2f, worst %.2f)", weld_tris.size(), verts.size(), weld_links.size(), splits, ms, build, worst); worst = 0; }
         }
     }
@@ -2303,6 +2326,7 @@ public:
         else if (hud_active()) { std::vector<Cand> one{c}; squeeze_hud(one); }   // drawn directly (menus)
     }
     void list_end() override {
+        ProfScope ps(11);
         if (hud_active()) squeeze_hud(cands);
         cands.clear();
         if (!hud_pending.empty()) {
@@ -2315,7 +2339,7 @@ public:
     // ---- Renderer interface ------------------------------------------------
 
     void triangle(const RVtx in[3], const RState& s) override {
-        soft->triangle(in, s);
+        { ProfScope ps(10); soft->triangle(in, s); }
         if (!ok) return;
         hd_drawn(s);
         if (s.clip_x1 >= s.clip_x0 && s.clip_y1 >= s.clip_y0)
@@ -2581,6 +2605,7 @@ public:
 
     void compose(const DisplayInfo& d, bool again = false) {
         if (!ok) return;
+        ProfScope prof(2);
         // A course's HD sky and hill panels are decoded in the background as
         // soon as GTMAIN names the course (during its loading screen) and
         // become textures here a few per frame, before the race needs them.

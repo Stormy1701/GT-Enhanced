@@ -92,11 +92,19 @@ public:
         };
         int b0 = bias(v[1], v[2]), b1 = bias(v[2], v[0]), b2 = bias(v[0], v[1]);
         double inv = 1.0 / (double)A;
-        for (int y = miny; y <= maxy; y++) {
+        // The edge functions step by constants along x and y (the same integers
+        // as evaluating area() at each pixel, without its multiplications: with
+        // the whole track drawn this ran for every pixel of every polygon's box).
+        const int64_t dx0 = -(int64_t)(v[2].y - v[1].y), dy0 = (int64_t)(v[2].x - v[1].x);
+        const int64_t dx1 = -(int64_t)(v[0].y - v[2].y), dy1 = (int64_t)(v[0].x - v[2].x);
+        const int64_t dx2 = -(int64_t)(v[1].y - v[0].y), dy2 = (int64_t)(v[1].x - v[0].x);
+        int64_t r0 = area(v[1].x, v[1].y, v[2].x, v[2].y, minx, miny) + b0;
+        int64_t r1 = area(v[2].x, v[2].y, v[0].x, v[0].y, minx, miny) + b1;
+        int64_t r2 = area(v[0].x, v[0].y, v[1].x, v[1].y, minx, miny) + b2;
+        for (int y = miny; y <= maxy; y++, r0 += dy0, r1 += dy1, r2 += dy2) {
+            int64_t w0 = r0 - dx0, w1 = r1 - dx1, w2 = r2 - dx2;
             for (int x = minx; x <= maxx; x++) {
-                int64_t w0 = area(v[1].x, v[1].y, v[2].x, v[2].y, x, y) + b0;
-                int64_t w1 = area(v[2].x, v[2].y, v[0].x, v[0].y, x, y) + b1;
-                int64_t w2 = area(v[0].x, v[0].y, v[1].x, v[1].y, x, y) + b2;
+                w0 += dx0; w1 += dx1; w2 += dx2;
                 if (w0 < 0 || w1 < 0 || w2 < 0) continue;
                 double l0 = (w0 - b0) * inv, l1 = (w1 - b1) * inv, l2 = 1.0 - l0 - l1;
                 int r, g, b;

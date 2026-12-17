@@ -135,8 +135,10 @@ static void dma_run(int ch) {
 
     if (ch == 2 && mode == 2) {          // GPU linked list
         g_dma_list_no++;
+        uint64_t pt = prof_now();
         gpu_dma_list(addr);
         gpu_list_end();
+        prof_add(6, pt);
         d.madr = 0x00FFFFFF;
         dma_finish(ch);
         return;

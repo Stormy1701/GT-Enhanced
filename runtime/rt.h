@@ -67,6 +67,12 @@ void sched_run(CPU* c);
 // Hold off events and interrupts while enhancement code runs work the game
 // must not see as elapsed time (nestable); thaw resumes them.
 void events_freeze(CPU* c);
+// Debug (GT_HOSTLOG): host time per bucket, read and reset by host_win32.cpp: 0 renderer flush,
+// 1 seam weld (inside flush), 2 compose + present, 3 track sections, 4 course objects, 5 cars,
+// 6 GPU list DMA (includes most flushes)
+extern double g_prof_ms[12];   // 7 pgxp vertex resolve, 8 renderer triangle intake, 9 far-depth sort, 10 software raster (in 8)
+uint64_t prof_now();
+void prof_add(int k, uint64_t t0);
 void events_thaw(CPU* c);
 uint64_t now();
 

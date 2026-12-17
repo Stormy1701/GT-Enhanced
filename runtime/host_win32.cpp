@@ -470,9 +470,22 @@ void host_frame(bool) {
         double ms = work_ms;
         static double sum, mx;
         sum += ms; mx = std::max(mx, ms);
-        if (ms > 12.0) rt_log(0, "hostlog spike frame=%llu %.2f ms", (unsigned long long)frames, ms);
+        // this vblank's own share of each bucket (the sums run over 300)
+        static double prev[12];
+        double d[12];
+        for (int i = 0; i < 12; i++) { d[i] = g_prof_ms[i] - prev[i]; prev[i] = g_prof_ms[i]; }
+        if (ms > 12.0)
+            rt_log(0, "hostlog spike frame=%llu %.2f ms: compose %.2f sections %.2f objects %.2f cars %.2f gpu %.2f (pgxp %.2f tri %.2f soft %.2f flush %.2f weld %.2f farsort %.2f listend %.2f), rest %.2f",
+                   (unsigned long long)frames, ms, d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[10], d[0], d[1], d[9], d[11], ms - d[2] - d[3] - d[4] - d[5] - d[6]);
         if (frames % 300 == 0) {
-            rt_log(0, "hostlog frame=%llu avg %.2f ms max %.2f ms", (unsigned long long)frames, sum / 300.0, mx);
+            rt_log(0, "hostlog frame=%llu avg %.2f ms max %.2f ms | per vblank: flush %.2f (weld %.2f) compose %.2f, sections %.2f objects %.2f cars %.2f "
+                      "gpu %.2f (pgxp %.2f tri %.2f [soft %.2f] farsort %.2f), rest %.2f",
+                   (unsigned long long)frames, sum / 300.0, mx, g_prof_ms[0] / 300.0, g_prof_ms[1] / 300.0, g_prof_ms[2] / 300.0,
+                   g_prof_ms[3] / 300.0, g_prof_ms[4] / 300.0, g_prof_ms[5] / 300.0, g_prof_ms[6] / 300.0,
+                   g_prof_ms[7] / 300.0, g_prof_ms[8] / 300.0, g_prof_ms[10] / 300.0, g_prof_ms[9] / 300.0,
+                   (sum - g_prof_ms[2] - g_prof_ms[3] - g_prof_ms[4] - g_prof_ms[5] - g_prof_ms[6]) / 300.0);
+            for (double& v : g_prof_ms) v = 0;
+            for (double& v : prev) v = 0;
             sum = mx = 0;
         }
     }

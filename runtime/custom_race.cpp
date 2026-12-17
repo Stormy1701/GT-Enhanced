@@ -953,6 +953,35 @@ void custom_race_save_loaded() {
     mem_w16(SETUP + 12, (uint16_t)g_set.car);
 }
 
+// 0x8006BAB4 (record, list, db): a car record from its parts; the player's is
+// record 0x800BB880 from its parts list
+// (0x800BB7C0: u16 part ids, one per category of the car database 0x800D700C:
+// 0 SPEC 1 ADJUST 2 BALANCE 3 BRAKE 4 BRKCTRL 5 CLUTCH 6 COMPRES 7 COMPUTE
+// 8 DISPLAC 9 FLYWHEL 10 GEAR 11 INCOOL 12 LWEIGHT 13 MUFFLER 14 NATUNE
+// 15 POLISH 16 PRPSHFT 17 RACING 18/19 STABILZ 20 SUSPENS 21 TIRE 22 TURBINE).
+// Debug: GT_FORCE_PARTS=cat:id,... puts those parts on the car (GT_PARTSLOG=1 logs list + record).
+extern "C" void hook_record_build(CPU* c, RecompFunc orig) {
+    constexpr uint32_t LIST = 0x800BB7C0u, REC = 0x800BB880u;
+    if (c->r[5] != LIST) { orig(c); return; }
+    static const char* force = dev_env("GT_FORCE_PARTS");
+    for (const char* p = force; p && *p;) {
+        int cat = 0, id = 0, n = 0;
+        if (sscanf(p, "%d:%d%n", &cat, &id, &n) != 2) break;
+        if (cat >= 0 && cat < 23) mem_w16(LIST + 2u * (uint32_t)cat, (uint16_t)id);
+        p += n;
+        if (*p == ',') p++;
+    }
+    orig(c);
+    if (dev_env("GT_PARTSLOG")) {
+        std::string l, r;
+        char b[16];
+        for (uint32_t i = 0; i < 23; i++) { snprintf(b, sizeof b, " %u", mem_r16(LIST + 2 * i)); l += b; }
+        for (uint32_t i = 0; i < 160; i++) { snprintf(b, sizeof b, "%s%02x", i % 16 ? " " : " |", mem_r8(REC + i)); r += b; }
+        rt_log(0, "player parts:%s", l.c_str());
+        rt_log(0, "player record:%s", r.c_str());
+    }
+}
+
 // 0x8001E8DC (db, set): the opponents' car records. The car table is built
 // here the first time (any race or demo).
 extern "C" void hook_opponent_records(CPU* c, RecompFunc orig) {

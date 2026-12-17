@@ -119,6 +119,7 @@ HOOKS = {
         0x8002D198: "hook_pause_menu",      # () in-race pause menu: box + centred items (Continue / Exit ...)
         0x8001F5C8: "hook_pick_opponents",  # (pools, count, player car - 1, ?) opponents: codes into 0x800B6680 (custom_race.cpp)
         0x8001E8DC: "hook_opponent_records",  # (db, set) build the opponents' car records (custom_race.cpp)
+        0x8006BAB4: "hook_record_build",    # (record, parts list, db) a car record from its parts (custom_race.cpp: player = list 0x800BB7C0)
         0x8005DC38: "hook_car_dynamics",    # (car list, count) one physics tick for every car: brakes -> wheels -> tyres -> body
         0x80020BDC: "hook_car_controls",    # (controls out, pad object, source 0-2, ?) pad object -> car gas / brake / steer
         0x8006C770: "hook_font_size",       # (size 0-3) select the text font

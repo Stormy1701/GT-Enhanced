@@ -10,6 +10,8 @@
 // bytes), 0x43 config mode, 0x44 analog/digital, 0x45-0x4C status queries and
 // 0x4D motor mapping. Buttons and sticks come from host_pad_read().
 #include "rt.h"
+#include "gt_controls.h"
+#include <cstdlib>
 #include <algorithm>
 
 void input_pad_motors(uint8_t small, uint8_t large);
@@ -73,6 +75,18 @@ void pad_begin_command() {
     } else if (n >= 4 && !(hi & 0x20) && fe_circle_is_back()) {
         hi = (uint8_t)((hi | 0x20) & ~0x10);   // Circle -> Triangle (Back) on the redrawn menus
     }
+#ifdef GT_DEV_TOOLS
+    // Debug: GT_AUTOSHIFT=rpm presses R2 (shift up) whenever the player's car revs past rpm
+    // (with GT_AUTOPILOT a manual car is driven like an automatic, to test gearboxes)
+    static const int autoshift = [] { const char* e = getenv("GT_AUTOSHIFT"); return e ? atoi(e) : 0; }();
+    if (autoshift > 0) {
+        static uint64_t last;
+        uint64_t now = g_cpu.cycles / CYCLES_PER_FRAME;
+        CarTelemetry t = gt_car_telemetry();
+        if (t.driving && t.rpm >= autoshift && now - last > 20) last = now;
+        if (now - last < 6) { hi = (uint8_t)(hi & ~0x02); n = n < 4 ? 4 : n; }
+    }
+#endif
     // sticks: host reports 0x73 + rx, ry, lx, ly when it has them
     uint8_t rx = 0x80, ry = 0x80, lx = 0x80, ly = 0x80;
     if (n >= 8 && host[1] == 0x73) { rx = host[4]; ry = host[5]; lx = host[6]; ly = host[7]; }

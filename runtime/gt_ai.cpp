@@ -87,7 +87,8 @@ struct CarAI {
     float prev_lat = 0;
     int prev_line = -1;
     int32_t last_speed = 0;
-    int impacts_wall = 0, impacts_car = 0;
+    int impacts_wall = 0, impacts_car = 0, spins = 0;
+    uint32_t spin_quiet = 0;
     unsigned states[5] = {};
     int32_t last_prog = 0;
     double dist = 0;     // m driven along the track (log)
@@ -116,8 +117,8 @@ void sync_clock() {
     if (clk < last_clock) {
         if (log_on())
             for (int i = 0; i < MAXCARS; i++)
-                if (ai[i].impacts_wall || ai[i].impacts_car)
-                    rt_log(0, "ai: race end car %d impacts wall=%d car=%d", i, ai[i].impacts_wall, ai[i].impacts_car);
+                if (ai[i].impacts_wall || ai[i].impacts_car || ai[i].spins)
+                    rt_log(0, "ai: race end car %d impacts wall=%d car=%d slides=%d", i, ai[i].impacts_wall, ai[i].impacts_car, ai[i].spins);
         for (auto& a : ai) a = CarAI{};
     }
     last_clock = clk;
@@ -348,6 +349,14 @@ void plan(CPU* c, int i, uint32_t car) {
             want += std::clamp(defend_lat - want, -1.5f, 1.5f) * 0.5f;
             s.state = 3;
         }
+        // Running wide (a corner taken faster than its line allows): no
+        // wander or covering towards that side. Added to the drift, it put
+        // cars on the outside wall at the same corner every lap (Trial Mountain).
+        if (s.state == 0 || s.state == 3) {
+            float drift = mylat - s.cur + 0.5f * s.latv;   // (where it is headed half a second on)
+            if (drift > 1.5f && want > 0.0f) { want = 0.0f; rate = MOVE_RATE; }
+            else if (drift < -1.5f && want < 0.0f) { want = 0.0f; rate = MOVE_RATE; }
+        }
         want = std::clamp(want, lo, hi);
     }
     s.want = std::clamp(want, -MAX_OFFSET, MAX_OFFSET);
@@ -386,6 +395,31 @@ void track_impacts(CPU* c, int i, uint32_t car) {
                    mem_r8(car + 1817), mem_r8(car + 1818), mem_r8(car + 1819));
     }
     s.last_speed = sp;
+    // GT_AILOG: a car moving well across its line's direction (a spin or a
+    // slide into the scenery) or far outside the authored lines
+    if (log_on() && mem_r32(RACE_CLOCK) > 6000 && mem_r32(RACE_CLOCK) >= s.spin_quiet) {
+        int line = mem_r8(car + 1912);
+        int32_t pg = r32(car + 1804), x0, z0, x1, z1;
+        V2 v = car_vel(car);
+        float spd = std::sqrt(dot(v, v)), lat = 0;
+        if (spd > 8.0f && line_point(c, line, pg, x0, z0) && line_point(c, line, pg + (int32_t)(3.0f * PROG_PER_M), x1, z1)) {
+            V2 f = {(x1 - x0) / UPM, (z1 - z0) / UPM};
+            float len = std::sqrt(dot(f, f));
+            bool got = line_lateral(c, line, pg, car_pos(car), lat);
+            if (len > 0.5f) {
+                float ang = std::acos(std::clamp(dot(v, f) / (len * spd), -1.0f, 1.0f)) * 57.29578f;
+                bool wide = got && s.env && (lat < s.lo - 3.0f || lat > s.hi + 3.0f);
+                if (ang > 30.0f || wide) {
+                    s.spins++;
+                    rt_log(0, "ai: %s car %d clock=%u prog=%d speed=%.1f angle=%.0f lat=%.2f env=[%.2f,%.2f] off=%.2f want=%.2f "
+                              "line=%d st=%d plan=%d steer=%d gas=%d brake=%d",
+                           ang > 30.0f ? "slide" : "wide", i, mem_r32(RACE_CLOCK), pg, spd, ang, lat, s.lo, s.hi, s.cur, s.want,
+                           line, mem_r8(car + 1914), s.state, r16(car + 14), r16(car + 16), r16(car + 20));
+                    s.spin_quiet = mem_r32(RACE_CLOCK) + 9000;   // one line per event (3 s)
+                }
+            }
+        }
+    }
     int32_t pr = r32(car + 1804);
     if (s.last_prog) s.dist += wrap_delta(pr - s.last_prog) / PROG_PER_M;
     s.last_prog = pr;

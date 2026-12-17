@@ -5,6 +5,24 @@
 #include <cstdlib>
 
 CPU g_cpu;
+double g_prof_ms[12];
+#ifdef _WIN32
+#include <windows.h>
+// only with GT_HOSTLOG (dev builds): a counter read per polygon is not free
+static const bool g_prof_on = dev_env("GT_HOSTLOG") != nullptr;
+uint64_t prof_now() {
+    if (!g_prof_on) return 0;
+    LARGE_INTEGER t; QueryPerformanceCounter(&t); return (uint64_t)t.QuadPart;
+}
+void prof_add(int k, uint64_t t0) {
+    if (!g_prof_on) return;
+    static double scale = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1000.0 / (double)f.QuadPart; }();
+    g_prof_ms[k] += (double)(prof_now() - t0) * scale;
+}
+#else
+uint64_t prof_now() { return 0; }
+void prof_add(int, uint64_t) {}
+#endif
 uint32_t g_log_mask = 0;
 uint32_t g_isolate_cache = 0;
 int g_original_game = 0;   // game.original_game at start: 0 Enhanced, 1 Preservation, 2 Preservation+ (input.cpp)
@@ -218,8 +236,14 @@ void events_thaw(CPU* c) {
     }
 }
 
+#ifdef _WIN32
+void crash_test_maybe(uint64_t frame);   // crash_win32.cpp
+#endif
 void rt_event(CPU* c) {
     if (g_freeze) { c->next_event = NEVER; return; }
+#ifdef _WIN32
+    crash_test_maybe(c->cycles / CYCLES_PER_FRAME);
+#endif
     sched_run(c);
     cpu_check_irq(c);
 }

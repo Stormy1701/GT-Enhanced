@@ -259,7 +259,11 @@ static void draw_overflow(CPU* c, uint32_t view, bool mirror, const std::vector<
 static uint64_t track_vblank = ~0ull;
 static uint64_t vblank_now(CPU* c) { return c->cycles / CYCLES_PER_FRAME; }
 
+namespace {
+struct HookProf { int k; uint64_t t0; explicit HookProf(int k_) : k(k_), t0(prof_now()) {} ~HookProf() { prof_add(k, t0); } };
+}
 extern "C" void hook_draw_sections(CPU* c, RecompFunc orig) {
+    HookProf prof(3);
     track_vblank = c->cycles / CYCLES_PER_FRAME;
     uint32_t tab = mem_r32(COURSE_TABLE);
     int n = (tab >= 0x80010000u && tab < 0x80200000u) ? course_sections(tab) : 0;
@@ -422,6 +426,7 @@ static void obj_slice_close(CPU* c) {
 }
 
 extern "C" void hook_course_objects(CPU* c, RecompFunc orig) {
+    HookProf prof(4);
     if (!g_cfg.full_track) { orig(c); return; }
     events_freeze(c);
     obj_pass = true;
@@ -461,6 +466,7 @@ extern "C" void hook_model_lod(CPU* c, RecompFunc orig) {
 // upgraded are charged a third of their cycles, with events frozen while they
 // draw so no vblank lands in the uncharged part (see hook_draw_sections).
 extern "C" void hook_car_draw(CPU* c, RecompFunc orig) {
+    HookProf prof(5);
     if (!g_cfg.full_detail_cars) { orig(c); return; }
     car_lod_natural = -2;
     uint64_t c0 = c->cycles;

@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+extern "C" void gtmain_8001ee20(CPU* c);
 
 bool gtmain_from_arcade();          // hooks.cpp
 std::string gt_prerace_course();   // gt_prerace.cpp
@@ -254,7 +255,14 @@ void gt_brief_text(uint32_t ra, int x, int y, const std::string& s) {
                g_brief_pending.code.c_str(), g_brief_pending.title.c_str(), (int)g_brief_pending.words.size());
     if (g_brief_back != ~0ull) return;   // Back: the briefing stays as it was until GTMENU
     if (now != g_brief_frame) {   // a new frame of the briefing: the last one's strings become current
-        if (!g_brief_pending.code.empty()) g_brief_shown = std::move(g_brief_pending);
+        // ...only when they are whole: a slow game frame spreads its strings over two
+        // of ours (code without the title, then the title and the rest of the words),
+        // and a half without the title ended the briefing for a frame, which let the
+        // game's own picture through (a one-frame flash, mostly after Try Again)
+        const Brief& p = g_brief_pending;
+        bool whole = !p.code.empty() && !p.title.empty() &&
+                     (p.title != g_brief_shown.title || p.words.size() >= g_brief_shown.words.size());
+        if (whole) g_brief_shown = std::move(g_brief_pending);
         g_brief_pending = Brief{};
         g_brief_frame = now;
     }
@@ -786,6 +794,22 @@ extern "C" void hook_race_prize_run(CPU* c, RecompFunc orig) {
         c->r[6] = (uint32_t)money;
         c->r[7] += (uint32_t)money;
         mem_w32(c->r[29] + 16, (uint32_t)flags);
+        // with a car won (bit 1) and GT_FORCE_PRIZECAR set, put that car into the
+        // garage through the game's own 0x8001EE20, as a real championship does
+        static const char* car = dev_env("GT_FORCE_PRIZECAR");
+        if ((flags & 2) && car && *car) {
+            uint32_t r[32];
+            std::copy(c->r, c->r + 32, r);
+            uint32_t hi = c->hi, lo = c->lo;
+            uint32_t sp = (c->r[29] - 256) & ~7u;   // events keep running: the add may wait on the CD
+            for (int i = 0; i < 8; i++) mem_w8(sp + 64 + (uint32_t)i, i < (int)strlen(car) ? (uint8_t)car[i] : 0);
+            c->r[29] = sp;
+            c->r[4] = sp + 64;
+            gtmain_8001ee20(c);
+            rt_log(0, "forced prize car %s added -> %d", car, (int)c->r[2]);
+            std::copy(r, r + 32, c->r);
+            c->hi = hi; c->lo = lo;
+        }
     }
     orig(c);
 }

@@ -148,12 +148,14 @@ void flush() {
     if (pkts.empty()) return;
     // State packets with no drawing packet after them stay at the end.
     if (pending_state) groups.push_back({-1e300, (uint32_t)pkts.size() - pending_state, pending_state});
+    uint64_t pt = prof_now();
     std::stable_sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) { return a.key > b.key; });
     for (const Group& g : groups)
         for (uint32_t i = 0; i < g.count; i++) send(pkts[g.first + i]);
     pkts.clear();
     groups.clear();
     pending_state = 0;
+    prof_add(9, pt);
 }
 }  // namespace
 

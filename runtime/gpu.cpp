@@ -139,13 +139,19 @@ void apply_pgxp(RVtx& v, uint32_t xy, const PgxpVert* p) {
     }
 }
 
-RVtx make_vtx(uint32_t xy, uint32_t color) {
+// lookup: false for polygons, whose corners resolve_pgxp places afterwards
+// (on every path), so the scan of the projection table here was wasted
+RVtx make_vtx(uint32_t xy, uint32_t color, bool lookup = true) {
     RVtx v{};
     int16_t x = sext11(xy), y = sext11(xy >> 16);
     v.x = (int16_t)(x + off_x);
     v.y = (int16_t)(y + off_y);
-    PgxpVert p = pgxp_lookup_value(xy);
-    apply_pgxp(v, xy, p.gte ? &p : nullptr);
+    if (lookup) {
+        PgxpVert p = pgxp_lookup_value(xy);
+        apply_pgxp(v, xy, p.gte ? &p : nullptr);
+    } else {
+        apply_pgxp(v, xy, nullptr);
+    }
     v.r = color & 0xFF; v.g = (color >> 8) & 0xFF; v.b = (color >> 16) & 0xFF;
     return v;
 }
@@ -313,13 +319,14 @@ void draw_polygon() {
     RVtx v[4];
     uint32_t clut = 0, page = 0, xys[4], addrs[4];
     int k = 0;
+    uint64_t pt = prof_now();
     uint32_t col = fifo[k++] & 0xFFFFFF;
     for (int i = 0; i < verts; i++) {
         if (shaded && i > 0) col = fifo[k++] & 0xFFFFFF;
         addrs[i] = fifo_addr[k];
         uint32_t xy = fifo[k++];
         xys[i] = xy;
-        v[i] = make_vtx(xy, col);
+        v[i] = make_vtx(xy, col, false);
         if ((g_log_mask & LOG_TRACE) && g_cpu.cycles / CYCLES_PER_FRAME == 3000) {
             static int n; if (n++ < 24) rt_log(LOG_TRACE, "gpu poly op=%02x v%d xy=%08x (%d,%d) gte=%d", op, i, xy, sext11(xy), sext11(xy >> 16), v[i].gte);
         }
@@ -339,6 +346,7 @@ void draw_polygon() {
         if (black) return;
     }
     resolve_pgxp(v, xys, addrs, verts);
+    prof_add(7, pt);
     // The race HUD's packets (gt_hud.cpp records what its elements write) are
     // screen-space. Their corners can coincide with a world vertex the GTE
     // projected onto the same pixel this frame, which made a HUD box look
@@ -383,12 +391,14 @@ void draw_polygon() {
     auto too_big = [](const RVtx& a, const RVtx& b) {
         return std::abs(a.x - b.x) >= 1024 || std::abs(a.y - b.y) >= 512;
     };
+    pt = prof_now();
     RVtx t0[3] = {v[0], v[1], v[2]};
     if (!too_big(v[0], v[1]) && !too_big(v[1], v[2]) && !too_big(v[0], v[2])) g_renderer->triangle(t0, s);
     if (quad) {
         RVtx t1[3] = {v[1], v[2], v[3]};
         if (!too_big(v[1], v[2]) && !too_big(v[2], v[3]) && !too_big(v[1], v[3])) g_renderer->triangle(t1, s);
     }
+    prof_add(8, pt);
 }
 
 void draw_rect() {
